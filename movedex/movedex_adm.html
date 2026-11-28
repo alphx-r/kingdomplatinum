@@ -962,6 +962,7 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
       <button class="btn btn-outline btn-sm" onclick="importMovesFromPokeapi()" title="Busca todos os movimentos na PokeAPI e adiciona à lista (sem sobrescrever traduções já feitas). Fica pendente até commitar o moves.json" style="margin-left:auto">📥 Importar da PokeAPI</button>
       <button class="btn btn-outline btn-sm" id="mv-tmsync-btn" onclick="syncTmsFromItems()" title="Lê os itens TM do items.json e marca/renumera is_tm / tm_number dos moves, sem desmarcar nenhum (pendente até commitar; usa o nome do item: TM001: Take Down)">🔄 Sincronizar TMs (items.json)</button>
       <button class="btn btn-outline btn-sm" id="mv-tmitems-btn" onclick="tmCriarItensManual()" title="Cria no itemdex/items.json o item (TMxxx: Nome) de cada move marcado como TM que ainda não tem item">➕ Criar itens das TMs</button>
+      <button class="btn btn-outline btn-sm" id="mv-sync-btn" onclick="mvSincronizar()" title="Traz para o ADM o que outros admins já commitaram no moves.json, sem commitar nada. Suas alterações pendentes são preservadas.">🔄 Sincronizar</button>
       <button class="btn btn-success btn-sm" id="mv-publish-all-btn" onclick="aprovarTodosRascunhos()" title="Marca como aprovados todos os moves que estão como Rascunho (têm descrição, mas não foram aprovados). Fica pendente até commitar o moves.json">✓ Publicar todos os rascunhos</button>
       <button class="btn btn-success btn-sm" id="mv-backup-btn" onclick="backupMovesNow()" title="Baixa o moves.json do kpfichas_db, mescla com as edições de outros admins e commita no repo alphx-r/kpfichas_db">📤 Commitar moves.json</button>
       <button class="btn btn-primary btn-sm" onclick="openNewMove()">＋ Novo Move</button>
@@ -1643,6 +1644,39 @@ function updateMvStats() {
   document.getElementById('mv-pend').textContent = total - appr;
   document.getElementById('mv-pct').textContent = pct + '%';
   document.getElementById('mv-bar').style.width = pct + '%';
+}
+
+// 🔄 Sincronizar: baixa o moves.json do GitHub, mescla (3 vias) com o ADM e aplica na memória. NÃO commita.
+// Suas alterações pendentes são preservadas; o remoto atual vira a nova base.
+let _mvSyncando = false;
+async function mvSincronizar() {
+  if (_mvSyncando) return;
+  if (!MVJ.loaded) { toast('A lista de moves ainda não carregou — recarregue a página.', 'err'); return; }
+  _mvSyncando = true;
+  const btn = document.getElementById('mv-sync-btn'), orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Sincronizando…'; }
+  try {
+    const remote = await mvFetchRemote();
+    // mescla e aplica na memória — bloco síncrono, sem await no meio
+    const res = mvMergePerguntando(remote);
+    if (res.rows.length < remote.length - 25) throw new Error(`Segurança: o resultado teria ${res.rows.length} moves, mas o moves.json no GitHub tem ${remote.length}. Recarregue a página para não perder o trabalho de outros admins.`);
+    S.mv.dbMap = {};
+    res.rows.forEach(r => { S.mv.dbMap[r.name] = r; });
+    mvSetBase(JSON.parse(JSON.stringify(remote)));   // o remoto atual vira a base: só o que EU mudar daqui em diante conta como minha alteração
+    mvRebuildList(); applyMvFilter();
+    try { chgRefresh(); } catch (e) {}
+    const n = res.notas, nomes = a => a.slice(0, 6).map(cap).join(', ') + (a.length > 6 ? '…' : '');
+    const p = [];
+    if (n.puxados.length) p.push(`${n.puxados.length} move(s) novo(s) ou atualizado(s) por outros admins (${nomes(n.puxados)})`);
+    if (n.apagadosPorOutros.length) p.push(`${n.apagadosPorOutros.length} removido(s) por outros (${nomes(n.apagadosPorOutros)})`);
+    if (p.length) await kpDialog({ titulo: '✅ Sincronizado', texto: p.join('\n') + '\n\nSuas alterações ainda não commitadas continuam no ADM.', ok: 'Fechar', cancelar: null });
+    else toast('✅ Já estava tudo em dia — ninguém commitou nada novo.', 'ok');
+  } catch (e) {
+    toast('❌ Não consegui sincronizar: ' + e.message, 'err');
+  } finally {
+    _mvSyncando = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
 }
 
 // Rascunho = tem descrição e ainda não foi aprovado (os sem descrição ficam como "Pendente" e não entram).
