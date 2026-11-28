@@ -1067,9 +1067,10 @@ async function mvFetchRemote() {
     return fetch(url, { ...opts, signal: ctl.signal }).finally(() => clearTimeout(t));
   };
   const lista = j => { if (j && !Array.isArray(j) && Array.isArray(j.moves)) j = j.moves; return Array.isArray(j) ? j.filter(r => r && r.name) : null; };
+  // API primeiro: o raw.githubusercontent passa por CDN e pode devolver uma versão velha logo após um commit.
   const tentativas = [
+    () => comTimeout(`https://api.github.com/repos/${MV_REPO}/contents/${MV_PATH}?ref=main&_=${Date.now()}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } }, 30000),
     () => comTimeout(`https://raw.githubusercontent.com/${MV_REPO}/main/${MV_PATH}?v=${Date.now()}`, { cache: 'no-store' }, 30000),
-    () => comTimeout(`https://api.github.com/repos/${MV_REPO}/contents/${MV_PATH}?ref=main`, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } }, 30000),
   ];
   let erro = '';
   for (const t of tentativas) {
@@ -1776,9 +1777,18 @@ async function backupMovesNow() {
     try { result = await r.json(); } catch (e) {}
     if (!r.ok) { kpCommitAuthFail(r); if (puxou) mvRebuildList(); throw new Error(result.error || `Erro ${r.status} ao commitar`); }
     kpCtSave(result);   // guarda o crachá (não pede a senha de novo por 30 dias)
+    // 4) CONFERE no GitHub: relê o moves.json e confirma que todos os moves enviados estão lá
+    let faltam = null;
+    try { const chk = await mvFetchRemote(); const tem = new Set(chk.map(x => x.name)); faltam = res.rows.filter(x => !tem.has(x.name)).map(x => x.name); } catch (e) { faltam = null; }
+    if (faltam && faltam.length) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(res.rows, null, 2)], { type: 'application/json' }));
+      a.download = 'moves-backup.json'; document.body.appendChild(a); a.click(); a.remove();
+      throw new Error(`O GitHub aceitou o commit${result.htmlUrl ? ' (' + result.htmlUrl + ')' : ''}, mas ${faltam.length} move(s) NÃO estão no ${MV_PATH} de ${MV_REPO}/main (ex.: ${faltam.slice(0, 5).join(', ')}). Baixei o moves-backup.json com tudo. Confira a branch/repositório de destino no servidor (JSON_NO_SITE / JSON_BRANCH / JSON_REPO).`);
+    }
     mvSetBase(JSON.parse(JSON.stringify(res.rows)));   // o que foi commitado vira a nova base
     if (puxou) mvRebuildList();
-    toast(`✅ moves.json commitado no GitHub (${res.rows.length} moves)${puxou ? ` · ${puxou} vieram de outros admins` : ''}.`, 'ok');
+    toast(`✅ moves.json commitado e conferido no GitHub (${res.rows.length} moves)${puxou ? ` · ${puxou} vieram de outros admins` : ''}.`, 'ok');
     try { chgRefresh(); } catch (e) {}
     // moves marcados como TM que ainda não têm item no items.json → oferece criar os itens
     try { await tmCriarItensFaltantes(res.rows, auth); } catch (e) { await kpDialog({ titulo: 'Moves commitados, mas os itens de TM falharam', texto: e.message, ok: 'Entendi', cancelar: null }); }
