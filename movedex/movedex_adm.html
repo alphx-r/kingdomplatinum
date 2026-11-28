@@ -962,6 +962,7 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
       <button class="btn btn-outline btn-sm" onclick="importMovesFromPokeapi()" title="Busca todos os movimentos na PokeAPI e adiciona à lista (sem sobrescrever traduções já feitas). Fica pendente até commitar o moves.json" style="margin-left:auto">📥 Importar da PokeAPI</button>
       <button class="btn btn-outline btn-sm" id="mv-tmsync-btn" onclick="syncTmsFromItems()" title="Lê os itens TM do items.json e marca/renumera is_tm / tm_number dos moves, sem desmarcar nenhum (pendente até commitar; usa o nome do item: TM001: Take Down)">🔄 Sincronizar TMs (items.json)</button>
       <button class="btn btn-outline btn-sm" id="mv-tmitems-btn" onclick="tmCriarItensManual()" title="Cria no itemdex/items.json o item (TMxxx: Nome) de cada move marcado como TM que ainda não tem item">➕ Criar itens das TMs</button>
+      <button class="btn btn-success btn-sm" id="mv-publish-all-btn" onclick="aprovarTodosRascunhos()" title="Marca como aprovados todos os moves que estão como Rascunho (têm descrição, mas não foram aprovados). Fica pendente até commitar o moves.json">✓ Publicar todos os rascunhos</button>
       <button class="btn btn-success btn-sm" id="mv-backup-btn" onclick="backupMovesNow()" title="Baixa o moves.json do kpfichas_db, mescla com as edições de outros admins e commita no repo alphx-r/kpfichas_db">📤 Commitar moves.json</button>
       <button class="btn btn-primary btn-sm" onclick="openNewMove()">＋ Novo Move</button>
     </div>
@@ -1032,7 +1033,8 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
       </div>
       <div class="modal-foot" style="padding:0;margin-top:8px">
         <button class="btn btn-cancel" onclick="closeModal('new-move-modal')">Cancelar</button>
-        <button class="btn btn-primary" onclick="saveNewMove()">✓ Adicionar à lista</button>
+        <button class="btn btn-warning" onclick="saveNewMove(false)">💾 Adicionar como rascunho</button>
+        <button class="btn btn-success" onclick="saveNewMove(true)">✓ Adicionar e aprovar</button>
       </div>
     </div>
   </div>
@@ -1475,7 +1477,7 @@ function renderMvList() {
         ${db.is_tm&&db.tm_number?`<span class="badge tm-pill" style="background:#e0eaff;color:#2050a0">TM${String(db.tm_number).padStart(3,'0')}</span>`:''}
         ${catClass?`<span class="badge cat-pill ${catClass}">${catLabel}</span>`:''}
         ${db.contest_style?`<span class="badge" style="background:#eee;color:#555">${cap(db.contest_style)}</span>`:''}
-        <span class="badge ${appr?'badge-appr':hasDesc?'badge-pt':'badge-pend'}">${appr?'✓ Aprovado':hasDesc?'Rascunho':'Pendente'}</span>
+        <span class="badge mv-status ${appr?'badge-appr':hasDesc?'badge-pt':'badge-pend'}">${appr?'✓ Aprovado':hasDesc?'Rascunho':'Pendente'}</span>
         <button type="button" class="entry-del" title="Excluir este movimento" aria-label="Excluir ${kpAttr(cap(item.name))}" onclick="event.stopPropagation();deleteMove('${item.name}')">🗑️</button>
         <span class="chev">▼</span>
       </div>
@@ -1611,8 +1613,8 @@ async function saveMv(name, approve) {
     if (entry) {
       entry.classList.toggle('approved', approve);
       entry.classList.toggle('has-pt', !!desc);
-      const badge = entry.querySelector('.badge:last-of-type');
-      if (badge) { badge.textContent = approve ? '✓ Aprovado' : 'Rascunho'; badge.className = 'badge ' + (approve ? 'badge-appr' : 'badge-pt'); }
+      const badge = entry.querySelector('.mv-status');
+      if (badge) { badge.textContent = approve ? '✓ Aprovado' : (desc ? 'Rascunho' : 'Pendente'); badge.className = 'badge mv-status ' + (approve ? 'badge-appr' : (desc ? 'badge-pt' : 'badge-pend')); }
       let tmBadge = entry.querySelector('.tm-pill');
       if (is_tm && tm_number) {
         const label = 'TM' + String(tm_number).padStart(3, '0');
@@ -1641,6 +1643,23 @@ function updateMvStats() {
   document.getElementById('mv-pend').textContent = total - appr;
   document.getElementById('mv-pct').textContent = pct + '%';
   document.getElementById('mv-bar').style.width = pct + '%';
+}
+
+// Rascunho = tem descrição e ainda não foi aprovado (os sem descrição ficam como "Pendente" e não entram).
+async function aprovarTodosRascunhos() {
+  if (!MVJ.loaded) { toast('A lista de moves ainda não carregou — recarregue a página.', 'err'); return; }
+  const rasc = Object.values(S.mv.dbMap).filter(d => d && !d.approved && String(d.descricao || '').trim());
+  if (!rasc.length) { toast('Não há rascunhos para publicar.', 'ok'); return; }
+  if (!await kpDialog({
+    titulo: `Publicar ${rasc.length} rascunho${rasc.length > 1 ? 's' : ''}?`,
+    texto: `Todos os moves com status "Rascunho" (${rasc.length}) vão virar "Aprovado".\n\nMoves "Pendentes" (sem descrição) não são alterados. Só vale no site depois de commitar o moves.json.`,
+    ok: 'Publicar todos', cancelar: 'Cancelar'
+  })) return;
+  const agora = new Date().toISOString();
+  rasc.forEach(d => mvUpsert({ name: d.name, approved: true, updated_at: agora }));
+  applyMvFilter();
+  updateMvStats();
+  toast(`✓ ${rasc.length} rascunho${rasc.length > 1 ? 's' : ''} publicado${rasc.length > 1 ? 's' : ''} — falta commitar o moves.json`, 'ok');
 }
 
 async function deleteMove(name) {
@@ -1858,11 +1877,7 @@ async function tmCriarItensFaltantes(moves, auth) {
   const { criar, conflitos } = tmCalcFaltantes(moves, itens);
   if (conflitos.length) await kpDialog({ titulo: 'TMs sem item criado', texto: 'Estas TMs NÃO tiveram item criado, porque o número já é de outro item:', itens: conflitos, ok: 'Entendi', cancelar: null });
   if (!criar.length) { if (!conflitos.length) toast('✅ Todas as TMs marcadas já têm item no itemdex.', 'ok'); return; }
-  if (!await kpDialog({
-    titulo: 'Criar itens de TM', ok: 'Criar itens',
-    texto: `${criar.length} move(s) marcado(s) como TM ainda não têm item no itemdex. Criar agora? (PokéMart, preço 3000, sprite pelo tipo do move)`,
-    itens: criar.map(i => i.name)
-  })) return;
+  toast(`⏳ Criando ${criar.length} item(ns) de TM no itemdex…`, 'ok');
   // junta de novo com o items.json mais recente, logo antes de enviar (evita apagar o que outro admin acabou de salvar)
   itens = await tmFetchItemsRemoto();
   const fresh = tmCalcFaltantes(moves, itens).criar;
@@ -1875,22 +1890,22 @@ async function tmCriarItensFaltantes(moves, auth) {
     itens.splice(pos + 1, 0, novo);
   });
   let ok = false, motivo = '';
-  try {
-    const r = await fetch(TM_ITEMS_ROUTE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: itens, ...auth }) });
-    let j = {}; try { j = await r.json(); } catch (e) {}
-    if (r.ok) kpCtSave(j);
-    if (r.ok && j && j.unchanged) { motivo = 'o GitHub respondeu que o items.json não mudou'; }
-    else if (r.ok) ok = true; else { kpCommitAuthFail(r); motivo = j.error || `erro ${r.status}`; }
-  } catch (e) { motivo = e.message; }
+  for (let tent = 0; tent < 2 && !ok; tent++) {   // 1 nova tentativa automática se o envio falhar
+    try {
+      const r = await fetch(TM_ITEMS_ROUTE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: itens, ...auth }) });
+      let j = {}; try { j = await r.json(); } catch (e) {}
+      if (r.ok) kpCtSave(j);
+      if (r.ok && j && j.unchanged) { motivo = 'o GitHub respondeu que o items.json não mudou'; break; }
+      if (r.ok) { ok = true; break; }
+      kpCommitAuthFail(r); motivo = j.error || `erro ${r.status}`;
+      if (r.status === 401 || r.status === 403) break;   // credencial negada: repetir não adianta
+    } catch (e) { motivo = e.message; }
+  }
   if (ok) {
-    await kpDialog({ titulo: 'Itens de TM criados', texto: `${fresh.length} item(ns) commitado(s) no itemdex/items.json:`, itens: fresh.map(i => i.name), ok: 'Fechar', cancelar: null });
+    toast(`✅ ${fresh.length} item(ns) de TM criado(s) no itemdex: ${fresh.map(i => i.name).join(', ')}`, 'ok');
     return;
   }
-  // não perde o trabalho: baixa o items.json já atualizado pra você subir pelo ItemDex
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(itens, null, 2)], { type: 'application/json' }));
-  a.download = 'items.json'; document.body.appendChild(a); a.click(); a.remove();
-  await kpDialog({ titulo: 'Os itens NÃO foram criados', texto: `Não consegui commitar o items.json (${motivo}).\n\nBaixei o arquivo já com as ${fresh.length} TM(s) novas — suba pelo ItemDex.`, itens: fresh.map(i => i.name), ok: 'Entendi', cancelar: null });
+  throw new Error(`Não consegui criar os itens no itemdex (${motivo}). Nenhum arquivo foi gerado; tente de novo pelo botão ➕ Criar itens das TMs.`);
 }
 // Botão manual: cria os itens das TMs que faltam sem precisar commitar o moves.json antes
 async function tmCriarItensManual() {
@@ -1907,7 +1922,7 @@ async function tmCriarItensManual() {
   }
 }
 
-async function saveNewMove() {
+async function saveNewMove(approve = true) {
   const name = document.getElementById('nmv-name').value.trim().toLowerCase().replace(/\s+/g, '-');
   const desc = document.getElementById('nmv-desc')?.value.trim() || '';
   const type = document.getElementById('nmv-type').value.toLowerCase();
@@ -1920,7 +1935,7 @@ async function saveNewMove() {
   const accuracy = accRaw !== '' ? parseInt(accRaw) : null;
   if (!name) { toast('Nome é obrigatório.', 'err'); return; }
   try {
-    const row = { name, descricao: desc, type, type2, damage_class, power, accuracy, contest_style: contest_style||null, approved: false, updated_at: new Date().toISOString() };
+    const row = { name, descricao: desc, type, type2, damage_class, power, accuracy, contest_style: contest_style||null, approved: !!approve, updated_at: new Date().toISOString() };
     await mvUpsert(row);
         if (!S.mv.all.find(m => m.name === name)) {
       S.mv.all.push({ name, type, type2, damage_class, power, accuracy, contest_style });
@@ -1933,7 +1948,7 @@ async function saveNewMove() {
     document.getElementById('nmv-type2').value = '';
     document.getElementById('nmv-cat').value = '';
     document.getElementById('nmv-style').value = '';
-    toast(`Move "${name}" adicionado — falta commitar o moves.json.`, 'ok');
+    toast(`Move "${name}" adicionado${approve ? ' e aprovado' : ' como rascunho'} — falta commitar o moves.json.`, 'ok');
   } catch (e) { toast('Erro ao salvar: ' + e.message, 'err'); }
 }
 
@@ -2118,7 +2133,7 @@ window.CHG_ADAPTER = {
     return out;
   },
 };
-['loadMoves', 'saveMv', 'saveNewMove', 'deleteMove', 'syncTmsFromItems', 'importMovesFromPokeapi'].forEach(n => {
+['loadMoves', 'saveMv', 'saveNewMove', 'deleteMove', 'aprovarTodosRascunhos', 'syncTmsFromItems', 'importMovesFromPokeapi'].forEach(n => {
   const f = window[n]; if (typeof f !== 'function') return;
   window[n] = function () { const r = f.apply(this, arguments); if (r && typeof r.then === 'function') r.then(chgSoon, chgSoon); else chgSoon(); return r; };
 });
