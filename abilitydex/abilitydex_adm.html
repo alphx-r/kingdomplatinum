@@ -539,6 +539,7 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
     <button class="fbtn" id="ab-f-appr" onclick="setAbFilter('appr')">Aprovadas</button>
     <span style="font-size:10px;color:var(--muted);margin-left:4px;font-family:var(--font-title);letter-spacing:.3px">A→Z</span>
     <button class="btn btn-outline btn-sm" onclick="importAbilitiesFromPokeapi()" title="Busca todas as habilidades na PokeAPI e adiciona as que faltam (sem sobrescrever traduções já feitas). Nada é gravado até commitar." style="margin-left:auto">📥 Importar da PokeAPI</button>
+    <button class="btn btn-outline btn-sm" id="ab-sync-btn" onclick="abSincronizar()" title="Traz para o ADM o que outros admins já commitaram no abilities.json, sem commitar nada. Suas alterações pendentes são preservadas.">🔄 Sincronizar</button>
     <button class="btn btn-success btn-sm" id="ab-backup-btn" onclick="backupAbilitiesNow()" title="Baixa o abilities.json do GitHub, mescla com as edições de outros admins e commita no repo alphx-r/kpfichas_db">📤 Commitar abilities.json</button>
     <button class="btn btn-primary btn-sm" onclick="openNewAbility()">＋ Nova Ability</button>
   </div>
@@ -1076,6 +1077,38 @@ async function backupAbilitiesNow() {
     toast('Erro ao commitar abilities.json: ' + e.message, 'err');
   } finally {
     if (btn) { btn.disabled = false; btn.innerHTML = origLabel; }
+  }
+}
+
+// 🔄 Sincronizar: baixa o abilities.json do GitHub, mescla (3 vias) com o ADM e aplica na memória. NÃO commita.
+// Suas alterações pendentes são preservadas; o remoto atual vira a nova base.
+let _abSyncando = false;
+async function abSincronizar() {
+  if (_abSyncando) return;
+  if (!ABJ.loaded) { toast('A lista de habilidades ainda não carregou — recarregue a página.', 'err'); return; }
+  _abSyncando = true;
+  const btn = document.getElementById('ab-sync-btn'), orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Sincronizando…'; }
+  try {
+    const remote = await abFetchRemote();
+    // mescla e aplica na memória — bloco síncrono, sem await no meio
+    const res = abMergePerguntando(remote);
+    if (res.rows.length < remote.length - 25) throw new Error(`Segurança: o resultado teria ${res.rows.length} habilidades, mas o abilities.json no GitHub tem ${remote.length}. Recarregue a página para não perder o trabalho de outros admins.`);
+    S.ab.dbMap = {};
+    res.rows.forEach(r => { S.ab.dbMap[r.name] = r; });
+    abSetBase(JSON.parse(JSON.stringify(remote)));   // o remoto atual vira a base: só o que EU mudar daqui em diante conta como minha alteração
+    abRebuildList();
+    try { chgRefresh(); } catch (e) {}
+    const n = res.notas, nomes = a => a.slice(0, 6).map(cap).join(', ') + (a.length > 6 ? '…' : '');
+    const p = [];
+    if (n.puxados.length) p.push(`${n.puxados.length} habilidade(s) nova(s) ou atualizada(s) por outros admins (${nomes(n.puxados)})`);
+    if (n.apagadosPorOutros.length) p.push(`${n.apagadosPorOutros.length} removida(s) por outros (${nomes(n.apagadosPorOutros)})`);
+    alert(p.length ? `✅ Sincronizado.\n\n${p.join('\n')}\n\nSuas alterações ainda não commitadas continuam no ADM.` : '✅ Já estava tudo em dia — ninguém commitou nada novo.');
+  } catch (e) {
+    toast('❌ Não consegui sincronizar: ' + e.message, 'err');
+  } finally {
+    _abSyncando = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
   }
 }
 
