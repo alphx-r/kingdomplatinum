@@ -1312,6 +1312,7 @@ dialog#gal-zoom .gz-cap h3:empty,dialog#gal-zoom .gz-cap p:empty{display:none}
         <label>Vincular ao NPCdex<select id="fe-npc"><option value="">Sem vínculo</option></select></label>
         <label>Nome<input id="fe-nome" autocomplete="off" placeholder="Ex.: Profª. Helena Auren"></label>
         <label>Cargo ou função<input id="fe-cargo" autocomplete="off" placeholder="Ex.: Diretora e professora de Criação e Cuidados"></label>
+        <label id="fe-player-l">Player (quem usa este membro na Administração)<input id="fe-player" autocomplete="off" placeholder="Ex.: o nome do player no Kingdom Platinum (opcional)"></label>
         <label>Dinâmica do professor<input id="fe-dinamica" autocomplete="off" placeholder="Ex.: aulas práticas, em pequenos grupos (opcional)"></label>
         <fieldset class="fe-deps" id="fe-deps"><legend>Departamentos em que leciona</legend><p class="meta hint">Um professor pode estar em mais de um departamento, e um departamento pode ter vários professores.</p></fieldset>
         <fieldset class="fe-deps" id="fe-disc"><legend>Disciplinas que leciona</legend><p class="meta hint">Cadastre aqui as disciplinas do professor.</p><div class="fe-disc-add"><input id="fe-disc-in" autocomplete="off" placeholder="Ex.: Introdução a Botânica"><button class="btn sm out" type="button" id="fe-disc-add">Adicionar</button></div><div class="fe-chips" id="fe-disc-chips"></div></fieldset>
@@ -2686,18 +2687,19 @@ window.AMB_DOC=(function(){
     var l=(DB.equipe||[]).filter(function(m){var n=semTitulo(m.nome).replace(/\s+/g,'');return n&&(n===p||n.indexOf(p)===0);});
     return l.length===1?l[0]:null;
   }
+  function euLigado(){
+    var p=nrm(KPAdm.nome()).replace(/\s+/g,'');if(!p)return null;
+    return (DB.equipe||[]).filter(function(x){return x&&x.player&&nrm(x.player).replace(/\s+/g,'')===p;})[0]||null;
+  }
   function meuMembro(){
+    var lg=euLigado();if(lg)return lg;
     var id=euSalvo();if(id==='-')return null;
     if(id){var m=(DB.equipe||[]).filter(function(x){return String(x.id)===id;})[0];if(m)return m;}
     return euAuto();
   }
-  /* cor do carimbo: escolhida por cada membro em Minha área; fica salva neste navegador, por membro da equipe */
+  /* cor do carimbo: escolhida por cada membro em Minha área e gravada no cadastro dele (cor_carimbo), valendo em qualquer navegador */
   var COR_PADRAO='#e8648f';
-  function chaveCor(m){return 'amb_cor:'+(m&&m.id!=null?String(m.id):'');}
-  function corDe(nome){
-    var m=membroPor(String(nome||'').trim());if(!m)return COR_PADRAO;
-    try{var v=localStorage.getItem(chaveCor(m));return /^#[0-9a-f]{6}$/i.test(v||'')?v:COR_PADRAO;}catch(_){return COR_PADRAO;}
-  }
+  function corDe(nome){var m=membroPor(String(nome||'').trim()),v=m&&m.cor_carimbo;return /^#[0-9a-f]{6}$/i.test(v||'')?v:COR_PADRAO;}
   function euNome(){var m=meuMembro();return m?String(m.nome||'').trim():'';}
   /* barra lateral: nome e foto do membro da equipe (o player e o acesso ADM/MOD ficam na linha de baixo) */
   function pintarEu(){
@@ -2714,7 +2716,7 @@ window.AMB_DOC=(function(){
     var sel=h('select',{id:'mi-eu'});
     sel.appendChild(h('option',{value:'',t:'— Escolha quem você é na equipe —'}));
     nomesStaff().forEach(function(nm){sel.appendChild(h('option',{value:String(membroPor(nm).id),t:nm}));});
-    sel.value=m?String(m.id):'';
+    sel.value=m?String(m.id):'';sel.disabled=!!euLigado();
     sel.addEventListener('change',function(){
       try{localStorage.setItem(chaveEu(),sel.value||'-');}catch(_){}
       pintarEu();opcoesProf(euNome());desenharAulas();desenharMinha();
@@ -2728,22 +2730,28 @@ window.AMB_DOC=(function(){
     }else info.appendChild(h('span',{c:'meta',t:nomesStaff().length?'Escolha seu nome abaixo: assim as aulas e os carimbos saem em seu nome.':'A equipe ainda não foi cadastrada. Cadastre os membros na aba Equipe.'}));
     box.appendChild(h('div',{c:'card'},[h('div',{c:'eq-top'},[av,info]),h('label',{c:'meta'},[document.createTextNode('Eu sou '),sel])]));
     if(m){
+      var cor=corDe(eu),pode=ehAdm()||(euLigado()&&euLigado().id===m.id);
       var pv=h('canvas',{width:'200',height:'200',role:'img','aria-label':'Prévia do meu carimbo',style:'width:140px;height:140px;border-radius:12px;flex:none'});
-      var inp=h('input',{type:'color',id:'mi-cor',value:corDe(eu),'aria-label':'Cor do carimbo',style:'width:56px;height:36px;padding:2px;cursor:pointer'});
+      var inp=h('input',{type:'color',id:'mi-cor',value:cor,'aria-label':'Cor do carimbo',style:'width:56px;height:36px;padding:2px;cursor:pointer'});
       var pintarSelo=function(){
         var g=pv.getContext('2d');g.clearRect(0,0,200,200);g.fillStyle='#14213d';g.fillRect(0,0,200,100);g.fillStyle='#fffaf0';g.fillRect(0,100,200,100);
-        if(window.AMB_DOC&&AMB_DOC.selo)AMB_DOC.selo(g,{nome:eu,depto:deptosDe(m)[0]||'',cor:corDe(eu)},100,100,235);
+        if(window.AMB_DOC&&AMB_DOC.selo)AMB_DOC.selo(g,{nome:eu,depto:deptosDe(m)[0]||'',cor:cor},100,100,235);
       };
-      var usar=function(c){try{localStorage.setItem(chaveCor(m),c);}catch(_){}inp.value=c;pintarSelo();if($('fd-cv'))fdDesenhar();};
+      var usar=function(c){cor=c;inp.value=c;pintarSelo();};
       inp.addEventListener('input',function(){usar(inp.value);});
       var cores=h('div',{style:'display:flex;gap:6px;flex-wrap:wrap'});
       ['#e8648f','#d64545','#e8833a','#c9a227','#3f9d6b','#4a90d9','#8e5bd0','#f5f0e3'].forEach(function(c){
         cores.appendChild(h('button',{type:'button',c:'btn sm out',title:c,'aria-label':'Usar a cor '+c,style:'width:28px;height:28px;padding:0;border-radius:50%;background:'+c,onclick:function(){usar(c);}}));
       });
+      var salvar=h('button',{c:'btn sm',type:'button',t:'Salvar cor',onclick:function(){
+        msg('Salvando…');
+        staff('ambrosia_equipe_perfil',{id:m.id,cor_carimbo:cor===COR_PADRAO?'':cor}).then(carregar).then(function(){msg('Cor do carimbo salva.');desenharAdmin();if($('fd-cv'))fdDesenhar();}).catch(function(e){falha($('adm-msg'),e);});
+      }});
+      if(!pode)salvar.disabled=true;
       box.appendChild(h('div',{c:'card'},[h('h4',{t:'Cor do meu carimbo'}),
         h('div',{style:'display:flex;gap:16px;align-items:center;flex-wrap:wrap'},[pv,h('div',{style:'display:grid;gap:8px'},[inp,cores,
-          h('button',{c:'btn sm out',type:'button',t:'Voltar ao rosa padrão',onclick:function(){usar(COR_PADRAO);}}),
-          h('span',{c:'meta',t:'Vale para os carimbos de “Recepcionado” em seu nome. Fica salva neste navegador.'})])])]));
+          h('div',{c:'row'},[salvar,h('button',{c:'btn sm out',type:'button',t:'Voltar ao rosa padrão',onclick:function(){usar(COR_PADRAO);}})]),
+          h('span',{c:'meta',t:pode?'Vale para os carimbos de “Recepcionado” em seu nome, em qualquer navegador. Clique em Salvar cor para gravar.':'Só ADM, ou o membro ligado ao seu player, salva a cor. Peça a um ADM para preencher o campo Player deste membro na aba Equipe.'})])])]));
       pintarSelo();if(document.fonts&&document.fonts.ready)document.fonts.ready.then(pintarSelo);
     }
     var pend=DB.matriculas.filter(function(x){return x.status==='pendente';}).length;
@@ -3043,7 +3051,7 @@ window.AMB_DOC=(function(){
     edE=m;discEd=discsDe(m).slice();chipsDisc();
     npcLista().then(function(){
       opcoesNpc($('fe-npc'));
-      $('fe-npc').value=m.npc||'';$('fe-nome').value=m.nome||'';$('fe-cargo').value=m.cargo||'';$('fe-dinamica').value=m.dinamica||'';
+      $('fe-npc').value=m.npc||'';$('fe-nome').value=m.nome||'';$('fe-cargo').value=m.cargo||'';$('fe-dinamica').value=m.dinamica||'';$('fe-player').value=m.player||'';
       var dd=deptosDe(m);Array.prototype.forEach.call(document.querySelectorAll('#fe-deps input'),function(c){c.checked=dd.indexOf(c.value)>=0;});
       $('fe').classList.add('aberto');$('fe-h').textContent='Editar membro da equipe';$('fe-cancel').hidden=false;$('fe').scrollIntoView({behavior:'smooth',block:'start'});
     });
@@ -3054,6 +3062,7 @@ window.AMB_DOC=(function(){
     if(!nome){msg('Informe o nome do membro da equipe.');return;}
     if($('fe-disc-in').value.trim())addDisc();
     var d={nome:nome,cargo:$('fe-cargo').value.trim(),dinamica:$('fe-dinamica').value.trim(),npc:$('fe-npc').value,disciplinas:discEd.slice(),departamentos:Array.prototype.filter.call(document.querySelectorAll('#fe-deps input'),function(c){return c.checked;}).map(function(c){return c.value;})};
+    if(ehAdm())d.player=$('fe-player').value.trim();   /* só ADM liga o player ao membro (o servidor confere) */
     if(trava($('fe')))return;msg('Salvando…');
     staff('ambrosia_equipe_salvar',{membro:edE?Object.assign({id:edE.id},d):d})
       .then(function(){limparMembro();msg('Membro salvo.');return carregar();}).then(desenharAdmin).catch(function(e){falha($('adm-msg'),e);}).then(function(){trava($('fe'),true);});
@@ -3075,7 +3084,7 @@ window.AMB_DOC=(function(){
     });
   }
   function desenharEquipe(){
-    var box=$('le');box.textContent='';
+    var box=$('le');box.textContent='';$('fe-player-l').hidden=!ehAdm();
     if(!npcs)npcLista().then(function(){opcoesNpc($('fe-npc'));desenharEquipe();});
     var l=DB.equipe;
     if(!l.length){
@@ -3091,7 +3100,7 @@ window.AMB_DOC=(function(){
       if(ehAdm())k.push(h('button',{c:'btn sm out',type:'button',t:'Remover',onclick:function(){if(confirm('Remover “'+m.nome+'” da equipe?'))acao(staff('ambrosia_equipe_apagar',{id:m.id}));}}));
       var lig=n?h('a',{c:'meta',href:'/datadex/npcdex/'+encodeURIComponent(m.npc),target:'_blank',rel:'noopener',t:'NPCdex: '+n.nome})
         :h('span',{c:'meta',t:m.npc?(npcs&&npcs.length?'Vínculo “'+m.npc+'” não encontrado no NPCdex.':'Vínculo com o NPCdex: '+m.npc):'Sem vínculo com o NPCdex'});
-      box.appendChild(h('div',{c:'card'},[h('div',{c:'eq-top'},[av,h('h4',{t:m.nome})]),m.cargo?h('span',{c:'meta',t:m.cargo}):null,deptosDe(m).length?h('span',{c:'meta',t:(deptosDe(m).length>1?'Departamentos: ':'Departamento: ')+deptosDe(m).join(' · ')}):null,discsDe(m).length?h('span',{c:'meta',t:'Disciplina(s): '+discsDe(m).join(' · ')}):null,m.dinamica?h('span',{c:'meta',t:'Dinâmica: '+m.dinamica}):null,lig,h('div',{c:'row'},k)]));
+      box.appendChild(h('div',{c:'card'},[h('div',{c:'eq-top'},[av,h('h4',{t:m.nome})]),m.cargo?h('span',{c:'meta',t:m.cargo}):null,deptosDe(m).length?h('span',{c:'meta',t:(deptosDe(m).length>1?'Departamentos: ':'Departamento: ')+deptosDe(m).join(' · ')}):null,discsDe(m).length?h('span',{c:'meta',t:'Disciplina(s): '+discsDe(m).join(' · ')}):null,m.dinamica?h('span',{c:'meta',t:'Dinâmica: '+m.dinamica}):null,m.player?h('span',{c:'meta',t:'Player: '+m.player}):null,lig,h('div',{c:'row'},k)]));
     });
   }
 
