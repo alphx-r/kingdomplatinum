@@ -1103,6 +1103,19 @@
     });
     return out.length && out.some(b => b.pct > 0) ? out : null;
   }
+  // texto claro do ritmo: "anda 8 h normal → 3 h a 40% → para 13 h · repete a cada 24 h"
+  function descreverRitmo(r) {
+    if (!r) return 'sem pausas (anda o tempo todo na velocidade normal)';
+    const fh = h => String(+h.toFixed(2)).replace('.', ',') + ' h';
+    const ciclo = r.reduce((s, b) => s + b.h, 0);
+    return r.map((b, i) => b.pct === 0 ? `para ${fh(b.h)}` : `${i ? '' : 'anda '}${fh(b.h)} ${b.pct === 100 ? 'na velocidade normal' : 'a ' + b.pct + '% da velocidade'}`).join(' → ') + ` · repete a cada ${fh(ciclo)}`;
+  }
+  // de onde veio o ritmo deste pedaço (para mostrar ao player)
+  function origemRitmo(x) {
+    const pk = x.voo ? rtPk.fly : x.caminho === 'agua' ? rtPk.surf : x.tr === 'ride' ? rtPk.ride : null;
+    if (pk && pk.ritmo) return 'ritmo próprio de ' + pk.rotulo;
+    return (x.voo || x.caminho === 'agua' || x.tr === 'ride' || x.tr === 'montaria') ? 'ritmo geral dos Pokémon' : 'ritmo a pé e bicicletas';
+  }
   const fmtRitmo = r => r.map(b => `${String(b.h).replace('.', ',')} h ${b.pct === 0 ? 'parado' : b.pct + '%'}`).join(' → ');
   // ritmo de cada pedaço: transporte público (balsa, Flying Táxi) não cansa
   function ritmoDaPeca(x) {
@@ -1240,11 +1253,13 @@
     const pecas = o.cont.filter(x => x.horas > 0 && x.pts && x.pts.length > 1).map(x => ({ pts: x.pts.map(q => pct(q)), horas: x.horas * fator, ritmo: ritmoDaPeca(x), cam: x.voo ? 'voo' : x.caminho }));
     const dp = posLocal(o.dest);
     if (!pecas.length || !dp) return toast('Não foi possível montar o trajeto desta viagem.');
-    const pk = [rtPk.ride && rtTransp === 'ride' ? rtPk.ride.rotulo : '', rtPk.fly && rtTransp === 'fly' ? rtPk.fly.rotulo : '', rtPk.surf && o.cont.some(x => x.caminho === 'agua') ? 'Surf · ' + rtPk.surf.rotulo : ''].filter(Boolean);
+    const pk = [rtPk.surf && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'agua') ? 'Surf · ' + rtPk.surf.rotulo : '', rtPk.escalada && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'montanha') ? 'Escalada · ' + rtPk.escalada.rotulo : ''].filter(Boolean);
     const ant = ultimaDe(rtFicha);
     const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas, img: (ant && ant.img) || ((rtFichas || []).find(e => e.slug === rtFicha) || {}).foto || '',
       origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
     v.chegada = v.partida + linhaTempo(v).total * H_MS;
+    const rs = [...new Set(o.cont.map(x => { const r = ritmoDaPeca(x); return r ? origemRitmo(x) + ': ' + descreverRitmo(r) : ''; }).filter(Boolean))];
+    if (rs.length) v.ritmoTxt = rs.join(' | ');
     VJ.viagens.push(v); salvarVJ();
     rtOrig = ''; rtDest = ''; rtPonto.o = null; rtPonto.d = null; rtOpcoes = null; rtMarcar = null; barra();
     vjSel = rtFicha;
@@ -1285,6 +1300,7 @@
       <div>${linha}</div>
       ${ativa(e) ? `<div class="rt-vj-bar"><i style="width:${Math.round(e.prog * 100)}%"></i></div>
         <div class="rt-vj-sub">${esc(v.transp || '')}${v.transp ? ' · ' : ''}chegada prevista ${esc(fmtData(e.chegada))}</div>
+        <div class="rt-vj-sub">${v.ritmoTxt ? 'Ritmo: ' + esc(v.ritmoTxt) : 'Sem ritmo de descanso: anda direto até chegar.'}</div>
         ${pode ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(v.ficha)}')">Interromper viagem</button>` : '<div class="rt-vj-sub">Só o próprio player ou a administração podem interromper.</div>'}` : ''}
       ${adm}
     </div>`;
@@ -2101,11 +2117,15 @@
       ${htmlCapacidades()}
 
       <div class="rt-sub">Ritmo de descanso</div>
-      <div class="rt-dica">Blocos contados desde a partida, que se repetem até a chegada. Ex.: <b>8h 100%, 3h 40%, 9h 100%, 4h 0%</b> (0% = parado). Vazio = sem pausas. Balsa e Flying Táxi não cansam.</div>
+      <div class="rt-dica">Diz quanto tempo o grupo anda antes de cansar e descansar. Cada bloco é <b>horas + % da velocidade</b>, separados por vírgula, contados a partir da partida e repetidos até chegar. <b>100%</b> = velocidade normal, <b>40%</b> = mais devagar, <b>0%</b> = parado.<br>
+        Ex.: <b>8h 100%, 3h 40%, 13h 0%</b> = anda 8 h normal, mais 3 h devagar, dorme 13 h, e recomeça (um dia de 24 h).<br>
+        Vazio = sem pausas. Viagem mais curta que o 1º bloco não é afetada. Balsa e Flying Táxi não cansam.</div>
       <label class="rt-lbl">A pé e bicicletas</label>
-      <input value="${esc((RT.ritmos || {}).pessoa || '')}" placeholder="ex.: 8h 100%, 3h 40%" onchange="RTRotas.setRitmo('pessoa',this.value)">
-      <label class="rt-lbl">Pokémon (padrão; cada espécie pode ter o seu na tabela acima)</label>
-      <input value="${esc((RT.ritmos || {}).pokemon || '')}" placeholder="ex.: 6h 100%, 2h 0%" onchange="RTRotas.setRitmo('pokemon',this.value)">
+      <input value="${esc((RT.ritmos || {}).pessoa || '')}" placeholder="vazio = sem pausas · ex.: 8h 100%, 3h 40%, 13h 0%" onchange="RTRotas.setRitmo('pessoa',this.value)">
+      <div class="rt-ritmo-txt">${esc(descreverRitmo(lerRitmo((RT.ritmos || {}).pessoa)))}</div>
+      <label class="rt-lbl">Pokémon · ritmo geral <small>(vale para todo Pokémon que não tem ritmo próprio na coluna "Ritmo" da tabela acima)</small></label>
+      <input value="${esc((RT.ritmos || {}).pokemon || '')}" placeholder="vazio = sem pausas · ex.: 6h 100%, 2h 0%" onchange="RTRotas.setRitmo('pokemon',this.value)">
+      <div class="rt-ritmo-txt">${esc(descreverRitmo(lerRitmo((RT.ritmos || {}).pokemon)))}</div>
 
       <div class="rt-sub">Rascunho automático</div>
       <div class="rt-dica">Cria trechos retos entre cada local e os vizinhos da sua <b>rosa dos ventos</b> (fichas atuais) e usa os km do campo <b>rotas</b> quando existir.</div>
@@ -2124,7 +2144,7 @@
     const C = RT.capacidades || {}, ks = Object.keys(C).sort((a, b) => String(C[a].nome).localeCompare(String(C[b].nome), 'pt-BR'));
     const cel = (k, m) => `<td><input type="number" min="0" step="1" value="${C[k][m] ? esc(C[k][m]) : ''}" onchange="RTRotas.setCap('${esc(k)}','${m}',this.value)"></td>`;
     return `<table class="rt-tab rt-cap"><tr><th>Espécie</th>${MODOS_PK.map(m => `<th title="${esc(m.dica)}">${m.label}</th>`).join('')}<th>Ritmo</th><th></th></tr>
-      ${ks.map(k => `<tr><td><b>${esc(C[k].nome)}</b></td>${MODOS_PK.map(m => cel(k, m.id)).join('')}<td><input value="${esc(C[k].ritmo || '')}" placeholder="padrão" onchange="RTRotas.setCap('${esc(k)}','ritmo',this.value)"></td><td>${btnDel(`RTRotas.apagarCap('${esc(k)}')`)}</td></tr>`).join('')}
+      ${ks.map(k => `<tr><td><b>${esc(C[k].nome)}</b></td>${MODOS_PK.map(m => cel(k, m.id)).join('')}<td><input value="${esc(C[k].ritmo || '')}" placeholder="geral" title="${esc(C[k].ritmo ? descreverRitmo(lerRitmo(C[k].ritmo)) : 'Vazio: usa o ritmo geral dos Pokémon')}" onchange="RTRotas.setCap('${esc(k)}','ritmo',this.value)"></td><td>${btnDel(`RTRotas.apagarCap('${esc(k)}')`)}</td></tr>`).join('')}
       </table>
       <div class="rt-row"><input id="rtCapNova" placeholder="Espécie (ex.: Mudsdale)"><button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.novaCap(document.getElementById('rtCapNova').value)">${ic('mais', 15)}Adicionar</button></div>`;
   }
@@ -2904,9 +2924,9 @@
     _viagens: () => VJ, _estadoViagem: f => posAtual(f),
     setPk(modo, i) { const c = capazes(modo); rtPk[modo] = i === '' ? null : c.find(p => String(p.i) === String(i)) || null; if (!rtPk.ride && rtTransp === 'ride') rtTransp = 'pe'; if (!rtPk.fly && rtTransp === 'fly') rtTransp = 'pe'; desenharPainel(); rtRender(); },
     novaCap(nome) { nome = String(nome || '').trim(); const k = nrmPk(nome); if (!k) return; RT.capacidades = RT.capacidades || {}; if (!RT.capacidades[k]) RT.capacidades[k] = { nome }; salvar(); refrescarPk(); desenharPainel(); },
-    setCap(k, m, v) { const c = (RT.capacidades || {})[k]; if (!c) return; if (m === 'ritmo') { v = String(v).trim(); if (v) c.ritmo = v; else delete c.ritmo; } else { const n = num(v); if (n > 0) c[m] = n; else delete c[m]; } salvar(); refrescarPk(); },
+    setCap(k, m, v) { const c = (RT.capacidades || {})[k]; if (!c) return; if (m === 'ritmo') { v = String(v).trim(); if (v && !lerRitmo(v)) { toast('Não entendi o ritmo de ' + c.nome + '. Use, por exemplo: 6h 100%, 2h 0%'); desenharPainel(); return; } if (v) c.ritmo = v; else delete c.ritmo; desenharPainel(); } else { const n = num(v); if (n > 0) c[m] = n; else delete c[m]; } salvar(); refrescarPk(); },
     apagarCap(k) { if (RT.capacidades) delete RT.capacidades[k]; salvar(); refrescarPk(); desenharPainel(); },
-    setRitmo(k, v) { RT.ritmos = RT.ritmos || {}; v = String(v).trim(); if (v && !lerRitmo(v)) { toast('Não entendi o ritmo. Use, por exemplo: 8h 100%, 3h 40%'); return; } if (v) RT.ritmos[k] = v; else delete RT.ritmos[k]; salvar(); },
+    setRitmo(k, v) { RT.ritmos = RT.ritmos || {}; v = String(v).trim(); if (v && !lerRitmo(v)) { toast('Não entendi o ritmo. Use, por exemplo: 8h 100%, 3h 40%'); return; } if (v) RT.ritmos[k] = v; else delete RT.ritmos[k]; salvar(); desenharPainel(); },
     toggleReq(q) { if (rtReqs.has(q)) rtReqs.delete(q); else rtReqs.add(q); desenharPainel(); rtRender(); },
     escolherOpcao(ch) {
       rtSelChave = ch;
