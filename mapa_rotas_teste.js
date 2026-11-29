@@ -71,6 +71,7 @@
   const RT_MAX_OPCOES = 4;     // opções possíveis mostradas
   const RT_MAX_BLOQ = 3;       // opções indisponíveis mostradas
   const RT_SOBREPOSICAO = 0.7; // duas opções que dividem mais que isso do trajeto (em km) contam como "a mesma"
+  const RT_ZOOM_MINI = 3;      // a partir deste zoom (máx. do mapa = 4) os mini-locais aparecem direto no mapa
   const RT_IMA_PX = 10;        // "ímã" ao desenhar polígonos: gruda em vértices a menos de N px de tela
 
   // Ícones de linha (estilo "lucide") usados no painel e nos mini-locais
@@ -133,7 +134,9 @@
   let rtPatCam = 'neve';      // terreno escolhido para pintar
   let rtArea = null;          // local aberto na VISÃO DA ÁREA (mini-locais)
   let rtAddPonto = null;      // { pre:{nome,desc} } ou { mover:id } → próximo clique posiciona um mini-local
-  let rtPontoSel = null;      // mini-local selecionado
+  let rtPontoSel = null;      // mini-local selecionado (id)
+  let rtOrigMini = null;      // partida escolhida num mini-local: { id }
+  let rtZoomMini = false;     // zoom alto o bastante para mostrar os mini-locais
   const rtSecAbertas = new Set(['trechos']); // seções abertas na aba Rede
 
   function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {} }; }
@@ -159,6 +162,7 @@
   const virtual = id => id === '__o' || id === '__d';
   function nomeDe(id) {
     if (virtual(id)) {
+      if (id === '__o' && rtOrigMini) { const m = acharMini(rtOrigMini.id); if (m) return m.q.nome + ' · ' + nomeDe(m.local); }
       const p = rtPonto[id === '__o' ? 'o' : 'd'], t = p ? terrEm(px(p)) : null;
       return 'Ponto marcado' + (t ? ' em ' + nomeDe(t) : '');
     }
@@ -712,11 +716,14 @@
       P.forEach((q, i) => { const r = P[(i + 1) % P.length]; h += `<circle cx="${((q[0] + r[0]) / 2).toFixed(1)}" cy="${((q[1] + r[1]) / 2).toFixed(1)}" class="rt-mid" data-i="${i}"><title>Arraste para criar um vértice</title></circle>`; });
       P.forEach((q, i) => { h += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" class="rt-vert" data-i="${i}"><title>Arraste · duplo clique remove</title></circle>`; });
     }
-    if (rtArea) { h += areaMascara(); l += areaPontos(); }
+    if (rtArea) h += areaMascara();
+    l += minisHtml();
     s.innerHTML = h; Ld.innerHTML = l;
     document.body.classList.toggle('rt-poli', !!(rtDraw && rtDraw.modo === 'poli') || !!rtVert);
     document.body.classList.toggle('rt-area-on', !!rtArea);
     document.body.classList.toggle('rt-pondo', !!rtAddPonto);
+    document.body.classList.toggle('rt-marca-o', rtMarcar === 'o');
+    document.body.classList.toggle('rt-zoom-mini', rtZoomMini && !rtArea);
     document.querySelectorAll('#mapaPins .mapa-pin').forEach(p => {
       const id = p.dataset.id;
       p.classList.toggle('rt-pin-a', !!(rtDraw && rtDraw.modo === 'trecho' && rtDraw.a === id));
@@ -863,13 +870,15 @@
     p.classList.toggle('open', !!abrir);
     $('rtBtn') && $('rtBtn').classList.toggle('rt-on', !!abrir);
     if (!abrir) { rtVert = null; rtMarcar = null; barra(); }
-    if (abrir) desenharPainel();
+    if (abrir && rtAba === 'viagem' && !rtPonto.o) rtMarcar = 'o';
+    if (abrir) { barra(); desenharPainel(); }
     rtRender();
   }
   function trocarAba(a) {
     rtAba = a;
     if (a !== 'rede') rtVert = null;
     if (a !== 'viagem') rtMarcar = null;
+    else if (!rtPonto.o && !rtMarcar) rtMarcar = 'o';
     barra();
     document.querySelectorAll('#rtPanel .rt-tabs button').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
     desenharPainel(); rtRender();
@@ -888,22 +897,35 @@
     rtOpcoes = rtOrig && rtDest && rtOrig !== rtDest ? calcularOpcoes(rtOrig, rtDest, rtTransp, rtReqs) : null;
     if (rtOpcoes && !rtOpcoes.ok.concat(rtOpcoes.bloq).some(o => o.chave === rtSelChave)) { const t = rtOpcoes.ok.concat(rtOpcoes.bloq); rtSelChave = t[0] ? t[0].chave : null; }
   }
-  function htmlPonto(lado) {
-    const id = lado === 'o' ? '__o' : '__d', p = rtPonto[lado];
-    if (rtMarcar === lado) return `<div class="rt-marcando">Clique no mapa onde o grupo ${lado === 'o' ? 'está' : 'quer chegar'} (ou num pin) · <a href="#" onclick="event.preventDefault();RTRotas.marcar(null)">cancelar</a></div>`;
-    if (!p || (lado === 'o' ? rtOrig : rtDest) !== id) return '';
+  // Partida: sempre um ponto no mapa (ou um mini-local); o sistema diz em que território ele fica
+  function htmlPartida() {
+    const p = rtPonto.o, ativo = rtMarcar === 'o';
+    if (!p) return `<div class="rt-partida vazia${ativo ? ' on' : ''}" onclick="RTRotas.marcar('o')">
+        <span class="rt-partida-ic">${ic('pin', 18)}</span>
+        <div><b>${ativo ? 'Clique no mapa onde o grupo está' : 'Escolher partida no mapa'}</b><small>Ou num mini-local (aparecem com zoom alto)</small></div></div>`;
     const t = terrEm(px(p)), cam = terrenoEm(px(p)) || (t && RT.territorios[t].caminho);
-    return `<div class="rt-ponto-info">${t ? 'Em <b>' + esc(nomeDe(t)) + '</b>' : 'Fora de qualquer território'}${cam ? ' · terreno ' + esc(camDe(cam).label) : ''}</div>`;
+    const m = rtOrigMini ? acharMini(rtOrigMini.id) : null;
+    const titulo = m ? esc(m.q.nome) : t ? 'Em ' + esc(nomeDe(t)) : 'Ponto fora de territórios';
+    const sub = m ? esc(tipoPonto(m.q.tipo).label) + ' · ' + esc(nomeDe(m.local)) : (cam ? 'Terreno: ' + esc(camDe(cam).label) : 'Ligado ao caminho mais próximo');
+    return `<div class="rt-partida${ativo ? ' on' : ''}">
+        <span class="rt-partida-ic">${ic(m ? (m.q.tipo || 'ponto') : 'pin', 18)}</span>
+        <div><b>${titulo}</b><small>${ativo ? 'Clique em outro ponto do mapa para trocar' : sub}</small></div>
+        <button class="rt-btn rt-btn-sm" onclick="RTRotas.marcar(${ativo ? 'null' : "'o'"})">${ativo ? 'Cancelar' : 'Trocar'}</button></div>`;
+  }
+  function htmlPonto(lado) {
+    if (lado !== 'd') return '';
+    if (rtMarcar === 'd') return `<div class="rt-marcando">Clique no mapa ou num local para definir a chegada · <a href="#" onclick="event.preventDefault();RTRotas.marcar(null)">cancelar</a></div>`;
+    const p = rtPonto.d;
+    if (!p || rtDest !== '__d') return '';
+    return `<div class="rt-ponto-info">Ponto fora de qualquer território</div>`;
   }
   function htmlViagem() {
     const semRede = !RT.trechos.length;
     return `
       ${semRede ? `<div class="rt-aviso">A rede ainda está vazia. Vá em <b>Rede</b> e desenhe alguns trechos, ou em <b>Ajustes → Gerar rascunho</b> para criar ligações a partir da rosa dos ventos das fichas.</div>` : ''}
-      <div class="rt-od"><label class="rt-lbl">Partida</label><button class="rt-mini${rtMarcar === 'o' ? ' on' : ''}" onclick="RTRotas.marcar('o')" title="Marcar um ponto no mapa">${ic('pin', 13)}marcar no mapa</button></div>
-      <select id="rtOrig" onchange="RTRotas.setOD('o',this.value)">${opcoesLocais(rtOrig, 'o')}</select>
-      ${htmlPonto('o')}
-      <div class="rt-troca"><button onclick="RTRotas.trocarOD()" title="Inverter partida e chegada">${ic('troca', 14)}</button></div>
-      <div class="rt-od"><label class="rt-lbl">Chegada</label><button class="rt-mini${rtMarcar === 'd' ? ' on' : ''}" onclick="RTRotas.marcar('d')" title="Marcar um ponto no mapa">${ic('pin', 13)}marcar no mapa</button></div>
+      <label class="rt-lbl">Partida</label>
+      ${htmlPartida()}
+      <div class="rt-od"><label class="rt-lbl">Chegada</label><button class="rt-mini${rtMarcar === 'd' ? ' on' : ''}" onclick="RTRotas.marcar('d')" title="Escolher no mapa">${ic('pin', 13)}escolher no mapa</button></div>
       <select id="rtDest" onchange="RTRotas.setOD('d',this.value)">${opcoesLocais(rtDest, 'd')}</select>
       ${htmlPonto('d')}
       <label class="rt-lbl">Transporte</label>
@@ -1270,7 +1292,8 @@
       txt = `Clique no mapa para posicionar <b>${esc(q ? q.nome : (rtAddPonto.pre && rtAddPonto.pre.nome) || 'o novo mini-local')}</b>`;
       bts = '<button onclick="RTRotas.cancelarPonto()">Cancelar</button>';
     } else if (rtMarcar) {
-      txt = `Clique no mapa para marcar a <b>${rtMarcar === 'o' ? 'partida' : 'chegada'}</b> (ou num pin para usar o local)`;
+      txt = rtMarcar === 'o' ? 'Clique no mapa onde o grupo está para definir a <b>partida</b> · aproxime o zoom para ver os mini-locais'
+        : 'Clique no mapa ou num local para definir a <b>chegada</b>';
       bts = '<button onclick="RTRotas.marcar(null)">Cancelar</button>';
     }
     if (!txt) { b.style.display = 'none'; return; }
@@ -1306,10 +1329,16 @@
   // ── Marcar partida/chegada no mapa ───────────────────────────────────────
   function marcar(lado) { rtMarcar = lado; barra(); desenharPainel(); }
   function definirPonto(lado, p) {
-    rtPonto[lado] = p;
-    if (lado === 'o') rtOrig = '__o'; else rtDest = '__d';
+    if (lado === 'o') { rtPonto.o = p; rtOrigMini = null; rtOrig = '__o'; }
+    else {
+      // chegada: um clique dentro de um território vale como "ir até esse local"
+      const T = terrEm(px(p));
+      if (T) { rtDest = T; toast('Chegada: ' + nomeDe(T)); }
+      else { rtPonto.d = p; rtDest = '__d'; }
+    }
     rtMarcar = null; barra(); desenharPainel(); rtRender();
   }
+
 
   // ── Modal do trecho ───────────────────────────────────────────────────────
   function editarTrecho(id, novo) {
@@ -1415,12 +1444,24 @@
     }
     return `<path d="M0 0H${W}V${H}H0Z ${furo}" fill-rule="evenodd" class="rt-area-mask"/>${borda}`;
   }
-  function areaPontos() {
-    const cor = corTipo((loc(rtArea) || {}).tipo);
-    return pontosDe(rtArea).map(q => {
-      const on = rtPontoSel === q.id;
-      return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.selPonto('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
-        <span class="rt-mp-nome">${esc(q.nome)}</span>${on && q.desc ? `<span class="rt-mp-desc">${esc(q.desc)}</span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
+  function acharMini(id) {
+    for (const local of Object.keys(RT.pontos || {})) { const q = (RT.pontos[local] || []).find(x => x.id === id); if (q) return { local, q }; }
+    return null;
+  }
+  // Mini-locais na tela: os do local aberto na visão da área, ou todos quando o zoom está alto.
+  // Clicar num deles mostra os detalhes e o botão "Partir daqui" (são os únicos pontos fixos
+  // que podem ser partida); com a partida em modo "escolher no mapa", o clique já define a partida.
+  function minisHtml() {
+    const locs = rtArea ? [rtArea] : rtZoomMini ? Object.keys(RT.pontos || {}).filter(id => loc(id)) : [];
+    const origem = rtOrig === '__o' && rtOrigMini ? rtOrigMini.id : null;
+    return locs.map(local => {
+      const cor = corTipo((loc(local) || {}).tipo);
+      return pontosDe(local).map(q => {
+        const on = rtPontoSel === q.id, part = origem === q.id;
+        return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}${part ? ' partida' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.cliqueMini('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
+          <span class="rt-mp-nome">${esc(q.nome)}</span>${on ? `<span class="rt-mp-desc"><small>${esc(tipoPonto(q.tipo).label)} · ${esc(nomeDe(local))}</small>${q.desc ? esc(q.desc) : ''}
+            <button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 13)}${part ? 'Partida atual' : 'Partir daqui'}</button></span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
+      }).join('');
     }).join('');
   }
   function htmlArea() {
@@ -1436,6 +1477,7 @@
       ${pts.length ? `<ul class="rt-area-lista">${pts.map(q => { const on = rtPontoSel === q.id; return `<li class="${on ? 'on' : ''}" onclick="RTRotas.selPonto('${esc(q.id)}')">
           <span class="rt-mp-ic" style="--c:${cor}">${ic(q.tipo || 'ponto', 14)}</span>
           <div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}</small>${on && q.desc ? `<p>${esc(q.desc)}</p>` : ''}</div>
+          <button class="rt-ib" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')" title="Partir daqui">${ic('pin', 14)}</button>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.editarPonto('${esc(q.id)}')" title="Editar">${ic('lapis', 14)}</button>
           <button class="rt-ib rt-del" onclick="event.stopPropagation();RTRotas.apagarPonto('${esc(q.id)}')" title="Excluir">${ic('lixo', 14)}</button></li>`; }).join('')}</ul>`
         : '<div class="rt-vazio">Nenhum mini-local ainda.</div>'}
@@ -1466,6 +1508,14 @@
     if (canvas && typeof mapaReset === 'function') { esconderEtiquetas(550); canvas.style.transition = 'transform .5s cubic-bezier(.2,.8,.2,1)'; mapaReset(); setTimeout(() => { canvas.style.transition = ''; }, 550); }
   }
   function selPonto(pid) { rtPontoSel = rtPontoSel === pid ? null : pid; desenharArea(); rtRender(); }
+  function cliqueMini(pid) { if (rtMarcar === 'o') origemMini(pid); else selPonto(pid); }
+  function origemMini(pid) {
+    const m = acharMini(pid); if (!m) return;
+    rtPonto.o = [m.q.x, m.q.y]; rtOrigMini = { id: pid }; rtOrig = '__o'; rtMarcar = null; rtPontoSel = null;
+    if (rtArea) { rtArea = null; rtAddPonto = null; desenharArea(); }
+    rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem');
+    toast('Partida: ' + m.q.nome + ' (' + nomeDe(m.local) + ')');
+  }
   function novoPonto(pre) { rtAddPonto = { pre: pre || null }; barra(); rtRender(); }
   function posicionarTuristico(i) { const x = turisticosSoltos(rtArea)[i]; if (x) novoPonto({ nome: x.nome, desc: x.desc, tipo: 'marco' }); }
   function colocarPonto(p) {
@@ -1559,6 +1609,7 @@
       const sc = (typeof _mapaScale !== 'undefined' && _mapaScale) || 1;
       const s2 = svg(); if (s2) s2.style.setProperty('--rt-inv', (1 / sc).toFixed(4));
       const d = labels();
+      if ((sc >= RT_ZOOM_MINI) !== rtZoomMini) { rtZoomMini = sc >= RT_ZOOM_MINI; if (rtIniciado) setTimeout(rtRender, 0); }
       if (d) { d.style.setProperty('--sc', sc); d.style.setProperty('--px', (typeof _mapaPanX !== 'undefined' ? _mapaPanX : 0) + 'px'); d.style.setProperty('--py', (typeof _mapaPanY !== 'undefined' ? _mapaPanY : 0) + 'px'); }
     };
     if (canvas) new MutationObserver(inv).observe(canvas, { attributes: true, attributeFilter: ['style'] });
@@ -1626,8 +1677,9 @@
   window.abrirMapaPopup = function (id) {
     if (rtDraw && rtDraw.modo === 'trecho') { cliquePin(id); return; }
     if (rtDraw || rtArea) return;
+    if (rtMarcar === 'o') return; // pins principais não são partida (só pontos no território ou mini-locais)
     if (rtMarcar) {
-      if (rtMarcar === 'o') rtOrig = id; else rtDest = id;
+      rtDest = id;
       rtMarcar = null; barra(); desenharPainel(); rtRender(); return;
     }
     popupOrig.apply(this, arguments);
@@ -1637,7 +1689,8 @@
   window.mapaRotaDefinir = function (tipo) {
     const l = typeof _mapaLocalAtual !== 'undefined' ? _mapaLocalAtual : null;
     if (!l) return;
-    if (tipo === 'origem') rtOrig = l.id; else rtDest = l.id;
+    if (tipo === 'origem') return; // a partida é escolhida direto no mapa
+    rtDest = l.id;
     if (typeof fecharMapaPopup === 'function') fecharMapaPopup();
     rtAba = 'viagem';
     abrirPainel(true); trocarAba('viagem');
@@ -1648,7 +1701,7 @@
     apagarTrecho, redesenhar, inverterTrecho, carregarRegra, salvarRegra, apagarRegra, salvarEscala, calibrar,
     gerarRascunho, exportar, copiar, importar, limpar, apagarRegraLista, desenharPoli, concluirPoli, editarVertices,
     apagarTerritorio, apagarTerreno, marcar, abrirRegra,
-    entrarArea, sairArea, selPonto, novoPonto, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
+    entrarArea, sairArea, selPonto, cliqueMini, origemMini, novoPonto, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
     cancelarPonto() { rtAddPonto = null; barra(); rtRender(); },
     secToggle(k, aberto) { if (aberto) rtSecAbertas.add(k); else rtSecAbertas.delete(k); },
     mostrar(k, v) { rtVer_[k] = !!v; rtRender(); },
