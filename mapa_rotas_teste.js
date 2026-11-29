@@ -715,17 +715,26 @@
     const data = dataPartida(), staff = staffOk(), add = (l, t) => { if (!l.includes(t)) l.push(t); };
     cont.forEach(x => {
       if (!x.horas || !x.pts || x.pts.length < 2) return;
-      const meio = pontoNaLinha(x.pts.map(q => pct(q)), 0.5).q, c = climaRota(meio, data); if (!c) return;
-      const t = passos[x.passo] && passos[x.passo].trecho;
-      const onde = x.terr ? nomeDe(x.terr) : t ? nomeTrecho(t) : x.voo ? 'a rota aérea' : 'o caminho';
-      const cat = catPeca(x);
-      if (c.ev && c.ev.fecha_trechos) return add(out.bloq, staff ? `Evento "${nomeEvento(c.ev)}" fecha ${onde}` : `${onde} está fechado por um evento climático`);
-      const tab = CLIMA_VIAGEM[c.icon]; if (!tab || !(cat in tab)) return;
-      const f = tab[cat];
-      if (f == null) return add(out.bloq, staff ? `${c.nome} em ${onde}: sem ${CAT_LABEL[cat]} neste dia` : `O tempo não permite ${CAT_LABEL[cat]} em ${onde} neste dia`);
+      // amostra o pedaço a cada ~40 km (até 8 pontos) e fica com o pior: um voo longo atravessa várias zonas
+      const t = passos[x.passo] && passos[x.passo].trecho, cat = catPeca(x), ptsP = x.pts.map(q => pct(q)), n = Math.max(1, Math.min(8, Math.ceil((x.km || 0) / 40)));
+      const ondeDe_ = q => x.terr ? nomeDe(x.terr) : t ? nomeTrecho(t) : x.voo ? (terrEm(q) ? 'a rota aérea perto de ' + nomeDe(terrEm(q)) : 'a rota aérea') : 'o caminho';
+      let pior = null;
+      for (let k = 0; k < n; k++) {
+        const q = pontoNaLinha(ptsP, (k + 0.5) / n).q, c = climaRota(q, data); if (!c) continue;
+        if (c.ev && c.ev.fecha_trechos) { pior = { fecha: true, c, q }; break; }
+        const tab = (c.ev && c.ev.efeito) || CLIMA_VIAGEM[c.icon]; if (!tab || !(cat in tab)) continue;
+        const f = tab[cat];
+        if (f == null) { if (!pior || pior.f != null) pior = { f: null, c, q }; continue; }
+        if (!pior || (pior.f != null && f < pior.f)) pior = { f, c, q };
+      }
+      if (!pior) return;
+      const em = o => /^a /.test(o) ? 'n' + o : 'em ' + o;
+      const c = pior.c, onde = ondeDe_(pior.q), f = pior.f, cn = c.ev && c.ev.efeito ? nomeEvento(c.ev) : c.nome;
+      if (pior.fecha) return add(out.bloq, staff ? `Evento "${nomeEvento(c.ev)}" fecha ${onde}` : `${onde} está fechado por um evento climático`);
+      if (f == null) return add(out.bloq, staff ? `${cn} ${em(onde)}: sem ${CAT_LABEL[cat]} neste dia` : `O tempo não permite ${CAT_LABEL[cat]} ${em(onde)} neste dia`);
       if (f >= 1) return;
       const extra = x.horas / f - x.horas; x.horas += extra; x.vel = (x.vel || 0) * f; x.climaF = f; out.extraH += extra;
-      add(out.av, staff ? `${c.nome} em ${onde}: ${CAT_LABEL[cat]} ${Math.round((1 - f) * 100)}% mais lento` : `O tempo deixa ${onde} mais lento neste dia (${CAT_LABEL[cat]})`);
+      add(out.av, staff ? `${cn} ${em(onde)}: ${CAT_LABEL[cat]} ${Math.round((1 - f) * 100)}% mais lento` : `O tempo deixa ${onde} mais lento neste dia (${CAT_LABEL[cat]})`);
     });
     return out;
   }
@@ -1705,7 +1714,7 @@
   function relogio(h) {
     vjOffset = h ? vjOffset + h * H_MS : 0;
     try { sessionStorage.setItem('mapa_rotas_relogio', String(vjOffset)); } catch (e) {}
-    checarChegadas(); atualizarViajantes(); if (rtAba === 'viagem') desenharPainel(); jogadores();
+    aplicarEventos(); checarChegadas(); atualizarViajantes(); if (rtAba === 'viagem') desenharPainel(); jogadores();
   }
   function simularOutros(n) {
     const ls = locais().filter(l => posLocal(l.id)); if (ls.length < 2) return toast('Poucos locais no mapa para simular.');
@@ -2276,11 +2285,62 @@
   // protótipo (RT.eventos_teste) e podem FECHAR os trechos onde valem; nada é gravado no Weather Cast.
   let rtOvrReais = [], rtEvVer = 0;
   const hojeStr = () => { const d = new Date(agora()); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  // ── Eventos naturais (automáticos) ──
+  // Sorteados por TIPO de zona e estação, uma chance por semana; o mesmo sorteio para todo mundo (semente fixa).
+  // A administração cancela um evento ou força um modelo. efeito = velocidade que sobra (como CLIMA_VIAGEM).
+  const EV_NATURAIS = [
+    { tipo: 'furacao', nome: 'Furacão', ico: '🌀', condicao: 'tempestade', fecha: true, chance: 0.08, dur: [2, 4], est: ['verao', 'outono'],
+      zonas: ['Oceânica', 'Tropical', 'Monções', 'Equatorial', 'Subtropical úmida'], efeito: { terra: null, fly: null, taxi: null, surf: null, balsa: null } },
+    { tipo: 'areia', nome: 'Tempestade de areia', ico: '🏜️', condicao: 'vento', chance: 0.12, dur: [1, 2], est: ['primavera', 'verao', 'outono'],
+      zonas: ['Desértica', 'Semiárida', 'Desértica fria', 'Savana'], efeito: { terra: 0.5, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
+    { tipo: 'calor', nome: 'Onda de calor', ico: '🔥', condicao: 'sol', dT: 7, chance: 0.10, dur: [3, 5], est: ['verao'],
+      zonas: ['Tropical', 'Temperada', 'Desértica', 'Savana', 'Mediterrânea', 'Subtropical úmida', 'Semiárida', 'Continental'], efeito: { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1 } },
+    { tipo: 'frio', nome: 'Onda de frio', ico: '🥶', condicao: 'nublado', dT: -9, chance: 0.10, dur: [3, 5], est: ['inverno'],
+      zonas: ['Temperada', 'Fria', 'Continental', 'Subártica (taiga)', 'Mediterrânea', 'Subtropical úmida'], efeito: { terra: 0.85, fly: 0.85, taxi: 1, surf: 0.9, balsa: 1 } },
+    { tipo: 'nevasca', nome: 'Nevasca', ico: '🌨️', condicao: 'neve', chance: 0.12, dur: [1, 3], est: ['inverno', 'outono'],
+      zonas: ['Polar', 'Fria', 'Tundra', 'Subártica (taiga)', 'Alta montanha', 'Continental'], efeito: { terra: 0.35, fly: null, taxi: null, surf: 0.5, balsa: 0.6 } },
+    { tipo: 'erupcao', nome: 'Erupção', ico: '🌋', condicao: 'cinzas', chance: 0.05, dur: [1, 3], est: ['primavera', 'verao', 'outono', 'inverno'],
+      zonas: ['Vulcânica'], efeito: { terra: 0.6, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
+  ];
+  const evModelo = t => EV_NATURAIS.find(m => m.tipo === t);
+  const hashS = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const diaNum = str => { const [y, m, d] = str.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 864e5); };
+  const diaStr = n => new Date(n * 864e5).toISOString().slice(0, 10);
+  function faixaZonaEst(z, est) { const pf = perfilZ(z), e = pf && pf.estacoes && pf.estacoes[est]; return e ? { min: e.tempMin, max: e.tempMax } : null; }
+  function eventoDeModelo(m, zona, ini, fim, id, est) {
+    const f = m.dT ? faixaZonaEst(zona, est || estAtiva()) : null;
+    return { id, tipo: m.tipo, nota: m.nome, condicao: m.condicao, escopo: 'zona', escopo_valor: zona, data_inicio: ini, data_fim: fim,
+      temp_min: f ? Math.round(f.min + m.dT) : null, temp_max: f ? Math.round(f.max + m.dT) : null, fecha_trechos: !!m.fecha, efeito: m.efeito };
+  }
+  // eventos naturais de -7 a +21 dias do relógio atual
+  function eventosNaturais() {
+    if (RT.eventos_naturais === false || !WC()) return [];
+    const est = estAtiva(), hoje = diaNum(hojeStr()), zonas = [...new Set((RT.climas || []).map(z => z.zona))], out = [];
+    for (let w = Math.floor((hoje - 7) / 7); w <= Math.floor((hoje + 21) / 7); w++) {
+      zonas.forEach(z => {
+        const cands = EV_NATURAIS.filter(m => m.zonas.includes(z) && m.est.includes(est));
+        for (const m of cands) {
+          const h = hashS(m.tipo + '|' + z + '|' + w);
+          if ((h % 1000) / 1000 >= m.chance) continue;
+          const ini = w * 7 + (hashS('d' + h) % 7), dur = m.dur[0] + (hashS('n' + h) % (m.dur[1] - m.dur[0] + 1));
+          out.push(eventoDeModelo(m, z, diaStr(ini), diaStr(ini + dur - 1), 'nat-' + m.tipo + '-' + nrmPk(z) + '-' + w, est));
+          break; // no máximo um por zona por semana
+        }
+      });
+    }
+    return out.map(e => Object.assign(e, { natural: true, cancelado: (RT.eventos_cancelados || []).includes(e.id) }));
+  }
   function aplicarEventos() {
     if (!WC()) return;
     const teste = (RT.eventos_teste || []).map(e => Object.assign({}, e, { ativo: true, _teste: true }));
-    WC().configurar({ overrides: teste.concat(rtOvrReais) }); // os de teste vêm primeiro (ganham no mesmo escopo)
+    const nat = eventosNaturais().filter(e => !e.cancelado).map(e => Object.assign({}, e, { ativo: true }));
+    // ordem = prioridade no mesmo escopo: teste da adm › forçados do Weather Cast › naturais
+    WC().configurar({ overrides: teste.concat(rtOvrReais, nat) });
     rtEvVer++; rtClimaCache.clear();
+  }
+  function cancelarNatural(id, voltar) {
+    const l = new Set(RT.eventos_cancelados || []); if (voltar) l.delete(id); else l.add(id);
+    RT.eventos_cancelados = [...l]; salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes();
   }
   function htmlClimaRota() {
     const on = RT.clima_rota !== false;
@@ -2300,7 +2360,9 @@
     return `<div class="rt-sub">Eventos climáticos</div>
       <div class="rt-dica">Os eventos forçados do Weather Cast já valem aqui (zona, local ou mapa inteiro) e aparecem no popup do personagem. Para testar sem mexer no Weather Cast, crie um evento só deste protótipo; ele pode fechar os trechos onde vale.</div>
       ${rtOvrReais.length || ev.length ? `<ul class="rt-lista">${ev.map(e => li(e, true)).join('')}${rtOvrReais.map(e => li(e, false)).join('')}</ul>` : ''}
-      <details class="rt-ev-form"><summary>+ Evento de teste</summary>
+      ${htmlNaturais()}
+      <details class="rt-ev-form"><summary>+ Forçar um evento (teste)</summary>
+        <label class="rt-lbl">Modelo</label><select id="rtEvMod"><option value="">Livre (escolho a condição)</option>${EV_NATURAIS.map(m => `<option value="${m.tipo}">${m.ico} ${esc(m.nome)}</option>`).join('')}</select>
         <label class="rt-lbl">Nome</label><input id="rtEvNome" placeholder="Ex.: Furacão Kaia">
         <div class="rt-grid2"><div><label class="rt-lbl">Condição</label><select id="rtEvCond">${conds.map(c => `<option value="${c}"${c === 'tempestade' ? ' selected' : ''}>${COND_ICO[c] || ''} ${esc(W.CONDICOES[c].nome)}</option>`).join('')}</select></div>
           <div><label class="rt-lbl">Onde</label><select id="rtEvEsc" onchange="document.getElementById('rtEvZ').style.display=this.value==='zona'?'':'none';document.getElementById('rtEvL').style.display=this.value==='local'?'':'none'"><option value="zona">Uma zona</option><option value="local">Um local</option><option value="global">Mapa inteiro</option></select></div></div>
@@ -2312,11 +2374,23 @@
         <button class="rt-btn rt-btn-pri" onclick="RTRotas.addEvento()">Criar evento de teste</button>
       </details>`;
   }
+  function htmlNaturais() {
+    const on = RT.eventos_naturais !== false, hj = hojeStr();
+    const l = eventosNaturais().filter(e => e.data_fim >= hj).sort((a, b) => a.data_inicio.localeCompare(b.data_inicio));
+    const fmtD = d => d.slice(8, 10) + '/' + d.slice(5, 7);
+    return `<label class="rt-check"><input type="checkbox" ${on ? 'checked' : ''} onchange="RTRotas.setNaturais(this.checked)"> Eventos naturais automáticos (por tipo de zona e estação)</label>
+      <div class="rt-dica">Uma chance por semana em cada tipo de zona desenhada, sorteada igual para todos. Estação considerada: ${esc(EST_LABEL[estAtiva()] || estAtiva())}. Modelos: ${EV_NATURAIS.map(m => m.ico + ' ' + esc(m.nome) + ' ' + Math.round(m.chance * 100) + '%').join(' · ')}.</div>
+      ${on ? (l.length ? `<ul class="rt-lista">${l.map(e => { const m = evModelo(e.tipo), agoraEv = e.data_inicio <= hj; return `<li${e.cancelado ? ' style="opacity:.5"' : ''}><span class="rt-dot" style="background:${agoraEv ? '#dc2626' : '#0ea5e9'}"></span><div class="rt-li-txt"><b>${m.ico} ${esc(m.nome)}${e.cancelado ? ' (cancelado)' : agoraEv ? ' · agora' : ''}</b>
+        <small>zona ${esc(e.escopo_valor)} · ${fmtD(e.data_inicio)} a ${fmtD(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${e.temp_min != null ? ' · ' + e.temp_min + '° a ' + e.temp_max + '°' : ''}</small></div>
+        <button class="rt-btn rt-btn-sm" onclick="RTRotas.cancelarNatural('${esc(e.id)}',${e.cancelado})">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></li>`; }).join('')}</ul>` : '<div class="rt-dica">Nenhum evento natural nas próximas 3 semanas para as zonas desenhadas.</div>') : ''}`;
+  }
   function addEvento() {
     const g = id => $(id) && $(id).value, esc_ = g('rtEvEsc');
-    const e = { id: novoId('ev'), nota: (g('rtEvNome') || '').trim(), condicao: g('rtEvCond'), escopo: esc_, escopo_valor: esc_ === 'zona' ? g('rtEvZ') : esc_ === 'local' ? g('rtEvL') : null,
+    const mod = evModelo(g('rtEvMod') || '');
+    const e = { id: novoId('ev'), nota: (g('rtEvNome') || '').trim() || (mod ? mod.nome : ''), condicao: mod ? mod.condicao : g('rtEvCond'), escopo: esc_, escopo_valor: esc_ === 'zona' ? g('rtEvZ') : esc_ === 'local' ? g('rtEvL') : null,
       data_inicio: g('rtEvIni') || hojeStr(), data_fim: g('rtEvFim') || g('rtEvIni') || hojeStr(), temp_min: g('rtEvTmin') === '' ? null : Number(g('rtEvTmin')), temp_max: g('rtEvTmax') === '' ? null : Number(g('rtEvTmax')), fecha_trechos: !!($('rtEvFecha') && $('rtEvFecha').checked) };
     if (e.data_fim < e.data_inicio) { const t = e.data_fim; e.data_fim = e.data_inicio; e.data_inicio = t; }
+    if (mod) { e.tipo = mod.tipo; e.efeito = mod.efeito; e.fecha_trechos = e.fecha_trechos || !!mod.fecha; if (mod.dT && e.temp_min == null && e.temp_max == null && esc_ === 'zona') { const f = faixaZonaEst(e.escopo_valor, estAtiva()); if (f) { e.temp_min = Math.round(f.min + mod.dT); e.temp_max = Math.round(f.max + mod.dT); } } }
     if (esc_ !== 'global' && !e.escopo_valor) return toast('Escolha a zona ou o local.');
     RT.eventos_teste = (RT.eventos_teste || []).concat(e); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes();
     toast('Evento de teste criado: ' + nomeEvento(e));
@@ -3323,7 +3397,8 @@
       desenharPainel(); rtRender();
     },
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
-    agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo,
+    agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo, cancelarNatural,
+    setNaturais(v) { RT.eventos_naturais = !!v; salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes(); },
     setRepel(v) { rtRepel = !!v; desenharPainel(); },
     setClimaRota(v) { RT.clima_rota = !!v; salvar(); rtClimaCache.clear(); desenharPainel(); rtRender(); },
     setItemViagem(k, v) { RT.itens_viagem = Object.assign({}, RT.itens_viagem || {}, { [k]: /_h$/.test(k) ? (num(v) || ITENS_PADRAO[k]) : String(v).trim() }); salvar(); desenharPainel(); },
