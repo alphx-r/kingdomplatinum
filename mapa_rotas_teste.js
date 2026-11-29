@@ -30,7 +30,7 @@
 
    Formato salvo:
    { versao:1, km_por_px:0.25,
-     trechos:[{ id, a, b, pts:[[x%,y%],...], caminho, mao_unica, status, requisito, km_manual, nota, rascunho }],
+     trechos:[{ id, a, b, nome?, pts:[[x%,y%],...], caminho, mao_unica, status, requisito, km_manual, nota, rascunho }],
      locais:{ <local_id>:{ requisito, extra_min, extra_max, nota, sem_pouso } },
      territorios:{ <local_id>:{ pts:[[x%,y%],...], caminho } },
      terrenos:[{ id, caminho, pts:[[x%,y%],...] }],
@@ -188,7 +188,7 @@
   const corTipo = t => (typeof TIPO_CONFIG !== 'undefined' && TIPO_CONFIG[t] && TIPO_CONFIG[t].cor) || '#2563a8';
   const num = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : 0; };
   const semPouso = id => virtual(id) || ehJunc(id) || !!(RT.locais[id] && RT.locais[id].sem_pouso);
-  const nomeTrecho = t => t ? nomeDe(t.a) + ' – ' + nomeDe(t.b) : 'ligação ao ponto marcado';
+  const nomeTrecho = t => t ? (t.nome || nomeDe(t.a) + ' – ' + nomeDe(t.b)) : 'ligação ao ponto marcado';
   const temTerr = id => !!(id && !virtual(id) && RT.territorios[id] && (RT.territorios[id].pts || []).length >= 3 && loc(id));
 
   function imgTam() {
@@ -713,7 +713,7 @@
         const dash = fechada ? 'rt-d-fechada' : (t.caminho === 'agua' ? 'rt-d-agua' : (t.rascunho ? 'rt-d-rasc' : ''));
         const edit = !rtDraw && !rtVert;
         h += `<g class="rt-trecho${edit ? ' rt-clicavel' : ''}" data-id="${esc(t.id)}">` +
-          `<title>${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.requisito ? ' · requer ' + esc(t.requisito) : ''}${fechada ? ' · FECHADA' : ''}</title>` +
+          `<title>${t.nome ? esc(t.nome) + ' · ' : ''}${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.requisito ? ' · requer ' + esc(t.requisito) : ''}${fechada ? ' · FECHADA' : ''}</title>` +
           `<polyline points="${pts}" class="rt-hit"/><polyline points="${pts}" class="rt-casing"/>` +
           `<polyline points="${pts}" class="rt-linha ${dash}" stroke="${fechada ? '#e5484d' : cam.cor}"/>` +
           (t.mao_unica ? seta(l2.map(px), fechada ? '#e5484d' : cam.cor) : '') + `</g>`;
@@ -1055,7 +1055,7 @@
       });
       const meioTr = p.voo ? 'Flying Táxi' : trDe(p.tr).label;
       itens += `<li>
-        <div class="rt-p-tit">${esc(nomeDe(p.de))} → ${esc(nomeDe(p.ate))}</div>
+        <div class="rt-p-tit">${esc(nomeDe(p.de))} → ${esc(nomeDe(p.ate))}${p.trecho && p.trecho.nome ? ` <small>· ${esc(p.trecho.nome)}</small>` : ''}</div>
         <div class="rt-p-det">${fmtKm(km)}${p.voo ? ' em linha reta' : ''} · ${esc(meioTr)} · <b>${fmtH(h)}</b>${notaIni || notaFim ? ` <i>(${esc([notaIni, notaFim].filter(Boolean).join(', '))})</i>` : ''}
           ${p.trecho && p.trecho.requisito ? `<span class="rt-req${rtReqs.has(p.trecho.requisito) ? ' rt-req-ok' : ''}">requer ${esc(p.trecho.requisito)}</span>` : ''}
           ${p.trecho && p.trecho.status === 'fechada' ? '<span class="rt-req">fechado</span>' : ''}</div>
@@ -1125,8 +1125,8 @@
         ${lista.length ? `<ul class="rt-lista">${lista.map(t => {
           const cam = camDe(t.caminho);
           return `<li><span class="rt-dot" style="background:${t.status === 'fechada' ? '#e5484d' : cam.cor}"></span>
-            <div class="rt-li-txt"><b>${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))}</b>
-              <small>${fmtKm(kmTrecho(t))}${t.km_manual > 0 ? ' (manual)' : ''} · ${esc(cam.label)}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · <span class="rt-vermelho">fechada</span>' : ''}${t.rascunho ? ' · <i>rascunho</i>' : ''}</small></div>
+            <div class="rt-li-txt"><b>${t.nome ? esc(t.nome) : `${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))}`}</b>
+              <small>${t.nome ? `${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ` : ''}${fmtKm(kmTrecho(t))}${t.km_manual > 0 ? ' (manual)' : ''} · ${esc(cam.label)}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · <span class="rt-vermelho">fechada</span>' : ''}${t.rascunho ? ' · <i>rascunho</i>' : ''}</small></div>
             ${btnEd(`RTRotas.editarTrecho('${esc(t.id)}')`)}${btnDel(`RTRotas.apagarTrecho('${esc(t.id)}')`)}</li>`;
         }).join('')}</ul>` : '<div class="rt-vazio">Nenhum trecho ainda.</div>'}`)}
       ${juncs.length ? sec('juncoes', 'Entroncamentos', juncs.length, `
@@ -1215,7 +1215,7 @@
       <div class="rt-row"><input id="rtEscala" type="number" step="0.5" min="0.1" value="${+(RT.km_por_px * 100).toFixed(2)}" style="max-width:110px"> <span>km por 100 px</span>
         <button class="rt-btn" onclick="RTRotas.salvarEscala()">Aplicar</button></div>
       <div class="rt-dica">Ou calibre por um trecho conhecido (ex.: “a Rota 1 tem 12 km”):</div>
-      <select id="rtCalT">${RT.trechos.map(t => `<option value="${esc(t.id)}">${esc(nomeDe(t.a))} ↔ ${esc(nomeDe(t.b))} (${fmtKm(kmMedido(t))})</option>`).join('') || '<option value="">— desenhe um trecho primeiro —</option>'}</select>
+      <select id="rtCalT">${RT.trechos.map(t => `<option value="${esc(t.id)}">${esc(nomeTrecho(t))} (${fmtKm(kmMedido(t))})</option>`).join('') || '<option value="">— desenhe um trecho primeiro —</option>'}</select>
       <div class="rt-row"><span>mede</span><input id="rtCalKm" type="number" step="0.5" min="0" style="max-width:90px"><span>km</span><button class="rt-btn" onclick="RTRotas.calibrar()">Calibrar</button></div>
 
       <div class="rt-sub">Terrenos × transporte</div>
@@ -1488,7 +1488,7 @@
         <label class="rt-lbl">Nome</label>
         <input id="rtJNome" value="${esc(j.nome || '')}" placeholder="Ex.: Estreito de Koen">
         <label class="rt-lbl">Ramos (${ts.length})</label>
-        <ul class="rt-lista">${ts.map(t => { const o = t.a === jid ? t.b : t.a, cam = camDe(t.caminho); return `<li><span class="rt-dot" style="background:${cam.cor}"></span><div class="rt-li-txt"><b>${esc(nomeDe(o))}</b><small>${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.mao_unica ? (t.a === jid ? ' · só ida' : ' · só volta') : ''}</small></div><button class="rt-ib" onclick="RTRotas.editarTrecho('${esc(t.id)}')" title="Editar trecho">${ic('lapis', 14)}</button></li>`; }).join('')}</ul>
+        <ul class="rt-lista">${ts.map(t => { const o = t.a === jid ? t.b : t.a, cam = camDe(t.caminho); return `<li><span class="rt-dot" style="background:${cam.cor}"></span><div class="rt-li-txt"><b>${esc(nomeDe(o))}</b><small>${t.nome ? esc(t.nome) + ' · ' : ''}${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.mao_unica ? (t.a === jid ? ' · só ida' : ' · só volta') : ''}</small></div><button class="rt-ib" onclick="RTRotas.editarTrecho('${esc(t.id)}')" title="Editar trecho">${ic('lapis', 14)}</button></li>`; }).join('')}</ul>
         <div class="rt-row rt-wrap">
           <button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarJuncao('${esc(jid)}')">Salvar</button>
           <button class="rt-btn" onclick="RTRotas.moverJuncao('${esc(jid)}')">Mover</button>
@@ -1543,9 +1543,11 @@
     const composicao = ps.length > 1 || (ps[0] && (ps[0].terr || ps[0].caminho !== t.caminho))
       ? `<div class="rt-dica"><b>Composição pelo mapa:</b> ${ps.map(x => `<span class="rt-cam" style="background:${camDe(x.caminho).cor}">${esc(camDe(x.caminho).label)}</span> ${fmtKm(x.km)}${x.terr ? ' em ' + esc(nomeDe(x.terr)) : ''}`).join(' · ')}</div>` : '';
     m.innerHTML = `<div class="rt-modal">
-      <div class="rt-head"><div class="rt-tit">${novo ? 'Novo trecho' : 'Trecho'}<small class="rt-min-so">${esc(nomeDe(t.a))} – ${esc(nomeDe(t.b))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-head"><div class="rt-tit">${novo ? 'Novo trecho' : 'Trecho'}<small class="rt-min-so">${esc(nomeTrecho(t))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
       <div class="rt-body">
         <div class="rt-modal-od"><b>${esc(nomeDe(t.a))}</b> <span id="rtMdSeta">${t.mao_unica ? '→' : '↔'}</span> <b>${esc(nomeDe(t.b))}</b></div>
+        <label class="rt-lbl">Nome do trecho <small>(opcional; vazio = “${esc(nomeDe(t.a))} – ${esc(nomeDe(t.b))}”)</small></label>
+        <input id="rtMdNome" value="${esc(t.nome || '')}" placeholder="Ex.: Canal de Koen" maxlength="60">
         <div class="rt-dica">Traçado medido: <b>${fmtKm(kmMedido(t))}</b> (${(t.pts || []).length} ponto(s) intermediários) · direção: ${direcao(t.a, t.b)}</div>
         ${composicao}
         <label class="rt-lbl">Tipo de caminho <small>(vale onde não há território com terreno nem área pintada)</small></label>
@@ -1579,6 +1581,7 @@
   function depoisDeMudarRede() { if (rtAba === 'viagem') atualizarResultado(); rtRender(); }
   function salvarTrecho(id) {
     const t = RT.trechos.find(x => x.id === id); if (!t) return;
+    t.nome = $('rtMdNome').value.trim(); if (!t.nome) delete t.nome;
     t.caminho = $('rtMdCam').value; t.status = $('rtMdStatus').value; t.requisito = $('rtMdReq').value;
     t.mao_unica = $('rtMdMao').checked; t.km_manual = Math.max(0, num($('rtMdKm').value)); t.nota = $('rtMdNota').value.trim();
     t.rascunho = false;
@@ -1586,7 +1589,7 @@
   }
   function apagarTrecho(id) {
     const tx = RT.trechos.find(t => t.id === id);
-    if (!confirm('Excluir o trecho ' + (tx ? nomeDe(tx.a) + ' ↔ ' + nomeDe(tx.b) : '') + '?')) return;
+    if (!confirm('Excluir o trecho ' + (tx ? nomeTrecho(tx) : '') + '?')) return;
     RT.trechos = RT.trechos.filter(t => t.id !== id);
     if (tx) [tx.a, tx.b].forEach(limparJuncao);
     salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
