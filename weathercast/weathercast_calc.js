@@ -433,18 +433,95 @@ function faixaPorMistura(ponto, mistura, estacao){
     _base: { tempMin: base.tempMin, tempMax: base.tempMax }, _superficie: sup, _vizinhos: [], _mistura: mistura, _semTrava: semTrava
   };
 }
-// Clima de um ponto qualquer do mapa (x,y em %) a partir das zonas desenhadas.
-// opts: { zonas, escala, faixaKm, estacao }. Sem zona por perto → null.
+/* ── MICROCLIMAS, ALTITUDE E CAMADA (protótipo) ─────────────────
+   MICROCLIMA: área pintada por cima das zonas que não troca o clima, só o
+   MODIFICA (ajustes relativos): o mesmo "Pântano" serve dentro de uma zona
+   Tropical ou Temperada. Entra suave a partir da borda (faixa de entrada em km).
+   ALTITUDE: −6,5 °C a cada 1.000 m (gradiente real), mais vento, e chuva vira
+   neve quando a máxima fica perto de zero. Vem do microclima "Montanha"
+   (máxima no miolo, diminuindo até a borda) ou da altitude do próprio local.
+   CAMADA: um ponto SUBTERRÂNEO usa o clima de caverna, seja qual for a zona
+   em cima (a caverna sob o pico não divide o clima do pico).               */
+const MICROCLIMAS = {
+  pantano:       { label:'Pântano',                   dTemp: 0,   dUmid: 20, amp: 0.8,  cond:{ neblina:15, chuva:10, nublado:5, sol:-15, vento:-5 } },
+  floresta_fria: { label:'Floresta fria / coníferas', dTemp:-3,   dUmid: 8,  amp: 0.9,  cond:{ neblina:10, nublado:5, sol:-10 } },
+  floresta:      { label:'Floresta densa',            dTemp:-1.5, dUmid: 10, amp: 0.85, cond:{ neblina:5, chuva:5, sol:-10 } },
+  lago:          { label:'Lago / margem',             dTemp: 0,   dUmid: 12, amp: 0.85, cond:{ neblina:10, sol:-5 } },
+  cidade:        { label:'Cidade',                    dTemp: 1.5, dUmid:-3,  amp: 1,    cond:{} },
+  montanha:      { label:'Montanha (altitude)',       dTemp: 0,   dUmid: 0,  amp: 1,    cond:{ vento:10, neblina:5 }, altitude: 1500 },
+};
+const GRADIENTE_ALTITUDE = 6.5 / 1000; // °C por metro
+// micro: [{ tipo, alt?, pts }] · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)
+function microNoPonto(ponto, micro, escala, entradaKm){
+  const { W = 1400, H = 674, kmPorPx = 0.25 } = escala || {};
+  const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
+  const F = Math.max(0.1, Number(entradaKm) || 8);
+  const out = [];
+  (micro || []).forEach(m => {
+    if (!m || !MICROCLIMAS[m.tipo] || (m.pts || []).length < 3) return;
+    const km = m.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]);
+    if (!dentroPoligono(P, km)) return;
+    let d = Infinity;
+    for (let k = 0; k < km.length; k++) d = Math.min(d, distSegmento(P, km[k], km[(k + 1) % km.length]));
+    const u = Math.min(1, d / F), w = u * u * (3 - 2 * u);
+    if (w > 0.001) out.push({ id: m.id, tipo: m.tipo, nome: m.nome || '', alt: m.alt, peso: w });
+  });
+  return out;
+}
+// Aplica microclimas e altitude sobre uma faixa já calculada (não altera a original).
+function aplicarMicro(faixa, micros, altitudeLocal){
+  const f = Object.assign({}, faixa, { condPesos: Object.assign({}, faixa.condPesos) });
+  let dT = 0, dU = 0, amp = 1, alt = 0;
+  (micros || []).forEach(m => {
+    const def = MICROCLIMAS[m.tipo], w = m.peso;
+    dT += def.dTemp * w; dU += def.dUmid * w; amp *= 1 - (1 - def.amp) * w;
+    Object.keys(def.cond).forEach(k => { f.condPesos[k] = (f.condPesos[k] || 0) + def.cond[k] * w; });
+    if (m.tipo === 'montanha') alt = Math.max(alt, (Number(m.alt) || def.altitude) * w);
+  });
+  if (altitudeLocal != null && altitudeLocal !== '' && Number.isFinite(Number(altitudeLocal))) alt = Number(altitudeLocal); // a do local manda
+  const dAlt = -alt * GRADIENTE_ALTITUDE;
+  const meio = (f.tempMin + f.tempMax) / 2 + dT + dAlt, meia = (f.tempMax - f.tempMin) / 2 * amp;
+  f.tempMin = meio - meia; f.tempMax = meio + meia;
+  f.umid = Math.max(5, Math.min(98, f.umid + dU));
+  if (alt > 0) { f.vento = f.vento + alt / 150; f.condPesos.vento = (f.condPesos.vento || 0) + Math.min(20, alt / 150); }
+  // com frio de altitude/microclima, a precipitação vira neve (e o contrário no calor)
+  const c = f.condPesos;
+  if (f.tempMax <= 3) { c.neve = (c.neve || 0) + (c.chuva || 0) + (c.tempestade || 0) * 0.5; c.tempestade = (c.tempestade || 0) * 0.5; c.chuva = 0; }
+  else if (f.tempMin > 2 && c.neve) { c.chuva = (c.chuva || 0) + c.neve; c.neve = 0; }
+  Object.keys(c).forEach(k => { c[k] = Math.max(0, Math.round(c[k] * 10) / 10); if (!c[k]) delete c[k]; });
+  f._micro = { micros: micros || [], altitude: alt, dAlt, dTemp: dT, dUmid: dU };
+  return f;
+}
+// Clima de um ponto qualquer do mapa (x,y em %).
+// opts: { zonas, escala, faixaKm, estacao, micro, microEntradaKm, altitude, camada:'superficie'|'subterraneo' }
+// Sem zona por perto (e na superfície) → null.
 function climaNoPonto(ponto, data, opts){
+  opts = opts || {};
+  if (opts.camada === 'subterraneo'){
+    const mistura = [{ zona: 'Subterrânea', nome: 'Subterrâneo', peso: 1 }];
+    const local = { nome: 'ponto-sub', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: 'Subterrânea', _faixaFn: est => faixaPorMistura(ponto, mistura, est) };
+    const dia = climaDoLocal(local, data, opts.estacao);
+    return Object.assign(dia, { mistura, faixa: dia._debug.faixa, micro: [], subterraneo: true, _local: local });
+  }
+  const mistura = misturaDeZonas(ponto, opts.zonas, opts.escala, opts.faixaKm);
+  if (!mistura.length) return null;
+  const micro = microNoPonto(ponto, opts.micro, opts.escala, opts.microEntradaKm);
+  const comMicro = micro.length || (opts.altitude != null && opts.altitude !== '');
+  const local = {
+    nome: 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona,
+    _faixaFn: est => { const f = faixaPorMistura(ponto, mistura, est); return comMicro ? aplicarMicro(f, micro, opts.altitude) : f; }
+  };
+  const dia = climaDoLocal(local, data, opts.estacao);
+  return Object.assign(dia, { mistura, micro, faixa: dia._debug.faixa, _local: local });
+}
+// Faixa (sem sorteio) de um ponto numa estação — usada pela camada de temperatura.
+function faixaNoPonto(ponto, estacao, opts){
   opts = opts || {};
   const mistura = misturaDeZonas(ponto, opts.zonas, opts.escala, opts.faixaKm);
   if (!mistura.length) return null;
-  const local = {
-    nome: 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona,
-    _faixaFn: est => faixaPorMistura(ponto, mistura, est)
-  };
-  const dia = climaDoLocal(local, data, opts.estacao);
-  return Object.assign(dia, { mistura, faixa: dia._debug.faixa, _local: local });
+  const f = faixaPorMistura(ponto, mistura, estacao);
+  const micro = microNoPonto(ponto, opts.micro, opts.escala, opts.microEntradaKm);
+  return micro.length ? aplicarMicro(f, micro, null) : f;
 }
 
 /* ── EXPLICAÇÃO (pro ADM — aba "por que essa temperatura") ──── */
@@ -519,7 +596,7 @@ global.WeathercastCalc = {
     if (['chuva','tempestade','neve'].includes(condicaoIcon)) return 45 + (h % 45);
     return Math.max(4, h % 35);
   },
-  misturaDeZonas, faixaPorMistura, climaNoPonto,
+  misturaDeZonas, faixaPorMistura, climaNoPonto, faixaNoPonto, microNoPonto, aplicarMicro, MICROCLIMAS,
   BIOMA_TO_ZONA, CONDICOES, ZONA_PERFIL, LIMITE_LATITUDE, RAIO_INFLUENCIA_VIZINHOS,
   get LOCAIS(){ return LOCAIS; }
 };

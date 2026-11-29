@@ -35,7 +35,9 @@
      territorios:{ <local_id>:{ pts:[[x%,y%],...], caminho } },
      terrenos:[{ id, caminho, pts:[[x%,y%],...] }],
      juncoes:{ <id>:{ x, y, nome } },
-     climas:[{ id, zona, nome?, ajustes?:{ <estação>:{ tempMin, tempMax, umid } }, pts:[[x%,y%],...] }], clima_faixa_km }
+     climas:[{ id, zona, nome?, ajustes?:{ <estação>:{ tempMin, tempMax, umid } }, pts:[[x%,y%],...] }], clima_faixa_km,
+     microclimas:[{ id, tipo, nome?, alt?, pts }], micro_entrada_km, micro_terrenos,
+     lugares_clima:{ <local_id>:{ camada, altitude } } }   (mini-locais guardam camada/altitude neles mesmos)
 
    ZONAS CLIMÁTICAS (aba Clima): polígonos de zona do Weather Cast (Desértica, Tropical...).
    O clima de qualquer ponto vem de WeathercastCalc.climaNoPonto (weathercast_calc.js), que
@@ -161,13 +163,14 @@
   // Aba Clima
   let rtZonaSel = 'Desértica'; // zona escolhida para desenhar
   let rtClimaOn = false;      // modo "consultar clima": cada clique no mapa mostra o clima do ponto
-  let rtClimaPt = null;       // último ponto consultado ([x%,y%])
+  let rtClimaPt = null;       // último ponto consultado: { p:[x%,y%], ref?:{ tipo:'local'|'mini', id } }
   let rtCalor = false;        // camada de temperatura ligada
   let rtCalorEst = 'ativa';   // estação da camada ('ativa' = a estação do RPG)
   let rtCalorCache = null;    // { chave, url }
   let rtEstAtiva = null;      // estação ativa lida do Supabase (config.estacao_ativa)
+  let rtMicroSel = 'pantano'; // microclima escolhido para pintar
 
-  function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {}, juncoes: {}, climas: [], clima_faixa_km: 30 }; }
+  function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {}, juncoes: {}, climas: [], clima_faixa_km: 30, microclimas: [], micro_entrada_km: 8, micro_terrenos: false, lugares_clima: {} }; }
   function carregar() {
     try {
       const d = JSON.parse(localStorage.getItem(RT_LS) || 'null');
@@ -702,7 +705,9 @@
   }
   // hachuras dos terrenos pintados (menos "pesadas" que uma mancha de cor)
   function defs() {
-    return '<defs>' + Object.keys(RT_CAMINHOS).map(k => { const c = RT_CAMINHOS[k].cor; return `<pattern id="rt-h-${k}" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="${c}" fill-opacity=".10"/><line x1="0" y1="0" x2="0" y2="7" stroke="${c}" stroke-width="2.4" stroke-opacity=".55"/></pattern>`; }).join('') + '</defs>';
+    const hach = (id, c, ang) => `<pattern id="${id}" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(${ang})"><rect width="7" height="7" fill="${c}" fill-opacity=".10"/><line x1="0" y1="0" x2="0" y2="7" stroke="${c}" stroke-width="2.4" stroke-opacity=".55"/></pattern>`;
+    return '<defs>' + Object.keys(RT_CAMINHOS).map(k => hach('rt-h-' + k, RT_CAMINHOS[k].cor, 45)).join('')
+      + Object.keys(MICRO_COR).map(k => hach('rt-m-' + k, MICRO_COR[k], -45)).join('') + '</defs>';
   }
 
   // O que aparece no mapa:
@@ -724,7 +729,14 @@
       h += `<polygon points="${ptsPct(z.pts)}" class="rt-clima${sel ? ' rt-sel' : ''}${rtCalor ? ' rt-clima-calor' : ''}" style="fill:${cor};stroke:${cor}"><title>${esc(nomeZona(z))}</title></polygon>`;
       l += lab(centroide(z.pts.map(px)), `<span class="rt-lab-ter"><i style="background:${cor}"></i>${esc(z.nome || z.zona)}${z.nome ? '<em>' + esc(z.zona) + '</em>' : ''}${temAjuste(z) ? ' ✎' : ''}</span>`);
     });
-    if (abaClima && rtClimaPt) l += lab(px(rtClimaPt), cartaoClima(rtClimaPt), 'rt-lab-clima');
+    if (abaClima && rtVer_.climas) (RT.microclimas || []).forEach(z => {
+      if ((z.pts || []).length < 3) return;
+      const cor = MICRO_COR[z.tipo] || '#555', sel = rtVert && rtVert.tipo === 'micro' && rtVert.id === z.id;
+      h += `<polygon points="${ptsPct(z.pts)}" class="rt-micro${sel ? ' rt-sel' : ''}" style="fill:url(#rt-m-${esc(z.tipo)});stroke:${cor}"><title>${esc(z.nome || microLabel(z.tipo))}</title></polygon>`;
+      l += lab(centroide(z.pts.map(px)), `<span class="rt-lab-ter rt-lab-micro"><i style="background:${cor}"></i>${esc(z.nome || microLabel(z.tipo))}${z.tipo === 'montanha' ? '<em>' + fmtAlt(z.alt) + '</em>' : ''}</span>`);
+    });
+    if (abaClima) Object.keys(RT.lugares_clima || {}).forEach(id => { const g = RT.lugares_clima[id], q = posLocal(id); if (q && g) l += lab(px(q), `<span class="rt-lab-camada">${g.camada === 'subterraneo' ? '⬇ subterrâneo' : ''}${g.camada === 'subterraneo' && g.altitude ? ' · ' : ''}${g.altitude ? '▲ ' + fmtAlt(g.altitude) : ''}</span>`, 'rt-lab-cam'); });
+    if (abaClima && rtClimaPt) l += lab(px(rtClimaPt.p), cartaoClima(rtClimaPt), 'rt-lab-clima');
     if (rede && rtVer_.terrenos) (RT.terrenos || []).forEach(p => {
       if ((p.pts || []).length < 3) return;
       const cam = camDe(p.caminho);
@@ -780,6 +792,9 @@
     if (rtArea) h += areaMascara();
     l += minisHtml() + juncoesHtml();
     s.innerHTML = h; Ld.innerHTML = l;
+    // cartão de clima perto do topo da tela: abre para baixo do ponto
+    const cc = Ld.querySelector('.rt-lab-clima'), wr = $('mapaWrap');
+    if (cc && wr && cc.getBoundingClientRect().top < wr.getBoundingClientRect().top + 8) cc.classList.add('rt-baixo');
     document.body.classList.toggle('rt-poli', !!(rtDraw && rtDraw.modo === 'poli') || !!rtVert);
     document.body.classList.toggle('rt-area-on', !!rtArea);
     document.body.classList.toggle('rt-pondo', !!rtAddPonto);
@@ -814,6 +829,7 @@
     if (!a) return null;
     if (a.tipo === 'terr') return RT.territorios[a.id] && RT.territorios[a.id].pts;
     if (a.tipo === 'clima') { const z = (RT.climas || []).find(x => x.id === a.id); return z && z.pts; }
+    if (a.tipo === 'micro') { const z = (RT.microclimas || []).find(x => x.id === a.id); return z && z.pts; }
     const p = (RT.terrenos || []).find(x => x.id === a.id); return p && p.pts;
   }
   function ligarVertices(s) {
@@ -859,6 +875,7 @@
     Object.values(RT.territorios || {}).forEach(t => (t.pts || []).forEach(testa));
     (RT.terrenos || []).forEach(t => (t.pts || []).forEach(testa));
     (RT.climas || []).forEach(t => (t.pts || []).forEach(testa));
+    (RT.microclimas || []).forEach(t => (t.pts || []).forEach(testa));
     if (rtDraw && rtDraw.modo === 'poli') rtDraw.pts.forEach(testa);
     return best ? best.slice() : null;
   }
@@ -959,7 +976,7 @@
   }
   function trocarAba(a) {
     rtAba = a;
-    if (rtVert && (a === 'clima') !== (rtVert.tipo === 'clima')) rtVert = null;
+    if (rtVert && (a === 'clima') !== (rtVert.tipo === 'clima' || rtVert.tipo === 'micro')) rtVert = null;
     if (a !== 'clima' && rtClimaOn) { rtClimaOn = false; rtClimaPt = null; }
     if (a !== 'viagem') rtMarcar = null;
     else if (!rtPonto.o && !rtMarcar) rtMarcar = 'o';
@@ -1246,9 +1263,30 @@
   const temAjuste = z => !!(z.ajustes && Object.values(z.ajustes).some(a => a && ['tempMin', 'tempMax', 'umid'].some(k => !vazioN(a[k]))));
   const EST_LABEL = { primavera: 'Primavera', verao: 'Verão', outono: 'Outono', inverno: 'Inverno' };
   const estAtiva = () => rtEstAtiva || (WC() ? WC().estacaoPorMesFallback() : 'primavera');
-  function optsClima(est) {
-    const { W, H } = imgTam();
-    return { zonas: RT.climas || [], escala: { W, H, kmPorPx: RT.km_por_px }, faixaKm: RT.clima_faixa_km || 30, estacao: est };
+  const MICRO_COR = { pantano: '#556b2f', floresta_fria: '#1b5e20', floresta: '#2e7d32', lago: '#1e88e5', cidade: '#7c7c7c', montanha: '#6d4c41' };
+  const MICROS = () => WC() && WC().MICROCLIMAS ? Object.keys(WC().MICROCLIMAS) : [];
+  const microLabel = t => (WC() && WC().MICROCLIMAS && WC().MICROCLIMAS[t] ? WC().MICROCLIMAS[t].label : t);
+  const fmtAlt = a => (Number(a) || 0).toLocaleString('pt-BR') + ' m';
+  // terrenos pintados que também contam como microclima (opção da aba Clima)
+  const TERRENO_MICRO = { pantano: 'pantano', floresta: 'floresta', montanha: 'montanha' };
+  function microLista() {
+    const l = (RT.microclimas || []).slice();
+    if (RT.micro_terrenos) (RT.terrenos || []).forEach(t => { if (TERRENO_MICRO[t.caminho]) l.push({ id: t.id, tipo: TERRENO_MICRO[t.caminho], nome: 'Terreno: ' + camDe(t.caminho).label, pts: t.pts }); });
+    return l;
+  }
+  // camada/altitude de um local ou mini-local
+  function lugarClima(ref) {
+    if (!ref) return {};
+    if (ref.tipo === 'local') return (RT.lugares_clima || {})[ref.id] || {};
+    const m = acharMini(ref.id); return m ? { camada: m.q.camada, altitude: m.q.altitude } : {};
+  }
+  function optsClima(est, ref) {
+    const { W, H } = imgTam(), g = lugarClima(ref);
+    return {
+      zonas: RT.climas || [], escala: { W, H, kmPorPx: RT.km_por_px }, faixaKm: RT.clima_faixa_km || 30, estacao: est,
+      micro: microLista(), microEntradaKm: RT.micro_entrada_km || 8,
+      camada: g.camada || 'superficie', altitude: g.altitude != null && g.altitude !== '' ? Number(g.altitude) : null,
+    };
   }
   // Mesmos dados que o Weather Cast real lê (só leitura): pins norte/sul, estação, trava de latitude, eventos.
   async function carregarClimaCfg() {
@@ -1271,16 +1309,16 @@
   function camadaCalor() {
     if (!WC() || !(RT.climas || []).length) return null;
     const est = rtCalorEst === 'ativa' ? estAtiva() : rtCalorEst, o = optsClima(est);
-    const chave = [rtVer, est, o.faixaKm, RT.km_por_px].join('|');
+    const chave = [rtVer, est, o.faixaKm, RT.km_por_px, o.microEntradaKm, RT.micro_terrenos].join('|');
     if (rtCalorCache && rtCalorCache.chave === chave) return rtCalorCache.url;
     const { W, H } = imgTam(), C = 150, R = Math.max(2, Math.round(C * H / W));
     const cv = document.createElement('canvas'); cv.width = C; cv.height = R;
     const ctx = cv.getContext('2d'), img = ctx.createImageData(C, R);
     for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) {
       const pt = { x: (i + 0.5) / C * 100, y: (j + 0.5) / R * 100 };
-      const mix = WC().misturaDeZonas(pt, o.zonas, o.escala, o.faixaKm);
-      if (!mix.length) continue;
-      const f = WC().faixaPorMistura(pt, mix, est), t = (f.tempMin + f.tempMax) / 2;
+      const f = WC().faixaNoPonto(pt, est, o);
+      if (!f) continue;
+      const t = (f.tempMin + f.tempMax) / 2;
       const [r, g, b] = corTemp(t), k = (j * C + i) * 4;
       img.data[k] = r; img.data[k + 1] = g; img.data[k + 2] = b; img.data[k + 3] = 165;
     }
@@ -1299,26 +1337,32 @@
     return esc_[esc_.length - 1][1];
   }
   const fmtT = v => Math.round(v) + '°C';
-  function cartaoClima(p) {
+  function cartaoClima(cp) {
     const x = `<button class="rt-x rt-cl-x" onclick="event.stopPropagation();RTRotas.fecharClimaPt()" title="Fechar">${ic('x', 14)}</button>`;
     if (!WC()) return `<div class="rt-cl">${x}<b>Weather Cast não carregou</b></div>`;
-    const pt = { x: p[0], y: p[1] }, hoje = WC().climaNoPonto(pt, new Date(), optsClima());
+    const p = cp.p, pt = { x: p[0], y: p[1] }, o = optsClima(undefined, cp.ref), hoje = WC().climaNoPonto(pt, new Date(), o);
     const terr = terrEm(px(p));
-    if (!hoje) return `<div class="rt-cl">${x}<div class="rt-cl-tit">Fora das zonas</div><small>${terr ? esc(nomeDe(terr)) + ' · ' : ''}Nenhuma zona climática aqui nem na faixa de transição. O Weather Cast atual usaria o bioma do local.</small></div>`;
-    const f = hoje.faixa, dbg = hoje._debug;
+    const mini = cp.ref && cp.ref.tipo === 'mini' ? acharMini(cp.ref.id) : null;
+    const titulo = mini ? mini.q.nome + ' · ' + nomeDe(mini.local) : cp.ref && cp.ref.tipo === 'local' ? nomeDe(cp.ref.id) : terr ? nomeDe(terr) : 'Ponto do mapa';
+    const lugar = cp.ref ? `<div class="rt-cl-lugar">${o.camada === 'subterraneo' ? '⬇ Subterrâneo' : 'Superfície'}${o.altitude != null ? ' · altitude ' + fmtAlt(o.altitude) : ''} <a href="#" onclick="event.preventDefault();event.stopPropagation();RTRotas.editarLugar(${esc(JSON.stringify(cp.ref)).replace(/"/g, '&quot;')})">editar</a></div>` : '';
+    if (!hoje) return `<div class="rt-cl">${x}<div class="rt-cl-tit">${esc(titulo)}</div>${lugar}<small>Nenhuma zona climática aqui nem na faixa de transição. O Weather Cast atual usaria o bioma do local.</small></div>`;
+    const f = hoje.faixa, dbg = hoje._debug, mi = f._micro;
     const chances = Object.entries(f.condPesos).filter(e => e[1] >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 5)
-      .map(([k, v]) => `<span>${esc((WC().CONDICOES[k] || {}).nome || k)} <b>${Math.round(v)}%</b></span>`).join('');
+      .map(([k, v]) => `<span>${esc((WC().CONDICOES[k] || {}).nome || k)} <b>${Math.round(v / Object.values(f.condPesos).reduce((s, n) => s + n, 0) * 100)}%</b></span>`).join('');
     const estacoes = ['primavera', 'verao', 'outono', 'inverno'].map(est => {
-      const fx = WC().faixaPorMistura(pt, hoje.mistura, est);
+      const fx = WC().climaNoPonto(pt, new Date(), Object.assign({}, o, { estacao: est })).faixa;
       return `<td${est === hoje.estacao ? ' class="on"' : ''}><small>${EST_LABEL[est]}</small>${fmtT(fx.tempMin)} a ${fmtT(fx.tempMax)}</td>`;
     }).join('');
+    const microTxt = mi && (mi.micros.length || mi.altitude) ? `<div class="rt-cl-mix">${mi.micros.map(m => `<span style="--c:${MICRO_COR[m.tipo] || '#555'}" class="rt-cl-m"><i></i>${esc(m.nome || microLabel(m.tipo))}${m.peso < 0.99 ? ' ' + Math.round(m.peso * 100) + '%' : ''}</span>`).join('')}</div>
+      ${mi.altitude ? `<div class="rt-cl-dica">Altitude ≈ ${fmtAlt(Math.round(mi.altitude))}: ${fmtT(mi.dAlt).replace('°C', '')} °C em relação ao nível do chão em volta.</div>` : ''}` : '';
     return `<div class="rt-cl" onclick="event.stopPropagation()">${x}
-      <div class="rt-cl-tit">${terr ? esc(nomeDe(terr)) : 'Ponto do mapa'}</div>
-      <div class="rt-cl-mix">${hoje.mistura.map(m => `<span style="--c:${corZona(m.zona)}" title="${esc(m.zona)}"><i></i>${esc(m.nome || m.zona)} ${Math.round(m.peso * 100)}%</span>`).join('')}</div>
+      <div class="rt-cl-tit">${esc(titulo)}</div>${lugar}
+      ${hoje.subterraneo ? '<div class="rt-cl-dica">Ponto subterrâneo: clima de caverna, qualquer que seja a zona na superfície.</div>' : `<div class="rt-cl-mix">${hoje.mistura.map(m => `<span style="--c:${corZona(m.zona)}" title="${esc(m.zona)}"><i></i>${esc(m.nome || m.zona)} ${Math.round(m.peso * 100)}%</span>`).join('')}</div>`}
+      ${microTxt}
       ${hoje.mistura.sobrepostas && hoje.mistura.sobrepostas.length ? `<div class="rt-cl-aviso">Este ponto também está dentro de ${esc(hoje.mistura.sobrepostas.join(', '))}; vale a zona desenhada por último.</div>` : ''}
       <div class="rt-cl-hoje"><b>${fmtT(hoje.temp)}</b><span>${esc(hoje.condicao.nome)}<small>Hoje · ${esc(EST_LABEL[hoje.estacao] || hoje.estacao)} · umidade ${hoje.umidade}% · vento ${hoje.vento} km/h</small></span></div>
       ${dbg.travouLimite ? `<div class="rt-cl-aviso">A trava de latitude limitou a temperatura (${fmtT(dbg.limite.floor)} a ${fmtT(dbg.limite.ceiling)} nesta altura do mapa).</div>` : ''}
-      ${hoje.faixa._semTrava ? `<div class="rt-cl-dica">Faixa de temperatura definida na zona ${esc(hoje.mistura[0].nome || hoje.mistura[0].zona)} (a trava de latitude não se aplica).</div>` : ''}
+      ${f._semTrava ? `<div class="rt-cl-dica">Faixa de temperatura definida na zona ${esc(hoje.mistura[0].nome || hoje.mistura[0].zona)} (a trava de latitude não se aplica).</div>` : ''}
       ${hoje.forcado ? `<div class="rt-cl-aviso">Evento climático forçado ativo.</div>` : ''}
       <div class="rt-cl-sub">Chances de condição</div><div class="rt-cl-ch">${chances}</div>
       <div class="rt-cl-sub">Faixa por estação</div><table class="rt-cl-est"><tr>${estacoes}</tr></table>
@@ -1345,6 +1389,8 @@
         <select style="width:auto" onchange="RTRotas.setCalorEst(this.value)"><option value="ativa"${rtCalorEst === 'ativa' ? ' selected' : ''}>Estação ativa (${esc(EST_LABEL[estAtiva()] || estAtiva())})</option>${Object.keys(EST_LABEL).map(k => `<option value="${k}"${rtCalorEst === k ? ' selected' : ''}>${EST_LABEL[k]}</option>`).join('')}</select>
       </div>
       ${rtCalor ? `<div class="rt-cl-leg">${legenda}</div><div class="rt-dica">Cor = média entre a mínima e a máxima da estação, já com os pins norte/sul. A trava de latitude só vale para a temperatura do dia.</div>` : ''}
+      ${htmlMicro()}
+      ${htmlLugares()}
       <label class="rt-lbl">Zonas desenhadas (${zs.length}) <small>· onde duas se sobrepõem, vale a de baixo na lista (desenhada por último)</small></label>
       ${zs.length ? `<ul class="rt-lista">${zs.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corZona(z.zona)}"></span>
         <div class="rt-li-txt"><b>${esc(z.nome || z.zona)}</b><small>${z.nome ? esc(z.zona) + ' · ' : ''}${z.pts.length} vértices${temAjuste(z) ? ' · faixa própria' : ''}${ed(z) ? ' · ajustando' : ''}</small></div>
@@ -1402,6 +1448,115 @@
     const aj = {};
     document.querySelectorAll('#rtZLinhas input').forEach(i => { if (i.value.trim() !== '') (aj[i.dataset.est] = aj[i.dataset.est] || {})[i.dataset.k] = i.value.trim(); });
     return aj;
+  }
+
+  function htmlMicro() {
+    const ms = RT.microclimas || [];
+    const ed = z => rtVert && rtVert.tipo === 'micro' && rtVert.id === z.id;
+    return `<div class="rt-cl-sec">
+      <label class="rt-lbl">Microclimas <small>(ajustam o clima da zona por baixo: o mesmo Pântano serve na Tropical ou na Temperada)</small></label>
+      <div class="rt-row"><select onchange="RTRotas.setMicroSel(this.value)">${MICROS().map(k => `<option value="${k}"${k === rtMicroSel ? ' selected' : ''}>${esc(microLabel(k))}</option>`).join('')}</select>
+        <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'micro'})">${ic('mais', 15)}Pintar</button></div>
+      <div class="rt-grid2">
+        <div><label class="rt-lbl">Entrada suave <small>(km)</small></label><input type="number" min="0.5" step="0.5" value="${RT.micro_entrada_km || 8}" onchange="RTRotas.setMicroEntrada(this.value)" title="Da borda até esta distância para dentro o efeito vai de 0 a 100% (na Montanha, é a encosta)"></div>
+        <div><label class="rt-check" style="margin-top:22px"><input type="checkbox" ${RT.micro_terrenos ? 'checked' : ''} onchange="RTRotas.setMicroTerrenos(this.checked)"> Usar terrenos pintados</label></div>
+      </div>
+      ${RT.micro_terrenos ? '<div class="rt-dica">Os terrenos pintados da aba Rede de Pântano, Floresta densa e Montanha (1.500 m) também contam como microclima.</div>' : ''}
+      ${ms.length ? `<ul class="rt-lista">${ms.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${MICRO_COR[z.tipo] || '#555'}"></span>
+        <div class="rt-li-txt"><b>${esc(z.nome || microLabel(z.tipo))}</b><small>${z.nome ? esc(microLabel(z.tipo)) + ' · ' : ''}${z.tipo === 'montanha' ? 'altitude ' + fmtAlt(z.alt) + ' · ' : ''}${z.pts.length} vértices</small></div>
+        <button class="rt-ib" onclick="RTRotas.editarMicro('${esc(z.id)}')" title="Nome, tipo e altitude">${ic('ajustes', 14)}</button>
+        <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'micro',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
+        ${btnDel(`RTRotas.apagarMicro('${esc(z.id)}')`)}</li>`).join('')}</ul>` : ''}
+    </div>`;
+  }
+  function htmlLugares() {
+    const ls = Object.keys(RT.lugares_clima || {}).filter(id => loc(id));
+    const minis = []; Object.keys(RT.pontos || {}).forEach(l => (RT.pontos[l] || []).forEach(q => { if (q.camada === 'subterraneo' || (q.altitude != null && q.altitude !== '')) minis.push({ l, q }); }));
+    const desc = g => [g.camada === 'subterraneo' ? 'Subterrâneo' : 'Superfície', g.altitude != null && g.altitude !== '' ? 'altitude ' + fmtAlt(g.altitude) : ''].filter(Boolean).join(' · ');
+    return `<div class="rt-cl-sec">
+      <label class="rt-lbl">Camada e altitude dos locais <small>(caverna sob o pico: cada um com o seu clima)</small></label>
+      <div class="rt-row"><select id="rtLugSel">${opcoesLocais('')}</select>
+        <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.editarLugar({tipo:'local',id:document.getElementById('rtLugSel').value})">${ic('lapis', 15)}Definir</button></div>
+      <div class="rt-dica">Mini-locais: na visão da área, abra o mini-local e defina ali. Com <b>Consultar clima</b> ligado, clique num pin ou mini-local para ver o clima dele.</div>
+      ${ls.length || minis.length ? `<ul class="rt-lista">${ls.map(id => `<li><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${desc(RT.lugares_clima[id])}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'local',id:'${esc(id)}'})`)}</li>`).join('')}
+        ${minis.map(({ l, q }) => `<li><span class="rt-dot" style="background:${corTipo((loc(l) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(nomeDe(l))} · ${desc(q)}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'mini',id:'${esc(q.id)}'})`)}</li>`).join('')}</ul>` : ''}
+    </div>`;
+  }
+  function editarMicro(id) {
+    const z = (RT.microclimas || []).find(x => x.id === id); if (!z || !WC()) return;
+    const m = $('rtModal');
+    m.innerHTML = `<div class="rt-modal">
+      <div class="rt-head"><div class="rt-tit">${ic('termo', 16)}Microclima<small class="rt-min-so">${esc(z.nome || microLabel(z.tipo))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body">
+        <label class="rt-lbl">Nome</label>
+        <input id="rtUNome" value="${esc(z.nome || '')}" placeholder="Ex.: Monte Olimpo" maxlength="60">
+        <label class="rt-lbl">Tipo</label>
+        <select id="rtUTipo" onchange="document.getElementById('rtUAltBox').style.display=this.value==='montanha'?'':'none'">${MICROS().map(k => `<option value="${k}"${k === z.tipo ? ' selected' : ''}>${esc(microLabel(k))}</option>`).join('')}</select>
+        <div id="rtUAltBox" style="${z.tipo === 'montanha' ? '' : 'display:none'}">
+          <label class="rt-lbl">Altitude do cume <small>(metros; −6,5 °C a cada 1.000 m, diminuindo até a borda)</small></label>
+          <input id="rtUAlt" type="number" min="0" step="50" value="${esc(z.alt != null ? z.alt : 1500)}">
+        </div>
+        <div class="rt-dica">${esc(descMicro(z.tipo))}</div>
+        <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarMicro('${esc(z.id)}')">Salvar</button></div>
+      </div></div>`;
+    abrirModal();
+  }
+  function descMicro(t) {
+    const d = WC().MICROCLIMAS[t]; if (!d) return '';
+    const sinal = v => (v > 0 ? '+' : '') + String(v).replace('.', ',');
+    const parts = [];
+    if (d.dTemp) parts.push(sinal(d.dTemp) + ' °C'); if (d.dUmid) parts.push(sinal(d.dUmid) + '% de umidade');
+    if (d.amp < 1) parts.push('menos variação entre mínima e máxima');
+    const c = Object.keys(d.cond).filter(k => d.cond[k] > 0).map(k => (WC().CONDICOES[k] || {}).nome || k);
+    if (c.length) parts.push('mais chance de ' + c.join(', ').toLowerCase());
+    if (t === 'montanha') parts.push('frio pela altitude, mais vento; chuva vira neve quando a máxima fica perto de 0 °C');
+    return 'Efeito: ' + parts.join(' · ') + '.';
+  }
+  function salvarMicro(id) {
+    const z = (RT.microclimas || []).find(x => x.id === id); if (!z) return;
+    z.nome = $('rtUNome').value.trim(); if (!z.nome) delete z.nome;
+    z.tipo = $('rtUTipo').value;
+    if (z.tipo === 'montanha') z.alt = Math.max(0, num($('rtUAlt').value)); else delete z.alt;
+    salvar(); fecharModal(); desenharPainel(); rtRender();
+  }
+  function apagarMicro(id) {
+    if (!confirm('Excluir este microclima?')) return;
+    RT.microclimas = (RT.microclimas || []).filter(z => z.id !== id); if (rtVert && rtVert.id === id) rtVert = null;
+    salvar(); desenharPainel();
+  }
+  function editarLugar(ref) {
+    if (!ref || !ref.id) return toast('Escolha um local');
+    const g = lugarClima(ref), mini = ref.tipo === 'mini' ? acharMini(ref.id) : null;
+    const nome = mini ? mini.q.nome + ' · ' + nomeDe(mini.local) : nomeDe(ref.id);
+    const m = $('rtModal');
+    m.innerHTML = `<div class="rt-modal">
+      <div class="rt-head"><div class="rt-tit">${ic('termo', 16)}Camada e altitude<small class="rt-min-so">${esc(nome)}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body">
+        <div class="rt-modal-od"><b>${esc(nome)}</b></div>
+        ${camposLugar(g)}
+        <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-pri" onclick='RTRotas.salvarLugar(${JSON.stringify(ref)})'>Salvar</button></div>
+      </div></div>`;
+    abrirModal();
+  }
+  const camposLugar = g => `
+        <div class="rt-grid2">
+          <div><label class="rt-lbl">Camada</label><select id="rtLCam"><option value="superficie"${g.camada !== 'subterraneo' ? ' selected' : ''}>Superfície</option><option value="subterraneo"${g.camada === 'subterraneo' ? ' selected' : ''}>Subterrâneo</option></select></div>
+          <div><label class="rt-lbl">Altitude <small>(m, opcional)</small></label><input id="rtLAlt" type="number" step="50" value="${g.altitude != null && g.altitude !== '' ? esc(g.altitude) : ''}" placeholder="do terreno"></div>
+        </div>
+        <div class="rt-dica">Subterrâneo usa clima de caverna. A altitude, se preenchida, substitui a da montanha pintada naquele ponto (−6,5 °C a cada 1.000 m).</div>`;
+  function lerLugar() { const a = $('rtLAlt').value.trim(); return { camada: $('rtLCam').value, altitude: a === '' ? null : num(a) }; }
+  function salvarLugar(ref) {
+    const v = lerLugar();
+    if (ref.tipo === 'local') {
+      RT.lugares_clima = RT.lugares_clima || {};
+      if (v.camada === 'superficie' && v.altitude == null) delete RT.lugares_clima[ref.id];
+      else RT.lugares_clima[ref.id] = { camada: v.camada, altitude: v.altitude };
+    } else {
+      const m = acharMini(ref.id); if (!m) return;
+      if (v.camada === 'subterraneo') m.q.camada = v.camada; else delete m.q.camada;
+      if (v.altitude != null) m.q.altitude = v.altitude; else delete m.q.altitude;
+    }
+    salvar(); fecharModal(); desenharPainel(); rtRender();
   }
   function apagarZona(id) {
     if (!confirm('Excluir esta zona climática?')) return;
@@ -1492,6 +1647,7 @@
   function desenharPoli(alvo) {
     if (alvo.tipo === 'pat' && !alvo.id) alvo.caminho = rtPatCam;
     if (alvo.tipo === 'clima' && !alvo.zona) alvo.zona = rtZonaSel;
+    if (alvo.tipo === 'micro' && !alvo.micro) alvo.micro = rtMicroSel;
     if (rtClimaOn) { rtClimaOn = false; rtClimaPt = null; }
     rtVert = null;
     rtDraw = { modo: 'poli', alvo, pts: [], mouse: null };
@@ -1508,6 +1664,13 @@
       RT.territorios[d.alvo.id] = { pts: d.pts, caminho: ant.caminho || '' };
       rtTerSel = d.alvo.id;
       toast('Território de ' + nomeDe(d.alvo.id) + ' salvo');
+    } else if (d.alvo.tipo === 'micro') {
+      RT.microclimas = RT.microclimas || [];
+      const z = { id: novoId('u'), tipo: d.alvo.micro, pts: d.pts };
+      if (d.alvo.micro === 'montanha') z.alt = 1500;
+      RT.microclimas.push(z);
+      toast('Microclima ' + microLabel(d.alvo.micro) + ' pintado');
+      if (d.alvo.micro === 'montanha') setTimeout(() => editarMicro(z.id), 50);
     } else if (d.alvo.tipo === 'clima') {
       RT.climas = RT.climas || [];
       RT.climas.push({ id: novoId('c'), zona: d.alvo.zona, pts: d.pts });
@@ -1519,7 +1682,7 @@
     }
     salvar();
     if (!painelAberto()) abrirPainel(true);
-    const aba = d.alvo.tipo === 'clima' ? 'clima' : 'rede';
+    const aba = d.alvo.tipo === 'clima' || d.alvo.tipo === 'micro' ? 'clima' : 'rede';
     if (rtAba !== aba) trocarAba(aba); else desenharPainel();
     depoisDeMudarRede();
   }
@@ -1561,6 +1724,7 @@
     } else if (rtDraw && rtDraw.modo === 'poli') {
       const oq = rtDraw.alvo.tipo === 'terr' ? 'território de <b>' + esc(nomeDe(rtDraw.alvo.id)) + '</b>'
         : rtDraw.alvo.tipo === 'clima' ? 'zona climática <b>' + esc(rtDraw.alvo.zona) + '</b>'
+        : rtDraw.alvo.tipo === 'micro' ? 'microclima <b>' + esc(microLabel(rtDraw.alvo.micro)) + '</b>'
         : 'área de <b>' + esc(camDe(rtDraw.alvo.caminho).label) + '</b>';
       txt = `Desenhando ${oq}: clique nos cantos (gruda nas bordas vizinhas)${rtDraw.pts.length >= 3 ? '; clique no 1º ponto ou em Concluir para fechar' : ''} · ${rtDraw.pts.length} ponto(s)`;
       bts = (rtDraw.pts.length ? '<button onclick="RTRotas.desfazer()">Desfazer</button>' : '') + (rtDraw.pts.length >= 3 ? '<button class="rt-bar-ok" onclick="RTRotas.concluirPoli()">Concluir</button>' : '') + '<button onclick="RTRotas.cancelarDesenho()">Cancelar</button>';
@@ -1929,7 +2093,9 @@
     if (canvas && typeof mapaReset === 'function') { esconderEtiquetas(550); canvas.style.transition = 'transform .5s cubic-bezier(.2,.8,.2,1)'; mapaReset(); setTimeout(() => { canvas.style.transition = ''; }, 550); }
   }
   function selPonto(pid) { rtPontoSel = rtPontoSel === pid ? null : pid; desenharArea(); rtRender(); }
-  function cliqueMini(pid) { if (rtMarcar === 'o') origemMini(pid); else if (rtMarcar === 'd') destinoMini(pid); else selPonto(pid); }
+  function cliqueMini(pid) {
+    if (rtClimaOn) { const m = acharMini(pid); if (m) { rtClimaPt = { p: [m.q.x, m.q.y], ref: { tipo: 'mini', id: pid } }; rtRender(); } return; }
+    if (rtMarcar === 'o') origemMini(pid); else if (rtMarcar === 'd') destinoMini(pid); else selPonto(pid); }
   function destinoMini(pid) {
     const m = acharMini(pid); if (!m) return;
     rtPonto.d = [m.q.x, m.q.y]; rtDestMini = { id: pid }; rtDest = '__d'; rtMarcar = null; rtPontoSel = null;
@@ -1968,6 +2134,7 @@
         <div class="rt-tipos">${RT_TIPOS_PONTO.map(t => `<button class="${(q.tipo || 'ponto') === t.id ? 'on' : ''}" data-t="${t.id}" onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.classList.remove('on'));this.classList.add('on')" title="${esc(t.label)}">${ic(t.id, 16)}<span>${esc(t.label)}</span></button>`).join('')}</div>
         <label class="rt-lbl">Descrição</label>
         <textarea id="rtMpDesc" rows="3" placeholder="O que há neste lugar?">${esc(q.desc || '')}</textarea>
+        ${camposLugar({ camada: q.camada, altitude: q.altitude })}
         <div class="rt-row rt-wrap">
           <button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarPonto('${esc(q.id)}')">Salvar</button>
           <button class="rt-btn" onclick="RTRotas.moverPonto('${esc(q.id)}')">${ic('pin', 14)}Reposicionar</button>
@@ -1982,6 +2149,9 @@
     q.nome = $('rtMpNome').value.trim() || q.nome;
     const t = document.querySelector('#rtModal .rt-tipos button.on'); q.tipo = t ? t.dataset.t : 'ponto';
     q.desc = $('rtMpDesc').value.trim();
+    const lg = lerLugar();
+    if (lg.camada === 'subterraneo') q.camada = lg.camada; else delete q.camada;
+    if (lg.altitude != null) q.altitude = lg.altitude; else delete q.altitude;
     salvar(); fecharModal(); desenharArea();
   }
   function moverPonto(pid) { fecharModal(); rtAddPonto = { mover: pid }; barra(); rtRender(); }
@@ -2088,7 +2258,7 @@
         return;
       }
       if (rtMarcar && naImagem && !moveu) { definirPonto(rtMarcar, pontoDoClique(e.clientX, e.clientY)); return; }
-      if (rtClimaOn) { if (naImagem && !moveu) { rtClimaPt = pontoDoClique(e.clientX, e.clientY); rtRender(); } return; }
+      if (rtClimaOn) { if (naImagem && !moveu) { rtClimaPt = { p: pontoDoClique(e.clientX, e.clientY) }; rtRender(); } return; }
       const g = e.target.closest && e.target.closest('.rt-trecho.rt-clicavel');
       if (g && !moveu) editarTrecho(g.dataset.id);
     });
@@ -2126,6 +2296,7 @@
   window.abrirMapaPopup = function (id) {
     if (rtDraw && rtDraw.modo === 'trecho') { cliquePin(id); return; }
     if (rtDraw || rtArea) return;
+    if (rtClimaOn) { const q = posLocal(id); if (q) { rtClimaPt = { p: q, ref: { tipo: 'local', id } }; rtRender(); } return; }
     if (rtMarcar === 'o') return; // pins principais não são partida (só pontos no território ou mini-locais)
     if (rtMarcar) {
       rtDest = id; rtDestMini = null;
@@ -2151,7 +2322,10 @@
     gerarRascunho, exportar, copiar, importar, limpar, apagarRegraLista, desenharPoli, concluirPoli, editarVertices,
     apagarTerritorio, apagarTerreno, marcar, abrirRegra, minimizar, minModal,
     cliqueJunc, editarJuncao, salvarJuncao, moverJuncao, apagarJuncao,
-    consultarClima, apagarZona, editarZona, salvarZona,
+    consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,
+    setMicroSel(v) { rtMicroSel = v; },
+    setMicroEntrada(v) { const n = num(v); if (n > 0) { RT.micro_entrada_km = n; salvar(); desenharPainel(); } },
+    setMicroTerrenos(v) { RT.micro_terrenos = !!v; salvar(); desenharPainel(); },
     trocarTipoZona(id, v) { const z = (RT.climas || []).find(x => x.id === id); const t = $('rtZLinhas'); if (z && t) t.innerHTML = linhasZona(Object.assign({}, z, { zona: v, ajustes: lerAjustesModal() })); },
     preencherSugestao() { document.querySelectorAll('#rtZLinhas input').forEach(i => { if (i.value === '') i.value = i.placeholder; }); },
     limparAjustesZona() { document.querySelectorAll('#rtZLinhas input').forEach(i => { i.value = ''; }); },
