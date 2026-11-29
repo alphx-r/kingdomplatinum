@@ -956,7 +956,7 @@
       <div class="rt-tabs">
         <button data-aba="viagem" class="on">${ic('bussola', 15)}Viagem</button>
         <button data-aba="rede">${ic('lapis', 15)}Rede</button>
-        <button data-aba="clima">${ic('termo', 15)}Clima</button>
+        <button data-aba="clima" class="rt-so-adm">${ic('termo', 15)}Clima</button>
         <button data-aba="ajustes">${ic('ajustes', 15)}Ajustes</button>
       </div>
       <div class="rt-body" id="rtBody"></div>`;
@@ -1002,6 +1002,7 @@
     rtRender();
   }
   function trocarAba(a) {
+    if (a === 'clima' && !staffOk()) { toast('A aba Clima é só da administração. O clima de qualquer lugar fica no Weather Cast.'); a = 'viagem'; }
     rtAba = a;
     if (rtVert && (a === 'clima') !== (rtVert.tipo === 'clima' || rtVert.tipo === 'micro')) rtVert = null;
     if (a !== 'clima' && rtClimaOn) { rtClimaOn = false; rtClimaPt = null; }
@@ -1012,6 +1013,7 @@
     desenharPainel(); rtRender();
   }
   function desenharPainel() {
+    document.querySelectorAll('#rtPanel .rt-so-adm').forEach(x => { x.style.display = staffOk() ? '' : 'none'; });
     const b = $('rtBody'); if (!b) return;
     const top = b.scrollTop;
     if (rtAba === 'viagem') { recalcular(); b.innerHTML = htmlViagem(); }
@@ -1113,8 +1115,8 @@
   // de onde veio o ritmo deste pedaço (para mostrar ao player)
   function origemRitmo(x) {
     const pk = x.voo ? rtPk.fly : x.caminho === 'agua' ? rtPk.surf : x.tr === 'ride' ? rtPk.ride : null;
-    if (pk && pk.ritmo) return 'ritmo próprio de ' + pk.rotulo;
-    return (x.voo || x.caminho === 'agua' || x.tr === 'ride' || x.tr === 'montaria') ? 'ritmo geral dos Pokémon' : 'ritmo a pé e bicicletas';
+    if (pk && pk.ritmo) return 'próprio de ' + pk.rotulo;
+    return (x.voo || x.caminho === 'agua' || x.tr === 'ride' || x.tr === 'montaria') ? 'Pokémon (geral)' : 'a pé e bicicletas';
   }
   const fmtRitmo = r => r.map(b => `${String(b.h).replace('.', ',')} h ${b.pct === 0 ? 'parado' : b.pct + '%'}`).join(' → ');
   // ritmo de cada pedaço: transporte público (balsa, Flying Táxi) não cansa
@@ -1256,7 +1258,7 @@
     const pk = [rtPk.surf && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'agua') ? 'Surf · ' + rtPk.surf.rotulo : '', rtPk.escalada && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'montanha') ? 'Escalada · ' + rtPk.escalada.rotulo : ''].filter(Boolean);
     const ant = ultimaDe(rtFicha);
     const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas, img: (ant && ant.img) || ((rtFichas || []).find(e => e.slug === rtFicha) || {}).foto || '',
-      origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
+      origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), destId: loc(o.dest) ? o.dest : null, transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
     v.chegada = v.partida + linhaTempo(v).total * H_MS;
     const rs = [...new Set(o.cont.map(x => { const r = ritmoDaPeca(x); return r ? origemRitmo(x) + ': ' + descreverRitmo(r) : ''; }).filter(Boolean))];
     if (rs.length) v.ritmoTxt = rs.join(' | ');
@@ -1283,27 +1285,101 @@
     if (!p) return toast('Marque a partida no mapa (ou escolha um local) para definir onde o personagem está.');
     if (posAtual(rtFicha) && !staffOk()) return toast('Só a administração pode reposicionar um personagem.');
     if (emViagem(rtFicha)) return toast('Interrompa a viagem antes de reposicionar.');
-    VJ.viagens.push({ id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas: [], destPt: p.slice(), destNome: nomeDe(rtOrig), origNome: nomeDe(rtOrig), colocado: true });
+    VJ.viagens.push({ id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas: [], destPt: p.slice(), destNome: nomeDe(rtOrig), origNome: nomeDe(rtOrig), destId: loc(rtOrig) ? rtOrig : null, colocado: true });
     salvarVJ(); partidaNaPosicao(true); toast('Posição definida: ' + nomeDe(rtOrig)); desenharPainel(); rtRender();
   }
 
   // ── No mapa: marcadores (o próprio personagem sempre; os outros, se o player quiser) ──
+  // ── Popup do marcador ──
+  // Ordem fixa: cabeçalho (foto, nome, quem é, situação) → Agora (onde está + clima) → Viagem (rota,
+  // progresso, horários, duração, transporte, ritmo) → Destino (clima previsto na chegada) → Ações.
+  // Clima só aparece para o dono do personagem e para a administração: o resto do mundo é no Weather Cast.
+  const COND_ICO = { sol: '☀️', parcial: '⛅', nublado: '☁️', neblina: '🌫️', chuva: '🌧️', tempestade: '⛈️', neve: '❄️', vento: '💨', cinzas: '🌋', escuro: '🌑', lua: '🌙' };
+  const podeVerClima = v => !v.simulada && (ehMeu(v) || staffOk());
+  function climaResumo(pPct, data, ref) {
+    if (!WC() || !pPct) return null;
+    try {
+      const c = WC().climaNoPonto({ x: pPct[0], y: pPct[1] }, data, optsClima(undefined, ref));
+      if (!c) return null;
+      return { temp: c.temp, sens: sensDe(c), cond: c.condicao, umid: c.umidade, vento: c.vento, sub: !!c.subterraneo, zona: c.mistura && c.mistura[0] ? (c.mistura[0].nome || c.mistura[0].zona) : c.zona };
+    } catch (e) { return null; }
+  }
+  function blocoClima(c) {
+    if (!c) return '<div class="rt-vjc-clima vazio">Sem zona climática desenhada aqui.</div>';
+    return `<div class="rt-vjc-clima"><span class="rt-vjc-ico">${COND_ICO[c.cond.icon] || '🌡️'}</span>
+      <div><b>${fmtT(c.temp)}</b> <em>sensação ${fmtT(c.sens.valor)}</em><small>${esc(c.cond.nome)} · umidade ${c.umid}% · vento ${c.vento} km/h${c.sub ? ' · subterrâneo' : ''}</small></div></div>`;
+  }
+  const refDe = id => id && loc(id) ? { tipo: 'local', id } : undefined;
   function cartaoViajante(v, e) {
-    const pode = podeInterromper(v), dono = v.dono && v.dono.nome ? ' · ' + esc(v.dono.nome) : '';
-    const linha = e.fase === 'viajando' ? `Viajando de <b>${esc(v.origNome)}</b> para <b>${esc(v.destNome)}</b>${e.pct && e.pct < 100 ? ` <small>(ritmo ${e.pct}%)</small>` : ''}`
-      : e.fase === 'descansando' ? `Descansando até <b>${fmtHora(e.ate)}</b> · a caminho de <b>${esc(v.destNome)}</b>`
-      : e.fase === 'interrompida' ? `Viagem interrompida em <b>${esc(e.onde)}</b>` : `${ehMarco(v) ? esc(rotuloTipo(v)) + ' em' : 'Em'} <b>${esc(e.onde)}</b>`;
-    const adm = staffOk() && !ativa(e) ? `<div class="rt-row rt-wrap" style="margin:0"><button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(v.ficha)}')">Mover (adm)</button>${ehMarco(v) ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.removerAdm('${esc(v.ficha)}')">Remover</button>` : ''}</div>` : '';
-    const foto = fotoDe(v);
-    return `<div class="rt-vj-card${v.destaque ? ' ' + v.destaque : ''}" onclick="event.stopPropagation()">${foto ? `<div class="rt-vj-card-img"><img src="${esc(foto)}" alt=""></div>` : ''}
-      <div class="rt-vj-card-h"><b>${esc(v.nome)}</b><small>${ehMarco(v) ? esc(rotuloTipo(v)) : dono.replace(/^ · /, '')}${v.simulada ? ' · simulado' : ''}</small><button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
-      <div>${linha}</div>
-      ${ativa(e) ? `<div class="rt-vj-bar"><i style="width:${Math.round(e.prog * 100)}%"></i></div>
-        <div class="rt-vj-sub">${esc(v.transp || '')}${v.transp ? ' · ' : ''}chegada prevista ${esc(fmtData(e.chegada))}</div>
-        <div class="rt-vj-sub">${v.ritmoTxt ? 'Ritmo: ' + esc(v.ritmoTxt) : 'Sem ritmo de descanso: anda direto até chegar.'}</div>
-        ${pode ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(v.ficha)}')">Interromper viagem</button>` : '<div class="rt-vj-sub">Só o próprio player ou a administração podem interromper.</div>'}` : ''}
-      ${adm}
-    </div>`;
+    const pode = podeInterromper(v), staff = staffOk(), at = ativa(e), clima = podeVerClima(v), foto = fotoDe(v), marco = ehMarco(v);
+    const quem = marco ? rotuloTipo(v) : [v.dono && v.dono.nome, v.simulada ? 'simulado' : ''].filter(Boolean).join(' · ');
+    const st = e.fase === 'viajando' ? ['Em viagem', 'vai'] : e.fase === 'descansando' ? ['Descansando até ' + fmtHora(e.ate), 'desc'] : e.fase === 'interrompida' ? ['Parado', 'par'] : [marco ? 'No local' : 'No local', 'ok'];
+    const lt = linhaTempo(v), durTot = lt.total, falta = Math.max(0, (e.chegada - agora()) / H_MS);
+    let h = `<div class="rt-vjc${v.destaque ? ' ' + v.destaque : ''}${marco ? ' ' + v.tipo : ''}" onclick="event.stopPropagation()">`;
+    if (marco && foto) h += `<div class="rt-vjc-banner"><img src="${esc(foto)}" alt=""></div>`;
+    h += `<div class="rt-vjc-h">${!marco && foto ? `<span class="rt-vjc-av" style="background-image:url('${esc(foto)}')"></span>` : ''}
+      <div class="rt-vjc-id"><b>${esc(v.nome)}</b><small>${esc(quem)}</small><span class="rt-vjc-st ${st[1]}">${esc(st[0])}</span></div>
+      <button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>`;
+    // Agora
+    h += `<div class="rt-vjc-sec"><div class="rt-vjc-lbl">${at ? 'Agora, passando por' : 'Onde está'}</div><div class="rt-vjc-onde">${ic('pin', 13)}${esc(e.onde)}</div>
+      ${clima ? blocoClima(climaResumo(at ? pct(e.q) : v.destPt, new Date(agora()), at ? undefined : refDe(v.destId))) : ''}</div>`;
+    // Viagem
+    if (at) h += `<div class="rt-vjc-sec"><div class="rt-vjc-lbl">Viagem</div>
+      <div class="rt-vjc-rota"><span>${esc(v.origNome)}</span><i>→</i><span>${esc(v.destNome)}</span></div>
+      <div class="rt-vj-bar"><i style="width:${Math.round(e.prog * 100)}%"></i></div>
+      <div class="rt-vjc-prog"><span>${Math.round(e.prog * 100)}% do caminho</span><span>faltam ${fmtH(falta)}</span></div>
+      <div class="rt-vjc-grid"><div><small>Partiu</small>${esc(fmtData(v.partida))}</div><div><small>Chega</small>${esc(fmtData(e.chegada))}</div>
+        <div><small>Duração total</small>${fmtH(durTot)}</div><div><small>Transporte</small>${esc(v.transp || '—')}</div></div>
+      <div class="rt-vjc-ritmo">${v.ritmoTxt ? esc(v.ritmoTxt).split(' | ').map(t => '<div>Ritmo ' + t + '</div>').join('') : 'Sem ritmo de descanso: segue direto até chegar.'}</div></div>`;
+    if (at && clima) h += `<div class="rt-vjc-sec"><div class="rt-vjc-lbl">No destino · previsão para a chegada</div>${blocoClima(climaResumo(v.destPt, new Date(e.chegada), refDe(v.destId)))}</div>`;
+    // Ações
+    const ac = [];
+    if (at && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(v.ficha)}')">Interromper viagem</button>`);
+    if (!at && staff) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.enviarAdm('${esc(v.ficha)}')">${ic('rota', 13)}Enviar em viagem</button>`, `<button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(v.ficha)}')">${ic('pin', 13)}Mover</button>`);
+    if (!at && staff && marco) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.removerAdm('${esc(v.ficha)}')">Remover</button>`);
+    if (ac.length) h += `<div class="rt-vjc-acoes">${ac.join('')}${staff && !pode ? '' : ''}</div>`;
+    if (at && !pode) h += '<div class="rt-vjc-nota">Só o próprio player ou a administração podem interromper.</div>';
+    if (!at && staff) h += '<div class="rt-vjc-nota">Ações da administração.</div>';
+    return h + '</div>';
+  }
+
+  // ── Administração: enviar qualquer marcador em viagem (NPC, Pokémon ou personagem) ──
+  let vjEnviar = null;        // { ficha, tid } → próximo clique no mapa é o destino
+  const VJ_ENVIO = { pe: 'A pé', montaria: 'Montaria', voo: 'Voo direto' };
+  function pertoDe(p) {
+    const q = px(p), T = terrEm(q); if (T) return nomeDe(T);
+    const m = locais().filter(l => posLocal(l.id)).map(l => ({ l, d: Math.hypot(px(posLocal(l.id))[0] - q[0], px(posLocal(l.id))[1] - q[1]) })).sort((a, b) => a.d - b.d)[0];
+    return m ? 'arredores de ' + m.l.nome : 'ponto no mapa';
+  }
+  function enviarAdm(ficha) {
+    if (!staffOk()) return;
+    const v = ultimaDe(ficha); if (!v) return;
+    if (emViagem(ficha)) return toast('Já está em viagem.');
+    vjEnviar = { ficha, tid: 'pe', nome: v.nome }; vjSel = null; atualizarViajantes(); barra();
+  }
+  function enviarPara(p) {
+    const env = vjEnviar, v0 = env && ultimaDe(env.ficha); if (!v0 || !p) return;
+    const e0 = estadoEm(v0, agora()), tid = env.tid;
+    const salvo = { o: rtPonto.o, d: rtPonto.d, om: rtOrigMini, dm: rtDestMini, pk: Object.assign({}, rtPk) };
+    let o = null;
+    try {
+      Object.keys(rtPk).forEach(k => { rtPk[k] = null; });
+      rtPonto.o = pct(e0.q); rtPonto.d = p; rtOrigMini = null; rtDestMini = null;
+      const r = calcularOpcoes('__o', '__d', tid === 'voo' ? 'fly' : tid, new Set(RT_REQUISITOS));
+      o = r && r.ok && r.ok[0];
+      if (o) {
+        const R = RT.ritmos || {}, rit = lerRitmo(tid === 'pe' ? R.pessoa : R.pokemon) || null;
+        const soma = o.cont.reduce((s, x) => s + (x.horas || 0), 0), fator = soma > 0 ? o.hmed / soma : 1;
+        o = { pecas: o.cont.filter(x => x.horas > 0 && x.pts && x.pts.length > 1).map(x => ({ pts: x.pts.map(q => pct(q)), horas: x.horas * fator, ritmo: rit, cam: x.voo ? 'voo' : x.caminho })), rit };
+      }
+    } finally { rtPonto.o = salvo.o; rtPonto.d = salvo.d; rtOrigMini = salvo.om; rtDestMini = salvo.dm; Object.assign(rtPk, salvo.pk); }
+    if (!o || !o.pecas.length) return toast('Sem caminho pela rede até esse ponto com ' + VJ_ENVIO[tid] + '. Tente "Voo direto" ou desenhe trechos.');
+    const v = { id: novoId('v'), ficha: env.ficha, tipo: v0.tipo, nome: v0.nome, dono: v0.dono, adm: true, simulada: v0.simulada, destaque: v0.destaque || '', img: v0.img || '',
+      partida: agora(), pecas: o.pecas, origNome: e0.onde, destNome: pertoDe(p), destPt: p, transp: VJ_ENVIO[tid] + ' (enviado pela administração)' };
+    if (o.rit) v.ritmoTxt = descreverRitmo(o.rit);
+    v.chegada = v.partida + linhaTempo(v).total * H_MS;
+    VJ.viagens.push(v); salvarVJ(); vjEnviar = null; vjSel = env.ficha; barra(); atualizarViajantes();
+    toast(`${v.nome} partiu para ${v.destNome}. Chegada: ${fmtData(v.chegada)}`);
   }
   function atualizarViajantes() {
     const g = $('rtVjG'), d = $('rtVjL'); if (!g || !d) return;
@@ -1324,6 +1400,8 @@
       if (vjSel === v.ficha) l += lab(e.q, cartaoViajante(v, e), 'rt-lab-vj-card');
     });
     g.innerHTML = h; d.innerHTML = l;
+    const cc = d.querySelector('.rt-lab-vj-card'), wr = $('mapaWrap');
+    if (cc && wr && cc.getBoundingClientRect().top < wr.getBoundingClientRect().top + 8) cc.classList.add('abaixo');
   }
   function verViajante(f) { vjSel = vjSel === f ? null : f; atualizarViajantes(); }
 
@@ -1458,7 +1536,7 @@
       nome = e ? e.nome : nomeFicha(key); dono = e ? { nome: e.player || '', id: e.player_id ?? null } : sessaoPlayer();
     }
     const ant = ultimaDe(key);
-    VJ.viagens.push({ id: novoId('v'), ficha: key, tipo: d.tipo, nome, dono, adm: true, colocado: true, partida: agora(), pecas: [], destPt: pPct, destNome: onde, origNome: onde,
+    VJ.viagens.push({ id: novoId('v'), ficha: key, tipo: d.tipo, nome, dono, adm: true, colocado: true, partida: agora(), pecas: [], destPt: pPct, destNome: onde, origNome: onde, destId: d.local && loc(d.local) && !d.mover ? d.local : null,
       destaque: d.destaque || (ant && ant.destaque) || '', img: d.img || (ant && ant.img) || '' });
     salvarVJ(); vjColocar = null; vjImg = ''; barra();
     if (key === rtFicha) partidaNaPosicao(true);
@@ -1467,9 +1545,7 @@
   }
   function colocarNoClique(p) {
     if (!vjColocar || !p) return;
-    const T = terrEm(px(p)), q = px(p);
-    const perto = locais().filter(l => posLocal(l.id)).map(l => ({ l, d: Math.hypot(px(posLocal(l.id))[0] - q[0], px(posLocal(l.id))[1] - q[1]) })).sort((a, b) => a.d - b.d)[0];
-    criarColocado(vjColocar, p, T ? nomeDe(T) : perto ? 'arredores de ' + perto.l.nome : 'ponto no mapa'); jogadores();
+    criarColocado(vjColocar, p, pertoDe(p)); jogadores();
   }
   function moverAdm(ficha) {
     if (!staffOk()) return;
@@ -1780,14 +1856,19 @@
 
   // ── Aba Clima (zonas climáticas → Weather Cast) ───────────────────────────
   const WC = () => window.WeathercastCalc || null;
-  const ZONAS = () => WC() ? Object.keys(WC().ZONA_PERFIL) : [];
-  const corZona = z => (WC() && WC().ZONA_PERFIL[z] ? WC().ZONA_PERFIL[z].bg[0] : '#888');
+  const ZONAS = () => WC() ? Object.keys(WC().ZONA_PERFIL).concat(Object.keys(WC().ZONA_PERFIL_EXTRA || {})) : [];
+  const perfilZ = z => WC() && (WC().ZONA_PERFIL[z] || (WC().ZONA_PERFIL_EXTRA || {})[z]);
+  const corZona = z => (perfilZ(z) ? perfilZ(z).bg[0] : '#888');
+  // select de zonas: as do Weather Cast atual e as novas (Köppen) separadas
+  const opcoesZona = sel => { const W = WC(); if (!W) return ''; const o = z => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(z)}${W.ZONA_PERFIL_EXTRA && W.ZONA_PERFIL_EXTRA[z] ? ' (' + W.ZONA_PERFIL_EXTRA[z].koppen + ')' : ''}</option>`;
+    return `<optgroup label="Zonas do Weather Cast atual">${Object.keys(W.ZONA_PERFIL).map(o).join('')}</optgroup>` + (W.ZONA_PERFIL_EXTRA ? `<optgroup label="Novas (Köppen-Geiger, protótipo)">${Object.keys(W.ZONA_PERFIL_EXTRA).map(o).join('')}</optgroup>` : ''); };
   const nomeZona = z => z.nome ? z.nome + ' (' + z.zona + ')' : z.zona;
   const vazioN = v => v === '' || v == null;
   const temAjuste = z => !!(z.ajustes && Object.values(z.ajustes).some(a => a && ['tempMin', 'tempMax', 'umid'].some(k => !vazioN(a[k]))));
   const EST_LABEL = { primavera: 'Primavera', verao: 'Verão', outono: 'Outono', inverno: 'Inverno' };
   const estAtiva = () => rtEstAtiva || (WC() ? WC().estacaoPorMesFallback() : 'primavera');
-  const MICRO_COR = { pantano: '#556b2f', floresta_fria: '#1b5e20', floresta: '#2e7d32', lago: '#1e88e5', cidade: '#7c7c7c', montanha: '#6d4c41' };
+  const MICRO_COR = { pantano: '#556b2f', floresta_fria: '#1b5e20', floresta: '#2e7d32', lago: '#1e88e5', cidade: '#7c7c7c', montanha: '#6d4c41',
+    litoral: '#0891b2', manguezal: '#3f6212', oasis: '#10b981', geotermal: '#dc2626', vale: '#6366f1', canion: '#c2410c', geleira: '#7dd3fc', campo: '#a3a635', recife: '#06b6d4', neblina_costa: '#94a3b8' };
   const MICROS = () => WC() && WC().MICROCLIMAS ? Object.keys(WC().MICROCLIMAS) : [];
   const microLabel = t => (WC() && WC().MICROCLIMAS && WC().MICROCLIMAS[t] ? WC().MICROCLIMAS[t].label : t);
   const fmtAlt = a => (Number(a) || 0).toLocaleString('pt-BR') + ' m';
@@ -1862,6 +1943,7 @@
     return esc_[esc_.length - 1][1];
   }
   const fmtT = v => Math.round(v) + '°C';
+  const sensDe = c => (WC() && WC().sensacaoTermica ? WC().sensacaoTermica(c.temp, c.umidade, c.vento) : { valor: c.temp, motivo: '' }) || { valor: c.temp, motivo: '' };
   function cartaoClima(cp) {
     const x = `<button class="rt-x rt-cl-x" onclick="event.stopPropagation();RTRotas.fecharClimaPt()" title="Fechar">${ic('x', 14)}</button>`;
     if (!WC()) return `<div class="rt-cl">${x}<b>Weather Cast não carregou</b></div>`;
@@ -1885,7 +1967,7 @@
       ${hoje.subterraneo ? '<div class="rt-cl-dica">Ponto subterrâneo: clima de caverna, qualquer que seja a zona na superfície.</div>' : `<div class="rt-cl-mix">${hoje.mistura.map(m => `<span style="--c:${corZona(m.zona)}" title="${esc(m.zona)}"><i></i>${esc(m.nome || m.zona)} ${Math.round(m.peso * 100)}%</span>`).join('')}</div>`}
       ${microTxt}
       ${hoje.mistura.sobrepostas && hoje.mistura.sobrepostas.length ? `<div class="rt-cl-aviso">Este ponto também está dentro de ${esc(hoje.mistura.sobrepostas.join(', '))}; vale a zona desenhada por último.</div>` : ''}
-      <div class="rt-cl-hoje"><b>${fmtT(hoje.temp)}</b><span>${esc(hoje.condicao.nome)}<small>Hoje · ${esc(EST_LABEL[hoje.estacao] || hoje.estacao)} · umidade ${hoje.umidade}% · vento ${hoje.vento} km/h</small></span></div>
+      <div class="rt-cl-hoje"><b>${fmtT(hoje.temp)}</b><span>${esc(hoje.condicao.nome)}<small>Sensação ${fmtT(sensDe(hoje).valor)} · Hoje · ${esc(EST_LABEL[hoje.estacao] || hoje.estacao)} · umidade ${hoje.umidade}% · vento ${hoje.vento} km/h</small></span></div>
       ${dbg.travouLimite ? `<div class="rt-cl-aviso">A trava de latitude limitou a temperatura (${fmtT(dbg.limite.floor)} a ${fmtT(dbg.limite.ceiling)} nesta altura do mapa).</div>` : ''}
       ${f._semTrava ? `<div class="rt-cl-dica">Faixa de temperatura definida na zona ${esc(hoje.mistura[0].nome || hoje.mistura[0].zona)} (a trava de latitude não se aplica).</div>` : ''}
       ${hoje.forcado ? `<div class="rt-cl-aviso">Evento climático forçado ativo.</div>` : ''}
@@ -1897,7 +1979,7 @@
   function htmlClima() {
     if (!WC()) return '<div class="rt-vazio">O motor do Weather Cast (weathercast_calc.js) não carregou.</div>';
     const zs = RT.climas || [];
-    const opZ = sel => ZONAS().map(z => `<option${z === sel ? ' selected' : ''}>${esc(z)}</option>`).join('');
+    const opZ = opcoesZona;
     const ed = z => rtVert && rtVert.tipo === 'clima' && rtVert.id === z.id;
     const legenda = [-20, -5, 5, 15, 24, 32, 42].map(t => `<span style="background:rgb(${corTemp(t).join(',')})">${t}°</span>`).join('');
     return `
@@ -1951,7 +2033,7 @@
         <label class="rt-lbl">Nome</label>
         <input id="rtZNome" value="${esc(z.nome || '')}" placeholder="Ex.: Região de Flowrest City" maxlength="60">
         <label class="rt-lbl">Tipo <small>(define as chances de sol, chuva, neve… e a sugestão abaixo)</small></label>
-        <select id="rtZTipo" onchange="RTRotas.trocarTipoZona('${esc(z.id)}',this.value)">${ZONAS().map(t => `<option${t === z.zona ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+        <select id="rtZTipo" onchange="RTRotas.trocarTipoZona('${esc(z.id)}',this.value)">${opcoesZona(z.zona)}</select>
         <label class="rt-lbl">Faixa por estação <small>(vazio = sugestão em cinza, já com os pins norte/sul)</small></label>
         <table class="rt-zt"><tr><th></th><th>Mín °C</th><th>Máx °C</th><th>Umidade %</th></tr><tbody id="rtZLinhas">${linhasZona(z)}</tbody></table>
         <div class="rt-dica">Com mínima ou máxima preenchida, a trava de latitude não corta a temperatura desta zona naquela estação. Perto das bordas, a faixa continua se misturando com as zonas vizinhas.</div>
@@ -2287,6 +2369,9 @@
     } else if (rtVert) {
       txt = 'Ajustando vértices: arraste os pontos, puxe os pontos menores para criar novos, duplo clique remove';
       bts = '<button class="rt-bar-ok" onclick="RTRotas.editarVertices(null)">Concluir</button>';
+    } else if (vjEnviar) {
+      txt = `Clique no destino de <b>${esc(vjEnviar.nome)}</b> · indo de`;
+      bts = Object.keys(VJ_ENVIO).map(k => `<button class="${vjEnviar.tid === k ? 'rt-bar-ok' : ''}" onclick="RTRotas.enviarTid('${k}')">${VJ_ENVIO[k]}</button>`).join('') + '<button onclick="RTRotas.enviarCancelar()">Cancelar</button>';
     } else if (vjColocar) {
       txt = `Clique no mapa para colocar <b>${esc(vjColocar.nome || nomeFicha(vjColocar.ficha))}</b>`;
       bts = '<button onclick="RTRotas.cancelarColocar()">Cancelar</button>';
@@ -2786,6 +2871,7 @@
       if (!e.target.isConnected) return;
       const moveu = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6;
       const naImagem = e.target.closest('#mapaCanvas') && !e.target.closest('.mapa-pin,.rt-lab-mp');
+      if (vjEnviar) { if (naImagem && !moveu) enviarPara(pontoDoClique(e.clientX, e.clientY)); return; }
       if (vjColocar) { if (naImagem && !moveu) colocarNoClique(pontoDoClique(e.clientX, e.clientY)); return; }
       if (rtAddPonto) { if (naImagem && !moveu) colocarPonto(pontoDoClique(e.clientX, e.clientY)); return; }
       if (rtMoverJ) {
@@ -2915,7 +3001,9 @@
     },
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     escolherFicha,
-    adicionarAdm, moverAdm, removerAdm, verNpc,
+    adicionarAdm, moverAdm, removerAdm, verNpc, enviarAdm,
+    enviarTid(t) { if (vjEnviar) { vjEnviar.tid = t; barra(); } },
+    enviarCancelar() { vjEnviar = null; barra(); },
     admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'), d = $('rtVjCampoDest'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; if (d) d.style.display = t === 'pokemon' ? '' : 'none'; },
     lerImagemAdm,
     cancelarColocar() { vjColocar = null; barra(); jogadores(); },
