@@ -133,6 +133,7 @@
     restaurar: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
     termo: '<path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/>',
     juncao: '<circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M5 19l5-5M19 19l-5-5"/>',
+    grupo: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.6a3.2 3.2 0 0 1 0 6.3M18 14.3c1.8.8 3 2.7 3 5.7"/>',
     misterio: '<path d="M9.2 9a3 3 0 1 1 4 2.8c-.7.3-1.2 1-1.2 1.7V15M12 18.5h.01"/>',
   };
   const ic = (n, s) => `<svg class="rt-ic" viewBox="0 0 24 24" width="${s || 16}" height="${s || 16}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[n] || ''}</svg>`;
@@ -807,7 +808,9 @@
     }
     if (rtArea) h += areaMascara();
     l += minisHtml() + juncoesHtml();
+    h += '<g id="rtVjG"></g>'; l += '<div id="rtVjL"></div>';
     s.innerHTML = h; Ld.innerHTML = l;
+    atualizarViajantes();
     // cartão de clima perto do topo da tela: abre para baixo do ponto
     const cc = Ld.querySelector('.rt-lab-clima'), wr = $('mapaWrap');
     if (cc && wr && cc.getBoundingClientRect().top < wr.getBoundingClientRect().top + 8) cc.classList.add('rt-baixo');
@@ -921,6 +924,10 @@
       b.className = 'mapa-ctrl-btn'; b.id = 'rtBtn'; b.title = 'Rede de rotas (teste)'; b.innerHTML = ic('rota', 18);
       b.onclick = () => abrirPainel(!painelAberto());
       ctr.appendChild(b);
+      const j = document.createElement('button');
+      j.className = 'mapa-ctrl-btn'; j.id = 'rtJogBtn'; j.title = 'Jogadores no mapa'; j.innerHTML = ic('grupo', 18);
+      j.onclick = () => jogadores();
+      ctr.appendChild(j);
     }
     const wrap = $('mapaWrap');
     const tag = document.createElement('div');
@@ -1044,7 +1051,7 @@
     rtFicha = slug; rtTime = null; rtFichaErro = '';
     Object.keys(rtPk).forEach(k => { rtPk[k] = null; });
     if (rtTransp === 'ride' || rtTransp === 'fly') rtTransp = 'pe';
-    if (slug === FICHA_TESTE) { rtTime = timeTeste(); MODOS_PK.forEach(m => { const c = capazes(m.id); rtPk[m.id] = c[0] || null; }); desenharPainel(); rtRender(); return; }
+    if (slug === FICHA_TESTE) { rtTime = timeTeste(); MODOS_PK.forEach(m => { const c = capazes(m.id); rtPk[m.id] = c[0] || null; }); partidaNaPosicao(true); desenharPainel(); rtRender(); return; }
     desenharPainel();
     if (!slug) return;
     try {
@@ -1052,6 +1059,7 @@
       rtTime = ((f && f.d && f.d.time) || []).filter(x => x && x.nome).map(x => ({ nome: x.nome, apelido: x.apelido || '', level: x.level || '' }));
       // escolhe sozinho o mais rápido de cada modo
       MODOS_PK.forEach(m => { const c = capazes(m.id); rtPk[m.id] = c[0] || null; });
+      partidaNaPosicao(true);
     } catch (e) { rtFichaErro = 'Não foi possível ler esta ficha.'; }
     desenharPainel(); rtRender();
   }
@@ -1128,10 +1136,256 @@
     const f = sim.mov > 0 ? sim.total / sim.mov : 1;
     o.real = { min: o.hmin * f, max: o.hmax * f, resumo: sim.resumo };
   }
+  // ══ VIAGEM EM TEMPO REAL (protótipo) ════════════════════════════════════════
+  // Uma viagem é gravada UMA vez, na partida. A posição de qualquer personagem é calculada no
+  // navegador a partir do relógio (hora de partida + pedaços da rota + ritmo de descanso):
+  // nada é gravado durante a viagem nem na chegada. A posição atual de um personagem é sempre
+  // o estado da última viagem dele (chegou → no destino; interrompida → onde parou).
+  // No teste tudo fica neste navegador ('mapa_rotas_viagens_v1'); no site real o registro da
+  // partida iria para o armazenamento escolhido (kpfichas_db ou Supabase).
+  const VJ_LS = 'mapa_rotas_viagens_v1', VJ_PREF = 'mapa_rotas_ver_outros';
+  let VJ = (() => { try { const d = JSON.parse(localStorage.getItem(VJ_LS)); if (d && Array.isArray(d.viagens)) return d; } catch (e) {} return { viagens: [] }; })();
+  let vjOffset = (() => { try { return +sessionStorage.getItem('mapa_rotas_relogio') || 0; } catch (e) { return 0; } })(); // relógio de teste (ms adiantados)
+  let vjVerOutros = (() => { try { return localStorage.getItem(VJ_PREF) === '1'; } catch (e) { return false; } })();
+  let vjSel = null;           // ficha com o cartão aberto no mapa
+  const agora = () => Date.now() + vjOffset;
+  const H_MS = 3600000;
+  function salvarVJ() { try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {} }
+  const staffOk = () => { try { return !!(window.KPAdm && (KPAdm.isAdm() || KPAdm.pode())); } catch (e) { return false; } };
+  function ehMeu(v) {
+    if (v.simulada) return false;
+    const s = sessaoPlayer();
+    if (!s || !v.dono) return true;
+    return (s.id != null && v.dono.id != null && String(s.id) === String(v.dono.id)) || (!!s.nome && nrmPk(s.nome) === nrmPk(v.dono.nome));
+  }
+  const podeInterromper = v => ehMeu(v) || staffOk();
+  const fmtData = ms => new Date(ms).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(/\.,/, ',');
+  const fmtHora = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const ondeDe = q => { const T = terrEm(q); return T ? nomeDe(T) : 'fora dos territórios'; };
+
+  // Linha do tempo da viagem: intervalos em horas desde a partida, com a fração de cada pedaço
+  // percorrida no começo/fim do intervalo (parado = mesma fração). Mesma regra do ritmo (blocos).
+  function linhaTempo(v) {
+    if (v._lt) return v._lt;
+    const seg = []; let t = 0;
+    (v.pecas || []).forEach((x, i) => {
+      const H = x.horas || 0; if (H <= 0) return;
+      const r = x.ritmo;
+      if (!r || !r.length) { seg.push({ t0: t, t1: t + H, i, f0: 0, f1: 1, pct: 100 }); t += H; return; }
+      const ciclo = r.reduce((s, b) => s + b.h, 0); let rem = H, g = 0;
+      while (rem > 1e-9 && g++ < 100000) {
+        const pos = t % ciclo; let acc = 0, b = r[r.length - 1], fimB = ciclo;
+        for (const q of r) { if (pos < acc + q.h - 1e-9) { b = q; fimB = acc + q.h; break; } acc += q.h; }
+        const resta = Math.max(1e-6, fimB - pos), f = (H - rem) / H;
+        if (b.pct === 0) { seg.push({ t0: t, t1: t + resta, i, f0: f, f1: f, parado: true, pct: 0 }); t += resta; continue; }
+        const pode = resta * b.pct / 100;
+        if (pode >= rem) { const dt = rem / (b.pct / 100); seg.push({ t0: t, t1: t + dt, i, f0: f, f1: 1, pct: b.pct }); t += dt; rem = 0; }
+        else { seg.push({ t0: t, t1: t + resta, i, f0: f, f1: (H - rem + pode) / H, pct: b.pct }); rem -= pode; t += resta; }
+      }
+    });
+    Object.defineProperty(v, '_lt', { value: { seg, total: t }, enumerable: false, configurable: true });
+    return v._lt;
+  }
+  // ponto (px) a uma fração do comprimento de uma linha (pts em %); k = índice do próximo vértice
+  function pontoNaLinha(pts, f) {
+    const P = pts.map(px), seg = []; let tot = 0;
+    for (let k = 1; k < P.length; k++) { const d = Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]); seg.push(d); tot += d; }
+    let alvo = tot * Math.max(0, Math.min(1, f));
+    for (let k = 1; k < P.length; k++) {
+      if (alvo <= seg[k - 1] || k === P.length - 1) { const g = seg[k - 1] ? Math.min(1, alvo / seg[k - 1]) : 0; return { q: [P[k - 1][0] + (P[k][0] - P[k - 1][0]) * g, P[k - 1][1] + (P[k][1] - P[k - 1][1]) * g], k }; }
+      alvo -= seg[k - 1];
+    }
+    return { q: P[0], k: 1 };
+  }
+  // estado de uma viagem num instante: onde está e o que está fazendo
+  function estadoEm(v, ms) {
+    const lt = linhaTempo(v), fimMs = v.fim != null ? Math.min(v.fim, ms) : ms;
+    const h = (fimMs - v.partida) / H_MS, chegada = v.partida + lt.total * H_MS;
+    if (h >= lt.total - 1e-9) return { fase: 'chegou', q: px(v.destPt), onde: v.destNome, chegada, prog: 1 };
+    const s = lt.seg.find(x => h < x.t1) || lt.seg[0];
+    const f = h <= s.t0 ? s.f0 : s.f0 + (s.f1 - s.f0) * ((h - s.t0) / Math.max(1e-9, s.t1 - s.t0));
+    const p = pontoNaLinha(v.pecas[s.i].pts, f);
+    const parouAqui = v.fim != null && v.fim <= ms;
+    return {
+      fase: parouAqui ? 'interrompida' : s.parado ? 'descansando' : 'viajando', q: p.q, k: p.k, i: s.i, chegada, prog: Math.max(0, h / lt.total),
+      ate: s.parado ? v.partida + s.t1 * H_MS : null, pct: s.pct, onde: ondeDe(p.q),
+    };
+  }
+  const ativa = e => e.fase === 'viajando' || e.fase === 'descansando';
+  function ultimaDe(ficha) { const ms = agora(); return VJ.viagens.filter(v => v.ficha === ficha && v.partida <= ms).sort((a, b) => b.partida - a.partida)[0] || null; }
+  function emViagem(ficha) { const v = ficha && ultimaDe(ficha); return v && ativa(estadoEm(v, agora())) ? v : null; }
+  function posAtual(ficha) { const v = ficha && ultimaDe(ficha); if (!v) return null; const e = estadoEm(v, agora()); return { q: e.q, onde: e.onde, e, v }; }
+  const nomeFicha = slug => slug === FICHA_TESTE ? 'Personagem de teste' : ((rtFichas || []).find(e => e.slug === slug) || {}).nome || slug;
+
+  // partida = posição atual do personagem (não dá para "teleportar")
+  function partidaNaPosicao(silencioso) {
+    const p = posAtual(rtFicha); if (!p || ativa(p.e)) return false;
+    rtPonto.o = pct(p.q); rtOrigMini = null; rtOrig = '__o';
+    if (!silencioso) { desenharPainel(); rtRender(); }
+    return true;
+  }
+  const partidaOk = () => { const p = posAtual(rtFicha); if (!p) return true; if (rtOrig !== '__o' || !rtPonto.o) return false; const a = px(rtPonto.o); return Math.hypot(a[0] - p.q[0], a[1] - p.q[1]) < 1.5; };
+
+  function iniciarViagem() {
+    const o = opcaoSelecionada();
+    if (!rtFicha) return toast('Escolha o personagem que vai viajar.');
+    if (!o || o.bloq.length) return toast('Escolha um caminho disponível.');
+    if (emViagem(rtFicha)) return toast('Este personagem já está em viagem. Interrompa a viagem atual antes.');
+    if (!partidaOk()) return toast('A partida precisa ser a posição atual do personagem.');
+    const soma = o.cont.reduce((s, x) => s + (x.horas || 0), 0), fator = soma > 0 ? o.hmed / soma : 1;
+    const pecas = o.cont.filter(x => x.horas > 0 && x.pts && x.pts.length > 1).map(x => ({ pts: x.pts.map(q => pct(q)), horas: x.horas * fator, ritmo: ritmoDaPeca(x), cam: x.voo ? 'voo' : x.caminho }));
+    const dp = posLocal(o.dest);
+    if (!pecas.length || !dp) return toast('Não foi possível montar o trajeto desta viagem.');
+    const pk = [rtPk.ride && rtTransp === 'ride' ? rtPk.ride.rotulo : '', rtPk.fly && rtTransp === 'fly' ? rtPk.fly.rotulo : '', rtPk.surf && o.cont.some(x => x.caminho === 'agua') ? 'Surf · ' + rtPk.surf.rotulo : ''].filter(Boolean);
+    const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas,
+      origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
+    v.chegada = v.partida + linhaTempo(v).total * H_MS;
+    VJ.viagens.push(v); salvarVJ();
+    rtOrig = ''; rtDest = ''; rtPonto.o = null; rtPonto.d = null; rtOpcoes = null; rtMarcar = null; barra();
+    vjSel = rtFicha;
+    toast(`${v.nome} partiu. Chegada prevista: ${fmtData(v.chegada)}`);
+    desenharPainel(); rtRender();
+  }
+  function interromper(ficha) {
+    const v = emViagem(ficha); if (!v) return;
+    if (!podeInterromper(v)) return toast('Só o próprio player ou a administração podem interromper esta viagem.');
+    const e = estadoEm(v, agora());
+    if (!confirm(`Interromper a viagem de ${v.nome}? O personagem fica onde está agora (${e.onde}).`)) return;
+    v.fim = agora(); v.fimPt = pct(e.q); salvarVJ();
+    toast(`${v.nome} parou em ${e.onde}.`);
+    if (ficha === rtFicha) partidaNaPosicao(true);
+    desenharPainel(); rtRender(); if ($('rtModal').classList.contains('vj')) jogadores();
+  }
+  // posiciona o personagem sem viagem (1ª posição, ou staff reposicionando)
+  function colocar() {
+    if (!rtFicha) return;
+    const p = rtOrig && posLocal(rtOrig);
+    if (!p) return toast('Marque a partida no mapa (ou escolha um local) para definir onde o personagem está.');
+    if (posAtual(rtFicha) && !staffOk()) return toast('Só a administração pode reposicionar um personagem.');
+    if (emViagem(rtFicha)) return toast('Interrompa a viagem antes de reposicionar.');
+    VJ.viagens.push({ id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas: [], destPt: p.slice(), destNome: nomeDe(rtOrig), origNome: nomeDe(rtOrig), colocado: true });
+    salvarVJ(); partidaNaPosicao(true); toast('Posição definida: ' + nomeDe(rtOrig)); desenharPainel(); rtRender();
+  }
+
+  // ── No mapa: marcadores (o próprio personagem sempre; os outros, se o player quiser) ──
+  function cartaoViajante(v, e) {
+    const pode = podeInterromper(v), dono = v.dono && v.dono.nome ? ' · ' + esc(v.dono.nome) : '';
+    const linha = e.fase === 'viajando' ? `Viajando de <b>${esc(v.origNome)}</b> para <b>${esc(v.destNome)}</b>${e.pct && e.pct < 100 ? ` <small>(ritmo ${e.pct}%)</small>` : ''}`
+      : e.fase === 'descansando' ? `Descansando até <b>${fmtHora(e.ate)}</b> · a caminho de <b>${esc(v.destNome)}</b>`
+      : e.fase === 'interrompida' ? `Viagem interrompida em <b>${esc(e.onde)}</b>` : `Em <b>${esc(e.onde)}</b>`;
+    return `<div class="rt-vj-card" onclick="event.stopPropagation()">
+      <div class="rt-vj-card-h"><b>${esc(v.nome)}</b><small>${dono}${v.simulada ? ' · simulado' : ''}</small><button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
+      <div>${linha}</div>
+      ${ativa(e) ? `<div class="rt-vj-bar"><i style="width:${Math.round(e.prog * 100)}%"></i></div>
+        <div class="rt-vj-sub">${esc(v.transp || '')}${v.transp ? ' · ' : ''}chegada prevista ${esc(fmtData(e.chegada))}</div>
+        ${pode ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(v.ficha)}')">Interromper viagem</button>` : '<div class="rt-vj-sub">Só o próprio player ou a administração podem interromper.</div>'}` : ''}
+    </div>`;
+  }
+  function atualizarViajantes() {
+    const g = $('rtVjG'), d = $('rtVjL'); if (!g || !d) return;
+    const ms = agora(); let h = '', l = '';
+    const fichas = [...new Set(VJ.viagens.map(v => v.ficha))];
+    const lista = fichas.map(f => ultimaDe(f)).filter(Boolean).map(v => ({ v, e: estadoEm(v, ms), meu: ehMeu(v) })).filter(x => x.meu || vjVerOutros);
+    lista.sort((a, b) => a.meu - b.meu); // o próprio por cima
+    lista.forEach(({ v, e, meu }) => {
+      if (ativa(e) && (meu || vjSel === v.ficha)) {
+        const resto = [e.q].concat(v.pecas[e.i].pts.slice(e.k).map(px));
+        v.pecas.slice(e.i + 1).forEach(x => resto.push(...x.pts.map(px)));
+        resto.push(px(v.destPt));
+        h += `<polyline points="${ptsPx(resto)}" class="rt-vj-resto${meu ? ' meu' : ''}"/>`;
+      }
+      const cls = 'rt-vj' + (meu ? ' meu' : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
+      l += `<div class="rt-lab ${cls}" style="--x:${e.q[0].toFixed(1)}px;--y:${e.q[1].toFixed(1)}px" onclick="RTRotas.verViajante('${esc(v.ficha)}')" title="${esc(v.nome)}"><span class="rt-vj-pt"></span><span class="rt-vj-nome">${esc(v.nome)}${e.fase === 'descansando' ? ' · zz' : ''}</span></div>`;
+      if (vjSel === v.ficha) l += lab(e.q, cartaoViajante(v, e), 'rt-lab-vj-card');
+    });
+    g.innerHTML = h; d.innerHTML = l;
+  }
+  function verViajante(f) { vjSel = vjSel === f ? null : f; atualizarViajantes(); }
+
+  // ── Na aba Viagem: situação do personagem escolhido ──
+  function htmlStatusViagem() {
+    if (!rtFicha || (rtFicha !== FICHA_TESTE && !rtTime && !rtFichaErro)) return '';
+    const p = posAtual(rtFicha), staff = staffOk();
+    if (p && ativa(p.e)) {
+      const v = p.v, e = p.e;
+      return `<div class="rt-vj-status on"><div><b>${esc(v.nome)} está em viagem</b>: ${esc(v.origNome)} → ${esc(v.destNome)}.</div>
+        <div>${e.fase === 'descansando' ? `Descansando até ${fmtHora(e.ate)}. ` : ''}Agora em ${esc(e.onde)} · chegada prevista ${esc(fmtData(e.chegada))}.</div>
+        <div class="rt-vj-bar"><i style="width:${Math.round(e.prog * 100)}%"></i></div>
+        <div class="rt-row">${podeInterromper(v) ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(v.ficha)}')">Interromper viagem</button>` : ''}<button class="rt-btn rt-btn-sm" onclick="RTRotas.verViajante('${esc(v.ficha)}')">Ver no mapa</button></div></div>`;
+    }
+    if (p) return `<div class="rt-vj-status"><div>Posição atual: <b>${esc(p.onde)}</b>. A viagem sempre parte daqui.</div>
+      <div class="rt-row">${partidaOk() ? '' : `<button class="rt-btn rt-btn-sm" onclick="RTRotas.partidaNaPosicao()">Partir da posição atual</button>`}${staff ? `<button class="rt-btn rt-btn-sm" onclick="RTRotas.colocar()" title="Move o personagem para a partida marcada, sem viagem">Reposicionar na partida (adm)</button>` : ''}</div></div>`;
+    return `<div class="rt-vj-status"><div>Posição ainda desconhecida. A primeira viagem parte da partida marcada.</div>
+      <div class="rt-row"><button class="rt-btn rt-btn-sm" onclick="RTRotas.colocar()">Definir posição na partida marcada</button></div></div>`;
+  }
+  function botaoIniciar(o) {
+    if (!rtFicha) return '<div class="rt-dica">Escolha o personagem (acima) para iniciar esta viagem em tempo real.</div>';
+    if (o.bloq.length || emViagem(rtFicha)) return '';
+    if (!partidaOk()) return `<div class="rt-aviso">A partida precisa ser a posição atual do personagem. <button class="rt-btn rt-btn-sm" onclick="RTRotas.partidaNaPosicao()">Partir da posição atual</button></div>`;
+    const hh = o.real ? (o.real.min + o.real.max) / 2 : o.hmed;
+    return `<button class="rt-btn rt-btn-pri rt-iniciar" onclick="RTRotas.iniciarViagem()">${ic('bussola', 15)}Iniciar viagem agora<small>chegada ≈ ${esc(fmtData(agora() + hh * H_MS))}</small></button>`;
+  }
+
+  // ── Modal "Jogadores no mapa" (escolha do player) + controles de teste ──
+  function jogadores() {
+    const m = $('rtModal'), ms = agora();
+    const fichas = [...new Set(VJ.viagens.map(v => v.ficha))].map(f => ultimaDe(f)).filter(Boolean).map(v => ({ v, e: estadoEm(v, ms), meu: ehMeu(v) }));
+    const linha = ({ v, e }) => `<li onclick="RTRotas.verViajante('${esc(v.ficha)}');RTRotas.fecharModal()"><b>${esc(v.nome)}</b><span>${e.fase === 'viajando' ? 'viajando para ' + esc(v.destNome) + ' · chega ' + esc(fmtData(e.chegada)) : e.fase === 'descansando' ? 'descansando até ' + fmtHora(e.ate) : e.fase === 'interrompida' ? 'parado em ' + esc(e.onde) : 'em ' + esc(e.onde)}</span></li>`;
+    const meus = fichas.filter(x => x.meu), outros = fichas.filter(x => !x.meu);
+    m.innerHTML = `<div class="rt-modal">
+      <div class="rt-head"><div class="rt-tit">Jogadores no mapa</div><div class="rt-head-acoes"><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body">
+        <label class="rt-vj-toggle"><input type="checkbox" ${vjVerOutros ? 'checked' : ''} onchange="RTRotas.verOutros(this.checked)"> <span><b>Mostrar outros jogadores</b><small>O seu personagem sempre aparece, na posição atual.</small></span></label>
+        <div class="rt-sub">Seus personagens</div>
+        ${meus.length ? `<ul class="rt-vj-lista">${meus.map(linha).join('')}</ul>` : '<div class="rt-dica">Nenhum personagem seu com posição conhecida. Em Viagem, escolha o personagem e inicie uma viagem.</div>'}
+        ${vjVerOutros ? `<div class="rt-sub">Outros jogadores</div>${outros.length ? `<ul class="rt-vj-lista">${outros.map(linha).join('')}</ul>` : '<div class="rt-dica">Ninguém mais no mapa.</div>'}` : ''}
+        <div class="rt-sub">Teste</div>
+        <div class="rt-dica">Relógio do teste: <b>${esc(fmtData(ms))}</b>${vjOffset ? ` (adiantado ${fmtH(vjOffset / H_MS)})` : ''}</div>
+        <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(1)">+1 h</button><button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(6)">+6 h</button><button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(24)">+1 dia</button>${vjOffset ? '<button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(0)">Voltar ao agora</button>' : ''}</div>
+        <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-sm" onclick="RTRotas.simularOutros(3)">Simular 3 viagens de outros players</button>${outros.length ? '<button class="rt-btn rt-btn-sm" onclick="RTRotas.limparViagens(true)">Limpar simulados</button>' : ''}${VJ.viagens.length ? '<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.limparViagens(false)">Apagar todas as viagens do teste</button>' : ''}</div>
+      </div></div>`;
+    abrirModal(); m.classList.add('vj');
+  }
+  function relogio(h) {
+    vjOffset = h ? vjOffset + h * H_MS : 0;
+    try { sessionStorage.setItem('mapa_rotas_relogio', String(vjOffset)); } catch (e) {}
+    atualizarViajantes(); if (rtAba === 'viagem') desenharPainel(); jogadores();
+  }
+  function simularOutros(n) {
+    const ls = locais().filter(l => posLocal(l.id)); if (ls.length < 2) return toast('Poucos locais no mapa para simular.');
+    const nomes = ['Aria', 'Bento', 'Cael', 'Dora', 'Enzo', 'Flora', 'Gael', 'Hana'], todos = new Set(RT_REQUISITOS);
+    let feitos = 0;
+    for (let k = 0; k < 40 && feitos < n; k++) {
+      const a = ls[Math.floor(Math.random() * ls.length)].id, b = ls[Math.floor(Math.random() * ls.length)].id; if (a === b) continue;
+      const tid = ['pe', 'acrobike', 'montaria'][Math.floor(Math.random() * 3)];
+      const r = calcularOpcoes(a, b, tid, todos), o = r && r.ok && r.ok[0]; if (!o) continue;
+      const soma = o.cont.reduce((s, x) => s + (x.horas || 0), 0), fator = soma > 0 ? o.hmed / soma : 1;
+      const pecas = o.cont.filter(x => x.horas > 0 && x.pts && x.pts.length > 1).map(x => ({ pts: x.pts.map(q => pct(q)), horas: x.horas * fator, ritmo: lerRitmo((RT.ritmos || {})[tid === 'montaria' ? 'pokemon' : 'pessoa']) || null, cam: x.caminho }));
+      if (!pecas.length) continue;
+      const nome = nomes[Math.floor(Math.random() * nomes.length)] + ' ' + (VJ.viagens.length + 1);
+      const v = { id: novoId('v'), ficha: 'sim-' + novoId(''), nome, dono: { nome: 'Simulado' }, simulada: true, pecas, origNome: nomeDe(a), destNome: nomeDe(b), destPt: posLocal(b).slice(), transp: trDe(tid).label, partida: 0 };
+      v.partida = agora() - Math.random() * 0.7 * linhaTempo(v).total * H_MS; v.chegada = v.partida + linhaTempo(v).total * H_MS;
+      VJ.viagens.push(v); feitos++;
+    }
+    salvarVJ(); if (!vjVerOutros) verOutros(true, true);
+    toast(feitos ? feitos + ' viagem(ns) simulada(s) criada(s).' : 'Não encontrei caminhos para simular. Desenhe mais trechos na Rede.');
+    atualizarViajantes(); jogadores();
+  }
+  function limparViagens(soSim) {
+    if (!soSim && !confirm('Apagar todas as viagens e posições do teste neste navegador?')) return;
+    VJ.viagens = soSim ? VJ.viagens.filter(v => !v.simulada) : [];
+    salvarVJ(); vjSel = null; atualizarViajantes(); if (rtAba === 'viagem') desenharPainel(); jogadores();
+  }
+  function verOutros(v, silencioso) {
+    vjVerOutros = !!v; try { localStorage.setItem(VJ_PREF, v ? '1' : '0'); } catch (e) {}
+    atualizarViajantes(); if (!silencioso) jogadores();
+  }
+
   const fmtFaixaReal = o => quase(o.real.max, o.real.min) ? fmtH(o.real.min) : fmtH(o.real.min) + ' a ' + fmtH(o.real.max);
 
   // ── Aba Viagem ────────────────────────────────────────────────────────────
   function recalcular() {
+    if (rtFicha && !rtOrig) partidaNaPosicao(true); // sem partida escolhida: o personagem parte de onde está
     rtOpcoes = rtOrig && rtDest && rtOrig !== rtDest ? calcularOpcoes(rtOrig, rtDest, rtTransp, reqsEf()) : null;
     if (rtOpcoes) rtOpcoes.ok.concat(rtOpcoes.bloq).forEach(aplicarRitmo);
     if (rtOpcoes && !rtOpcoes.ok.concat(rtOpcoes.bloq).some(o => o.chave === rtSelChave)) { const t = rtOpcoes.ok.concat(rtOpcoes.bloq); rtSelChave = t[0] ? t[0].chave : null; }
@@ -1170,6 +1424,7 @@
       <select id="rtDest" onchange="RTRotas.setOD('d',this.value)">${opcoesLocais(rtDest, 'd')}</select>
       ${htmlPonto('d')}
       ${htmlPersonagem()}
+      ${htmlStatusViagem()}
       <label class="rt-lbl">Transporte</label>
       <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => `<button class="${rtTransp === t.id ? 'on' : ''}" onclick="RTRotas.setTransp('${t.id}')" title="${esc(t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`).join('')}
         ${rtPk.ride ? `<button class="${rtTransp === 'ride' ? 'on' : ''}" onclick="RTRotas.setTransp('ride')" title="${esc(trDe('ride').label)} · ${rtPk.ride.vel} km/h">${ic('pata', 15)}<span>Ride</span></button>` : ''}
@@ -1268,6 +1523,7 @@
         <div><b>${fmtKmFaixa(o)}</b><span>${esc(o.tipo.label)}</span></div>
         <div><b>${o.real ? fmtFaixaReal(o) : fmtFaixa(o)}</b><span>${o.aPe ? 'tempo a pé' : esc(trDe(rtTransp).label)}${o.real ? ' · com descansos' : ''}</span></div>
       </div>
+      ${botaoIniciar(o)}
       ${o.bloq.length ? `<div class="rt-erro">Este caminho não está disponível agora: ${o.bloq.map(esc).join(' · ')}.</div>` : ''}
       ${(o.avisoVoo || []).map(a => `<div class="rt-aviso">${esc(a)}.</div>`).join('')}
       ${faixaOrig}${diasTxt}
@@ -2120,8 +2376,8 @@
       </div></div>`;
     abrirModal();
   }
-  function fecharModal() { $('rtModal').classList.remove('open', 'min'); }
-  function abrirModal() { const m = $('rtModal'); m.classList.remove('min'); m.classList.add('open'); }
+  function fecharModal() { $('rtModal').classList.remove('open', 'min', 'vj'); }
+  function abrirModal() { const m = $('rtModal'); m.classList.remove('min', 'vj'); m.classList.add('open'); }
   // Modal minimizado: some a camada escura e ele vira uma barrinha no rodapé; o formulário
   // continua preenchido (nada é salvo nem descartado) e o mapa pode ser usado.
   function minModal(v) { const m = $('rtModal'); if (m) m.classList.toggle('min', !!v); }
@@ -2375,6 +2631,7 @@
     rtIniciado = true;
     montarPainel();
     carregarClimaCfg();
+    setInterval(() => { if (VJ.viagens.length && !document.hidden) { atualizarViajantes(); if (rtAba === 'viagem' && painelAberto() && rtFicha && emViagem(rtFicha)) { const st = document.querySelector('#rtBody .rt-vj-status'); if (st) st.outerHTML = htmlStatusViagem(); } } }, 5000);
     const wrap = $('mapaWrap'), canvas = $('mapaCanvas');
     // etiquetas e espessuras com tamanho constante na tela, qualquer que seja o zoom
     const inv = () => {
@@ -2523,6 +2780,9 @@
     },
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     escolherFicha,
+    iniciarViagem, interromper, colocar, verViajante, jogadores, relogio, simularOutros, limparViagens, verOutros,
+    partidaNaPosicao() { if (!partidaNaPosicao()) toast('Posição atual desconhecida.'); },
+    _viagens: () => VJ, _estadoViagem: f => posAtual(f),
     setPk(modo, i) { const c = capazes(modo); rtPk[modo] = i === '' ? null : c.find(p => String(p.i) === String(i)) || null; if (!rtPk.ride && rtTransp === 'ride') rtTransp = 'pe'; if (!rtPk.fly && rtTransp === 'fly') rtTransp = 'pe'; desenharPainel(); rtRender(); },
     novaCap(nome) { nome = String(nome || '').trim(); const k = nrmPk(nome); if (!k) return; RT.capacidades = RT.capacidades || {}; if (!RT.capacidades[k]) RT.capacidades[k] = { nome }; salvar(); refrescarPk(); desenharPainel(); },
     setCap(k, m, v) { const c = (RT.capacidades || {})[k]; if (!c) return; if (m === 'ritmo') { v = String(v).trim(); if (v) c.ritmo = v; else delete c.ritmo; } else { const n = num(v); if (n > 0) c[m] = n; else delete c[m]; } salvar(); refrescarPk(); },
