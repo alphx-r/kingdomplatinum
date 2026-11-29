@@ -33,7 +33,13 @@
      trechos:[{ id, a, b, pts:[[x%,y%],...], caminho, mao_unica, status, requisito, km_manual, nota, rascunho }],
      locais:{ <local_id>:{ requisito, extra_min, extra_max, nota, sem_pouso } },
      territorios:{ <local_id>:{ pts:[[x%,y%],...], caminho } },
-     terrenos:[{ id, caminho, pts:[[x%,y%],...] }] }
+     terrenos:[{ id, caminho, pts:[[x%,y%],...] }],
+     juncoes:{ <id>:{ x, y, nome } } }
+
+   ENTRONCAMENTOS: um ponto da rede que não é local (ex.: onde o canal que sai de Koen se
+   divide para Yukon e Hartford). Ao desenhar um trecho, clicar EM CIMA de uma linha
+   existente divide essa linha ali e cria um entroncamento; cada ramo vira um trecho
+   próprio (tipo, requisito e mão única independentes). Para o jogador ele é invisível.
    ══════════════════════════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
@@ -102,6 +108,9 @@
     casa: '<path d="M3 11 12 4l9 7M5.5 9.5V20h13V9.5M10 20v-5h4v5"/>',
     natureza: '<path d="M12 22v-5M12 2l6 8h-3l4 7H5l4-7H6z"/>',
     marco: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+    menos: '<path d="M5 12h14"/>',
+    restaurar: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
+    juncao: '<circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M5 19l5-5M19 19l-5-5"/>',
     misterio: '<path d="M9.2 9a3 3 0 1 1 4 2.8c-.7.3-1.2 1-1.2 1.7V15M12 18.5h.01"/>',
   };
   const ic = (n, s) => `<svg class="rt-ic" viewBox="0 0 24 24" width="${s || 16}" height="${s || 16}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[n] || ''}</svg>`;
@@ -139,8 +148,11 @@
   let rtDestMini = null;      // chegada escolhida num mini-local: { id }
   let rtZoomMini = false;     // zoom alto o bastante para mostrar os mini-locais
   const rtSecAbertas = new Set(['trechos']); // seções abertas na aba Rede
+  let rtMin = false;          // painel minimizado (continua "aberto": nada do trabalho se perde)
+  let rtAutoMin = false;      // minimizado sozinho ao começar um desenho → volta ao terminar
+  let rtMoverJ = null;        // entroncamento sendo reposicionado (próximo clique no mapa)
 
-  function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {} }; }
+  function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {}, juncoes: {} }; }
   function carregar() {
     try {
       const d = JSON.parse(localStorage.getItem(RT_LS) || 'null');
@@ -161,7 +173,9 @@
   const locais = () => (typeof MAPA_LOCAIS !== 'undefined' ? MAPA_LOCAIS : []);
   const loc = id => locais().find(l => String(l.id) === String(id));
   const virtual = id => id === '__o' || id === '__d';
+  const ehJunc = id => !!(id && RT.juncoes && RT.juncoes[id]);
   function nomeDe(id) {
+    if (ehJunc(id)) return RT.juncoes[id].nome || 'Entroncamento';
     if (virtual(id)) {
       const mm = id === '__o' ? rtOrigMini : rtDestMini;
       if (mm) { const m = acharMini(mm.id); if (m) return m.q.nome + ' · ' + nomeDe(m.local); }
@@ -173,7 +187,7 @@
   const tipoLabel = t => { const x = (typeof MAPA_TIPOS !== 'undefined' ? MAPA_TIPOS : []).find(m => m.id === t); return x ? x.label : (t || ''); };
   const corTipo = t => (typeof TIPO_CONFIG !== 'undefined' && TIPO_CONFIG[t] && TIPO_CONFIG[t].cor) || '#2563a8';
   const num = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : 0; };
-  const semPouso = id => virtual(id) || !!(RT.locais[id] && RT.locais[id].sem_pouso);
+  const semPouso = id => virtual(id) || ehJunc(id) || !!(RT.locais[id] && RT.locais[id].sem_pouso);
   const nomeTrecho = t => t ? nomeDe(t.a) + ' – ' + nomeDe(t.b) : 'ligação ao ponto marcado';
   const temTerr = id => !!(id && !virtual(id) && RT.territorios[id] && (RT.territorios[id].pts || []).length >= 3 && loc(id));
 
@@ -186,6 +200,7 @@
   function pct(q) { const { W, H } = imgTam(); return [+(q[0] / W * 100).toFixed(3), +(q[1] / H * 100).toFixed(3)]; }
   function posLocal(id) {
     if (virtual(id)) return rtPonto[id === '__o' ? 'o' : 'd'];
+    if (ehJunc(id)) { const j = RT.juncoes[id]; return [j.x, j.y]; }
     const l = loc(id); return l ? [l.x, l.y] : null;
   }
   function linhaDo(t) {
@@ -513,7 +528,8 @@
       if (x.terr) seq.push(x.terr);
     });
     seq.push(dest);
-    const nos = seq.filter((id, i) => id && id !== seq[i - 1]);
+    const seqV = seq.filter(id => !ehJunc(id)); // entroncamentos não aparecem para o jogador
+    const nos = seqV.filter((id, i) => id && id !== seqV[i - 1]);
     // ponto marcado já diz em qual território está ("Ponto marcado em Rota 1"): não repete
     if (virtual(orig) && rtPonto.o && nos[1] === terrEm(px(rtPonto.o))) nos.splice(1, 1);
     if (virtual(dest) && rtPonto.d && nos.length > 2 && nos[nos.length - 2] === terrEm(px(rtPonto.d))) nos.splice(nos.length - 2, 1);
@@ -738,7 +754,7 @@
       P.forEach((q, i) => { h += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" class="rt-vert" data-i="${i}"><title>Arraste · duplo clique remove</title></circle>`; });
     }
     if (rtArea) h += areaMascara();
-    l += minisHtml();
+    l += minisHtml() + juncoesHtml();
     s.innerHTML = h; Ld.innerHTML = l;
     document.body.classList.toggle('rt-poli', !!(rtDraw && rtDraw.modo === 'poli') || !!rtVert);
     document.body.classList.toggle('rt-area-on', !!rtArea);
@@ -861,7 +877,11 @@
     p.innerHTML = `
       <div class="rt-head">
         <div class="rt-tit"><span class="rt-tit-ic">${ic('rota', 16)}</span>Rotas de Nendo <span class="rt-badge">teste</span></div>
-        <button class="rt-x" onclick="RTRotas.abrirPainel(false)" title="Fechar">${ic('x', 16)}</button>
+        <div class="rt-head-acoes">
+          <button class="rt-x rt-menos" onclick="RTRotas.minimizar(true)" title="Minimizar (o trabalho em andamento continua)">${ic('menos', 16)}</button>
+          <button class="rt-x rt-mais" onclick="RTRotas.minimizar(false)" title="Restaurar painel">${ic('restaurar', 15)}</button>
+          <button class="rt-x" onclick="RTRotas.abrirPainel(false)" title="Fechar">${ic('x', 16)}</button>
+        </div>
       </div>
       <div class="rt-tabs">
         <button data-aba="viagem" class="on">${ic('bussola', 15)}Viagem</button>
@@ -873,6 +893,8 @@
     p.addEventListener('wheel', e => e.stopPropagation());
     wrap.appendChild(p);
     p.querySelectorAll('.rt-tabs button').forEach(b => b.onclick = () => trocarAba(b.dataset.aba));
+    // minimizado: clicar na barra do título restaura
+    p.querySelector('.rt-head').addEventListener('click', e => { if (rtMin && !e.target.closest('button')) minimizar(false); });
     const ac = document.createElement('div');
     ac.id = 'rtAreaCard';
     pararClique(ac);
@@ -880,13 +902,26 @@
     wrap.appendChild(ac);
     const m = document.createElement('div');
     m.id = 'rtModal';
-    m.onclick = e => { if (e.target === m) fecharModal(); };
+    m.onclick = e => {
+      if (m.classList.contains('min')) { if (!e.target.closest('button')) minModal(false); return; }
+      if (e.target === m) fecharModal();
+    };
     document.body.appendChild(m);
     const t = document.createElement('div'); t.id = 'rtToast'; document.body.appendChild(t);
   }
 
+  // Minimizar: o painel vira só a barra do título; abas, desenho, marcação e vértices em
+  // edição continuam como estavam (e a rede continua aparecendo no mapa).
+  function minimizar(v, auto) {
+    const p = $('rtPanel'); if (!p) return;
+    rtMin = v === undefined ? !rtMin : !!v;
+    rtAutoMin = rtMin && !!auto;
+    p.classList.toggle('min', rtMin);
+    if (!rtMin) desenharPainel();
+  }
   function abrirPainel(abrir) {
     const p = $('rtPanel'); if (!p) return;
+    minimizar(false);
     if (abrir && rtArea) { rtArea = null; rtPontoSel = null; rtAddPonto = null; desenharArea(); }
     p.classList.toggle('open', !!abrir);
     $('rtBtn') && $('rtBtn').classList.toggle('rt-on', !!abrir);
@@ -1077,6 +1112,7 @@
     const kmq = id => { const t = geo().terr.find(x => x.id === id); return t ? t.area * RT.km_por_px * RT.km_por_px : 0; };
     const comPontos = Object.keys(RT.pontos || {}).filter(id => loc(id) && RT.pontos[id].length);
     const nPontos = comPontos.reduce((n, id) => n + RT.pontos[id].length, 0);
+    const juncs = Object.keys(RT.juncoes || {}).sort((a, b) => nomeDe(a).localeCompare(nomeDe(b), 'pt-BR'));
     return `
       <div class="rt-mostrar"><span>Mostrar no mapa</span>
         <label class="rt-tog"><input type="checkbox" ${rtVer_.trechos ? 'checked' : ''} onchange="RTRotas.mostrar('trechos',this.checked)"><i></i>Trechos</label>
@@ -1085,7 +1121,7 @@
       </div>
       ${sec('trechos', 'Trechos', lista.length, `
         <button class="rt-btn rt-btn-pri rt-w" onclick="RTRotas.iniciarDesenho()">${ic('mais', 15)}Desenhar trecho</button>
-        <div class="rt-dica">Clique no local de partida, depois no mapa para marcar as curvas e por fim no local de chegada. <b>Esc</b> cancela, <b>Backspace</b> desfaz. Clique numa linha do mapa para editá-la.</div>
+        <div class="rt-dica">Clique no local de partida, depois no mapa para marcar as curvas e por fim no local de chegada. <b>Esc</b> cancela, <b>Backspace</b> desfaz. Clique numa linha do mapa para editá-la.<br>Para <b>ramificar</b> (um caminho que se divide), comece ou termine o desenho clicando <b>em cima de uma linha</b>: ela é dividida ali num entroncamento.</div>
         ${lista.length ? `<ul class="rt-lista">${lista.map(t => {
           const cam = camDe(t.caminho);
           return `<li><span class="rt-dot" style="background:${t.status === 'fechada' ? '#e5484d' : cam.cor}"></span>
@@ -1093,6 +1129,9 @@
               <small>${fmtKm(kmTrecho(t))}${t.km_manual > 0 ? ' (manual)' : ''} · ${esc(cam.label)}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · <span class="rt-vermelho">fechada</span>' : ''}${t.rascunho ? ' · <i>rascunho</i>' : ''}</small></div>
             ${btnEd(`RTRotas.editarTrecho('${esc(t.id)}')`)}${btnDel(`RTRotas.apagarTrecho('${esc(t.id)}')`)}</li>`;
         }).join('')}</ul>` : '<div class="rt-vazio">Nenhum trecho ainda.</div>'}`)}
+      ${juncs.length ? sec('juncoes', 'Entroncamentos', juncs.length, `
+        <div class="rt-dica">Pontos onde um caminho se divide. Clique num deles (no mapa ou aqui) para renomear, mover ou excluir. Ao excluir um ramo, se sobrarem só dois trechos iguais, eles voltam a ser um só.</div>
+        <ul class="rt-lista">${juncs.map(jid => `<li><span class="rt-dot rt-dot-j"></span><div class="rt-li-txt"><b>${esc(nomeDe(jid))}</b><small>${trechosDe(jid).length} ramo(s): ${esc(trechosDe(jid).map(t => nomeDe(t.a === jid ? t.b : t.a)).join(', '))}</small></div>${btnEd(`RTRotas.editarJuncao('${esc(jid)}')`)}${btnDel(`RTRotas.apagarJuncao('${esc(jid)}')`)}</li>`).join('')}</ul>`) : ''}
       ${sec('territorios', 'Territórios', ters.length, `
         <div class="rt-dica">A área que pertence a um local. A viagem termina ao <b>entrar</b> no território do destino e começa na <b>saída</b> do de partida. O terreno padrão vale para tudo o que se anda dentro dele.</div>
         <select id="rtTerLocal" onchange="RTRotas.selTerritorio(this.value)">${opcoesLocais(rtTerSel)}</select>
@@ -1253,7 +1292,7 @@
     rtVert = null;
     rtDraw = { modo: 'poli', alvo, pts: [], mouse: null };
     barra(); rtRender();
-    if (window.matchMedia('(max-width:768px)').matches) abrirPainel(false);
+    if (painelAberto() && !rtMin) minimizar(true, true); // libera o mapa enquanto desenha
   }
   function concluirPoli() {
     const d = rtDraw;
@@ -1294,15 +1333,19 @@
     rtDraw = { modo: 'trecho', a: t ? t.a : null, pts: [], editId: editId || null, bFixo: t ? t.b : null, mouse: null };
     document.body.classList.add('rt-desenhando');
     barra(); rtRender();
-    if (window.matchMedia('(max-width:768px)').matches) abrirPainel(false);
+    if (painelAberto() && !rtMin) minimizar(true, true); // libera o mapa enquanto desenha
   }
   function barra() {
     const b = $('rtDrawBar'); if (!b) return;
     let txt = '', bts = '';
     if (rtDraw && rtDraw.modo === 'trecho') {
-      txt = (!rtDraw.a ? '1/2 · Clique no <b>local de partida</b>'
+      txt = (!rtDraw.a ? '1/2 · Clique no <b>local de partida</b> ou numa linha existente'
         : `2/2 · Saindo de <b>${esc(nomeDe(rtDraw.a))}</b>: clique no mapa para marcar as curvas e depois no <b>local de chegada</b>${rtDraw.bFixo ? ` (<b>${esc(nomeDe(rtDraw.bFixo))}</b>)` : ''} · ${rtDraw.pts.length} ponto(s)`);
+      if (!rtDraw.bFixo) txt += ' · clique <b>numa linha</b> para ramificar dela (<b>Alt</b>+clique marca só uma curva)';
       bts = (rtDraw.pts.length ? '<button onclick="RTRotas.desfazer()">Desfazer</button>' : '') + '<button onclick="RTRotas.cancelarDesenho()">Cancelar</button>';
+    } else if (rtMoverJ) {
+      txt = `Clique no mapa para a nova posição de <b>${esc(nomeDe(rtMoverJ))}</b> (os trechos ligados acompanham)`;
+      bts = '<button onclick="RTRotas.moverJuncao(null)">Cancelar</button>';
     } else if (rtDraw && rtDraw.modo === 'poli') {
       const oq = rtDraw.alvo.tipo === 'terr' ? 'território de <b>' + esc(nomeDe(rtDraw.alvo.id)) + '</b>' : 'área de <b>' + esc(camDe(rtDraw.alvo.caminho).label) + '</b>';
       txt = `Desenhando ${oq}: clique nos cantos (gruda nas bordas vizinhas)${rtDraw.pts.length >= 3 ? '; clique no 1º ponto ou em Concluir para fechar' : ''} · ${rtDraw.pts.length} ponto(s)`;
@@ -1323,13 +1366,21 @@
     b.style.display = 'flex';
     b.innerHTML = `<span>${txt}</span>${bts}`;
   }
-  function cancelarDesenho() { rtDraw = null; document.body.classList.remove('rt-desenhando'); barra(); rtRender(); }
+  function cancelarDesenho() {
+    // desistiu de um trecho que começou dividindo uma linha: desfaz a divisão
+    const jn = rtDraw && rtDraw.juncNova;
+    rtDraw = null; document.body.classList.remove('rt-desenhando');
+    if (jn) { limparJuncao(jn); salvar(); }
+    if (rtAutoMin) minimizar(false);
+    barra(); rtRender();
+  }
   function desfazer() { if (rtDraw && rtDraw.pts.length) { rtDraw.pts.pop(); barra(); rtRender(); } }
   function cliquePin(id) {
     if (!rtDraw.a) { rtDraw.a = id; barra(); rtRender(); return; }
     if (id === rtDraw.a) return;
     if (rtDraw.bFixo && id !== rtDraw.bFixo) { toast('Termine em ' + nomeDe(rtDraw.bFixo) + ' (redesenhando este trecho)'); return; }
     const d = rtDraw;
+    d.juncNova = null; // o trecho foi concluído: o entroncamento fica
     cancelarDesenho();
     if (d.editId) {
       const t = RT.trechos.find(x => x.id === d.editId);
@@ -1347,6 +1398,127 @@
     const r = img.getBoundingClientRect();
     const cl = v => Math.min(100, Math.max(0, v));
     return [+cl((clientX - r.left) / r.width * 100).toFixed(3), +cl((clientY - r.top) / r.height * 100).toFixed(3)];
+  }
+
+
+  // ── Entroncamentos ────────────────────────────────────────────────────────
+  // Linha (e ponto dela) sob o clique, com tolerância em px de TELA. Perto de uma ponta
+  // que já é entroncamento, devolve o próprio entroncamento ({ no }).
+  function trechoNoClique(clientX, clientY, ignorarId) {
+    const img = $('mapaImg'); if (!img) return null;
+    const r = img.getBoundingClientRect(), { W } = imgTam(), k = W / r.width; // px de imagem por px de tela
+    const P = [(clientX - r.left) * k, (clientY - r.top) * k], tol = 9 * k;
+    let best = null;
+    for (const t of RT.trechos) {
+      if (t.id === ignorarId) continue;
+      const L = linhaDo(t); if (!L) continue;
+      const Lp = L.map(px);
+      for (let i = 1; i < Lp.length; i++) {
+        const a = Lp[i - 1], b = Lp[i], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const u = l2 ? Math.max(0, Math.min(1, ((P[0] - a[0]) * dx + (P[1] - a[1]) * dy) / l2)) : 0;
+        const Q = [a[0] + dx * u, a[1] + dy * u], d = Math.hypot(P[0] - Q[0], P[1] - Q[1]);
+        if (d <= tol && (!best || d < best.d)) best = { t, i, Q, d };
+      }
+    }
+    if (!best) return null;
+    const L = linhaDo(best.t).map(px), A = L[0], B = L[L.length - 1];
+    if (Math.hypot(best.Q[0] - A[0], best.Q[1] - A[1]) <= tol * 1.5) return { no: best.t.a };
+    if (Math.hypot(best.Q[0] - B[0], best.Q[1] - B[1]) <= tol * 1.5) return { no: best.t.b };
+    return best;
+  }
+  // Divide o trecho no ponto Q (px de imagem, no segmento i) e devolve o id do entroncamento.
+  function dividirTrecho(hit) {
+    const t = hit.t, L = linhaDo(t);
+    RT.juncoes = RT.juncoes || {};
+    const usados = new Set(Object.values(RT.juncoes).map(j => j.nome));
+    let n = Object.keys(RT.juncoes).length + 1; while (usados.has('Entroncamento ' + n)) n++;
+    const jid = novoId('j'), Qp = pct(hit.Q);
+    RT.juncoes[jid] = { x: Qp[0], y: Qp[1], nome: 'Entroncamento ' + n };
+    const ptsA = L.slice(1, hit.i), ptsB = L.slice(hit.i, L.length - 1);
+    let kmA = 0, kmB = 0;
+    if (t.km_manual > 0) { // km manual: reparte na proporção do traçado
+      const a = compPx([L[0]].concat(ptsA, [Qp])), b = compPx([Qp].concat(ptsB, [L[L.length - 1]]));
+      kmA = +(t.km_manual * a / Math.max(1e-9, a + b)).toFixed(1); kmB = +(t.km_manual - kmA).toFixed(1);
+    }
+    const t2 = Object.assign({}, t, { id: novoId(), a: jid, pts: ptsB, km_manual: kmB });
+    Object.assign(t, { b: jid, pts: ptsA, km_manual: kmA });
+    RT.trechos.splice(RT.trechos.indexOf(t) + 1, 0, t2);
+    return jid;
+  }
+  const trechosDe = jid => RT.trechos.filter(t => t.a === jid || t.b === jid);
+  // Entroncamento que sobrou sem função: sem trechos → some; com exatamente 2 trechos
+  // iguais (mesmo tipo, situação, requisito e mão única) → os dois viram um trecho só.
+  function limparJuncao(jid) {
+    if (!ehJunc(jid)) return;
+    const ts = trechosDe(jid);
+    if (!ts.length) { delete RT.juncoes[jid]; return; }
+    if (ts.length !== 2) return;
+    const [x, y] = ts;
+    const iguais = ['caminho', 'status', 'requisito', 'mao_unica'].every(k => (x[k] || '') === (y[k] || ''));
+    if (!iguais || x.a === x.b || y.a === y.b) return;
+    const inv = t => Object.assign({}, t, { a: t.b, b: t.a, pts: (t.pts || []).slice().reverse() });
+    // A termina no entroncamento e B começa nele (mão única só junta se o sentido continuar)
+    let A, B;
+    if (x.b === jid && y.a === jid) { A = x; B = y; }
+    else if (y.b === jid && x.a === jid) { A = y; B = x; }
+    else if (x.mao_unica) return;
+    else if (x.b === jid) { A = x; B = inv(y); }
+    else { A = inv(x); B = y; }
+    const j = RT.juncoes[jid];
+    const novo = Object.assign({}, x, {
+      a: A.a, b: B.b, pts: (A.pts || []).concat([[j.x, j.y]], B.pts || []),
+      km_manual: A.km_manual > 0 && B.km_manual > 0 ? +(A.km_manual + B.km_manual).toFixed(1) : 0,
+      nota: [...new Set([x.nota, y.nota].filter(Boolean))].join(' · '),
+    });
+    RT.trechos = RT.trechos.filter(t => t !== y).map(t => t === x ? novo : t);
+    delete RT.juncoes[jid];
+  }
+  function cliqueJunc(jid) {
+    if (rtDraw && rtDraw.modo === 'trecho') { cliquePin(jid); return; }
+    if (rtDraw || rtVert || rtMoverJ) return;
+    editarJuncao(jid);
+  }
+  function editarJuncao(jid) {
+    const j = RT.juncoes[jid]; if (!j) return;
+    const ts = trechosDe(jid), m = $('rtModal');
+    m.innerHTML = `<div class="rt-modal">
+      <div class="rt-head"><div class="rt-tit">${ic('juncao', 16)}Entroncamento<small class="rt-min-so">${esc(j.nome || '')}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body">
+        <div class="rt-dica">Ponto onde um caminho se divide. Cada ramo é um trecho próprio. Dê um nome do mundo (ex.: <i>Estreito de Koen</i>): ele aparece no itinerário da viagem.</div>
+        <label class="rt-lbl">Nome</label>
+        <input id="rtJNome" value="${esc(j.nome || '')}" placeholder="Ex.: Estreito de Koen">
+        <label class="rt-lbl">Ramos (${ts.length})</label>
+        <ul class="rt-lista">${ts.map(t => { const o = t.a === jid ? t.b : t.a, cam = camDe(t.caminho); return `<li><span class="rt-dot" style="background:${cam.cor}"></span><div class="rt-li-txt"><b>${esc(nomeDe(o))}</b><small>${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.mao_unica ? (t.a === jid ? ' · só ida' : ' · só volta') : ''}</small></div><button class="rt-ib" onclick="RTRotas.editarTrecho('${esc(t.id)}')" title="Editar trecho">${ic('lapis', 14)}</button></li>`; }).join('')}</ul>
+        <div class="rt-row rt-wrap">
+          <button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarJuncao('${esc(jid)}')">Salvar</button>
+          <button class="rt-btn" onclick="RTRotas.moverJuncao('${esc(jid)}')">Mover</button>
+          <button class="rt-btn rt-btn-del" onclick="RTRotas.apagarJuncao('${esc(jid)}')">Excluir</button>
+        </div>
+      </div></div>`;
+    abrirModal();
+  }
+  function salvarJuncao(jid) {
+    const j = RT.juncoes[jid]; if (!j) return;
+    j.nome = $('rtJNome').value.trim() || j.nome;
+    salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
+  }
+  function moverJuncao(jid) { fecharModal(); rtMoverJ = jid && ehJunc(jid) ? jid : null; barra(); rtRender(); }
+  function apagarJuncao(jid) {
+    const ts = trechosDe(jid);
+    if (!confirm(ts.length ? `Excluir ${nomeDe(jid)} e os ${ts.length} trecho(s) ligados a ele?` : `Excluir ${nomeDe(jid)}?`)) return;
+    RT.trechos = RT.trechos.filter(t => !ts.includes(t));
+    delete RT.juncoes[jid];
+    ts.forEach(t => [t.a, t.b].forEach(limparJuncao));
+    salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
+  }
+  function juncoesHtml() {
+    const rede = painelAberto() && !rtArea && rtAba === 'rede' && rtVer_.trechos;
+    const des = rtDraw && rtDraw.modo === 'trecho';
+    if (!rede && !des && !rtMoverJ) return '';
+    return Object.keys(RT.juncoes || {}).map(jid => {
+      const j = RT.juncoes[jid], on = (des && rtDraw.a === jid) || rtMoverJ === jid;
+      return lab(px([j.x, j.y]), `<button class="rt-junc${on ? ' on' : ''}" onclick="event.stopPropagation();RTRotas.cliqueJunc('${esc(jid)}')" title="${esc(j.nome || 'Entroncamento')}"></button>`, 'rt-lab-junc');
+    }).join('');
   }
 
   // ── Marcar partida/chegada no mapa ───────────────────────────────────────
@@ -1371,7 +1543,7 @@
     const composicao = ps.length > 1 || (ps[0] && (ps[0].terr || ps[0].caminho !== t.caminho))
       ? `<div class="rt-dica"><b>Composição pelo mapa:</b> ${ps.map(x => `<span class="rt-cam" style="background:${camDe(x.caminho).cor}">${esc(camDe(x.caminho).label)}</span> ${fmtKm(x.km)}${x.terr ? ' em ' + esc(nomeDe(x.terr)) : ''}`).join(' · ')}</div>` : '';
     m.innerHTML = `<div class="rt-modal">
-      <div class="rt-head"><div class="rt-tit">${novo ? 'Novo trecho' : 'Trecho'}</div><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div>
+      <div class="rt-head"><div class="rt-tit">${novo ? 'Novo trecho' : 'Trecho'}<small class="rt-min-so">${esc(nomeDe(t.a))} – ${esc(nomeDe(t.b))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
       <div class="rt-body">
         <div class="rt-modal-od"><b>${esc(nomeDe(t.a))}</b> <span id="rtMdSeta">${t.mao_unica ? '→' : '↔'}</span> <b>${esc(nomeDe(t.b))}</b></div>
         <div class="rt-dica">Traçado medido: <b>${fmtKm(kmMedido(t))}</b> (${(t.pts || []).length} ponto(s) intermediários) · direção: ${direcao(t.a, t.b)}</div>
@@ -1396,9 +1568,14 @@
           <button class="rt-btn rt-btn-del" onclick="RTRotas.apagarTrecho('${esc(t.id)}')">Excluir</button>
         </div>
       </div></div>`;
-    m.classList.add('open');
+    abrirModal();
   }
-  function fecharModal() { $('rtModal').classList.remove('open'); }
+  function fecharModal() { $('rtModal').classList.remove('open', 'min'); }
+  function abrirModal() { const m = $('rtModal'); m.classList.remove('min'); m.classList.add('open'); }
+  // Modal minimizado: some a camada escura e ele vira uma barrinha no rodapé; o formulário
+  // continua preenchido (nada é salvo nem descartado) e o mapa pode ser usado.
+  function minModal(v) { const m = $('rtModal'); if (m) m.classList.toggle('min', !!v); }
+  const btnMinModal = () => `<button class="rt-x rt-menos" onclick="RTRotas.minModal(true)" title="Minimizar (continua preenchido)">${ic('menos', 16)}</button><button class="rt-x rt-mais" onclick="RTRotas.minModal(false)" title="Restaurar">${ic('restaurar', 15)}</button>`;
   function depoisDeMudarRede() { if (rtAba === 'viagem') atualizarResultado(); rtRender(); }
   function salvarTrecho(id) {
     const t = RT.trechos.find(x => x.id === id); if (!t) return;
@@ -1410,7 +1587,9 @@
   function apagarTrecho(id) {
     const tx = RT.trechos.find(t => t.id === id);
     if (!confirm('Excluir o trecho ' + (tx ? nomeDe(tx.a) + ' ↔ ' + nomeDe(tx.b) : '') + '?')) return;
-    RT.trechos = RT.trechos.filter(t => t.id !== id); salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
+    RT.trechos = RT.trechos.filter(t => t.id !== id);
+    if (tx) [tx.a, tx.b].forEach(limparJuncao);
+    salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
   function redesenhar(id) { fecharModal(); iniciarDesenho(id); }
   function inverterTrecho(id) {
@@ -1564,7 +1743,7 @@
     const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
     const m = $('rtModal');
     m.innerHTML = `<div class="rt-modal">
-      <div class="rt-head"><div class="rt-tit">${novo ? 'Novo mini-local' : 'Mini-local'} <small>${esc(nomeDe(rtArea))}</small></div><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div>
+      <div class="rt-head"><div class="rt-tit">${novo ? 'Novo mini-local' : 'Mini-local'} <small>${esc(nomeDe(rtArea))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
       <div class="rt-body">
         <label class="rt-lbl">Nome</label>
         <input id="rtMpNome" value="${esc(q.nome)}" placeholder="Ex.: Laboratório Pokémon">
@@ -1578,7 +1757,7 @@
           <button class="rt-btn rt-btn-del" onclick="RTRotas.apagarPonto('${esc(q.id)}')">${ic('lixo', 14)}Excluir</button>
         </div>
       </div></div>`;
-    m.classList.add('open');
+    abrirModal();
     setTimeout(() => { const i = $('rtMpNome'); if (i && novo) i.select(); }, 30);
   }
   function salvarPonto(pid) {
@@ -1603,14 +1782,17 @@
     const btns = $('mapaRotaBtnPartir'); if (!btns) return;
     const ancora = btns.parentElement;
     const viz = [];
-    RT.trechos.forEach(t => {
+    // segue pelos entroncamentos até chegar a um local (Koen → Estreito → Yukon / Hartford)
+    const andar = (de, km, via, cams, vistos) => RT.trechos.forEach(t => {
       let outro = null, sentido = '';
-      if (t.a === id) { outro = t.b; sentido = t.mao_unica ? ' · só ida' : ''; }
-      else if (t.b === id) { outro = t.a; sentido = t.mao_unica ? ' · só volta' : ''; }
-      if (!outro) return;
-      const cam = camDe(t.caminho);
-      viz.push(`<li><span class="rt-dir">${direcao(id, outro)}</span><a href="#" onclick="event.preventDefault();abrirMapaPopup('${esc(outro)}')">${esc(nomeDe(outro))}</a><small>${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · fechada' : ''}${sentido}</small></li>`);
+      if (t.a === de) { outro = t.b; sentido = t.mao_unica ? ' · só ida' : ''; }
+      else if (t.b === de) { outro = t.a; sentido = t.mao_unica ? ' · só volta' : ''; }
+      if (!outro || vistos.has(outro)) return;
+      const k = km + kmTrecho(t), cs = cams.includes(t.caminho) ? cams : cams.concat(t.caminho);
+      if (ehJunc(outro)) { if (vistos.size < 8) andar(outro, k, via.concat(nomeDe(outro)), cs, new Set([...vistos, outro])); return; }
+      viz.push(`<li><span class="rt-dir">${direcao(id, outro)}</span><a href="#" onclick="event.preventDefault();abrirMapaPopup('${esc(outro)}')">${esc(nomeDe(outro))}</a><small>${fmtKm(k)} · ${esc(cs.map(c => camDe(c).label).join(' + '))}${via.length ? ' · via ' + esc(via.join(', ')) : ''}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · fechada' : ''}${sentido}</small></li>`);
     });
+    andar(id, 0, [], [], new Set([id]));
     const g = RT.locais[id], ter = temTerr(id) ? RT.territorios[id] : null, n = pontosDe(id).length;
     const box = document.createElement('div');
     box.id = 'rtPopupBox';
@@ -1656,9 +1838,23 @@
       const moveu = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6;
       const naImagem = e.target.closest('#mapaCanvas') && !e.target.closest('.mapa-pin,.rt-lab-mp');
       if (rtAddPonto) { if (naImagem && !moveu) colocarPonto(pontoDoClique(e.clientX, e.clientY)); return; }
+      if (rtMoverJ) {
+        if (naImagem && !moveu) { const p = pontoDoClique(e.clientX, e.clientY), j = RT.juncoes[rtMoverJ]; if (p && j) { j.x = p[0]; j.y = p[1]; } rtMoverJ = null; salvar(); barra(); depoisDeMudarRede(); }
+        return;
+      }
       if (rtDraw) {
         if (moveu || !naImagem) return;
         if (rtDraw.modo === 'trecho') {
+          // clique em cima de uma linha existente: ramifica dela (cria/usa um entroncamento)
+          const hit = !e.altKey && !rtDraw.bFixo ? trechoNoClique(e.clientX, e.clientY, rtDraw.editId) : null;
+          if (hit && hit.no !== rtDraw.a) {
+            const nova = !hit.no, jid = hit.no || dividirTrecho(hit);
+            if (nova) salvar();
+            if (!rtDraw.a && nova) rtDraw.juncNova = jid;
+            if (nova) toast(nomeDe(jid) + ' criado');
+            cliquePin(jid);
+            return;
+          }
           if (!rtDraw.a) return;
           const p = pontoDoClique(e.clientX, e.clientY);
           if (p) { rtDraw.pts.push(p); barra(); rtRender(); }
@@ -1689,6 +1885,7 @@
         const modal = $('rtModal');
         if (modal && modal.classList.contains('open')) return fecharModal();
         if (rtAddPonto) { rtAddPonto = null; barra(); rtRender(); return; }
+        if (rtMoverJ) return moverJuncao(null);
         if (rtMarcar) return marcar(null);
         if (rtVert) return editarVertices(null);
         if (rtArea) return sairArea();
@@ -1732,7 +1929,8 @@
     abrirPainel, trocarAba, iniciarDesenho, cancelarDesenho, desfazer, editarTrecho, fecharModal, salvarTrecho,
     apagarTrecho, redesenhar, inverterTrecho, carregarRegra, salvarRegra, apagarRegra, salvarEscala, calibrar,
     gerarRascunho, exportar, copiar, importar, limpar, apagarRegraLista, desenharPoli, concluirPoli, editarVertices,
-    apagarTerritorio, apagarTerreno, marcar, abrirRegra,
+    apagarTerritorio, apagarTerreno, marcar, abrirRegra, minimizar, minModal,
+    cliqueJunc, editarJuncao, salvarJuncao, moverJuncao, apagarJuncao,
     entrarArea, sairArea, selPonto, cliqueMini, origemMini, destinoMini, novoPonto, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
     cancelarPonto() { rtAddPonto = null; barra(); rtRender(); },
     secToggle(k, aberto) { if (aberto) rtSecAbertas.add(k); else rtSecAbertas.delete(k); },
