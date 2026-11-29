@@ -588,7 +588,8 @@ function aplicarMicro(faixa, micros, altitudeLocal){
 }
 // Clima de um ponto qualquer do mapa (x,y em %).
 // opts: { zonas, escala, faixaKm, estacao, micro, microEntradaKm, altitude, camada:'superficie'|'subterraneo',
-//         trava:'zona'|'fora'|'nunca' }
+//         trava:'zona'|'fora'|'nunca', nomeLocal }
+// nomeLocal (opcional): nome do local onde o ponto fica, para valerem os eventos forçados de escopo 'local'.
 // Sem zona por perto (e na superfície) → null.
 function climaNoPonto(ponto, data, opts){
   opts = opts || {};
@@ -603,7 +604,7 @@ function climaNoPonto(ponto, data, opts){
   const micro = microNoPonto(ponto, opts.micro, opts.escala, opts.microEntradaKm);
   const comMicro = micro.length || (opts.altitude != null && opts.altitude !== '');
   const local = {
-    nome: 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona,
+    nome: opts.nomeLocal || 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona,
     _faixaFn: est => {
       let f = faixaPorMistura(ponto, mistura, est);
       if (comMicro) f = aplicarMicro(f, micro, opts.altitude);
