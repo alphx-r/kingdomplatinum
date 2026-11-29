@@ -4,19 +4,26 @@
    Ideia: Nendo vira uma REDE. Cada pin do mapa (cidade, rota, caverna...) é um NÓ e
    cada TRECHO é um pedaço de caminho entre dois nós vizinhos, desenhado sobre a
    imagem. O cálculo de viagem procura os caminhos de MENOR TEMPO pela rede e
-   oferece até 4 OPÇÕES BEM DISTINTAS (ex.: por terra × pelo mar × pela caverna),
-   respeitando:
-     • o tipo de caminho de cada trecho (estrada, ciclovia, trilha, montanha, mar...)
-       → cada transporte anda mais rápido/devagar ou é proibido em cada tipo;
-     • requisitos (Flash, Surf, Escalada...) de trechos e de locais;
-     • trechos fechados (ex.: deslizamento) e trechos de mão única;
-     • regras de travessia de locais (ex.: Rush Cave = labirinto, +0,5 a 3 h).
-   Caminhos que o grupo não consegue fazer (falta requisito / trecho fechado) aparecem
-   à parte, como "indisponíveis", com o motivo.
+   oferece até 4 OPÇÕES BEM DISTINTAS (ex.: por terra × pelo mar × pela caverna).
 
-   Voo (Flying Táxi) vai em linha reta entre locais COM POUSO. Se a partida ou a chegada
-   está marcada como "sem pouso", o voo sai/chega no local com pouso mais próximo
-   (a pé pela rede) e o itinerário mostra as pernas a pé.
+   TERRITÓRIOS E TERRENOS
+   • Cada local pode ter um TERRITÓRIO (polígono). O pin vira só uma referência:
+     a viagem TERMINA ao entrar no território do destino e COMEÇA na saída do
+     território de origem (com uma faixa: “de X a Y”, porque o grupo pode estar em
+     qualquer ponto da área de partida).
+   • O território pode ter um TERRENO PADRÃO (ex.: Rota 8 = Montanha) e é possível
+     PINTAR áreas de terreno por cima (ex.: uma faixa de Neve dentro da Rota 4).
+     Cada pedaço de um trecho usa o terreno do lugar por onde passa:
+       área pintada  →  terreno padrão do território  →  tipo do trecho.
+     (trecho marítimo continua sendo balsa o tempo todo)
+   • Requisitos e tempo extra de um local valem quando o caminho ATRAVESSA o
+     território dele, mesmo sem passar pelo pin.
+   • Partida/chegada podem ser um PONTO qualquer clicado no mapa (o sistema diz em
+     qual território ele fica e liga o ponto ao trecho mais próximo).
+
+   Outras regras: tipo de caminho × transporte, requisitos (Flash, Surf...), trechos
+   fechados e de mão única, tempo extra de travessia (labirinto). Voo (Flying Táxi)
+   vai em linha reta entre locais COM POUSO; sem pouso → perna a pé até o mais próximo.
 
    Tudo fica SÓ no navegador (localStorage 'mapa_rotas_teste_v1'), com exportar /
    importar JSON. Nada é gravado no Supabase nem no GitHub.
@@ -24,8 +31,9 @@
    Formato salvo:
    { versao:1, km_por_px:0.25,
      trechos:[{ id, a, b, pts:[[x%,y%],...], caminho, mao_unica, status, requisito, km_manual, nota, rascunho }],
-     locais:{ <local_id>:{ requisito, extra_min, extra_max, nota, sem_pouso } } }
-   pts = pontos intermediários do traçado, em % da imagem (igual aos pins).
+     locais:{ <local_id>:{ requisito, extra_min, extra_max, nota, sem_pouso } },
+     territorios:{ <local_id>:{ pts:[[x%,y%],...], caminho } },
+     terrenos:[{ id, caminho, pts:[[x%,y%],...] }] }
    ══════════════════════════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
@@ -40,9 +48,10 @@
     { id: 'montaria', label: 'Pokémon (montaria)', vel: 40, ico: '🐾' },
     { id: 'voo',      label: 'Flying Táxi',        vel: 80, ico: '✈️', linhaReta: true },
   ];
+  const trDe = id => RT_TRANSPORTES.find(t => t.id === id) || RT_TRANSPORTES[0];
 
-  // Tipos de caminho: multiplicador de velocidade por transporte (null = proibido).
-  // "fixo" = o trecho é feito num meio próprio, seja qual for o transporte (ex.: balsa).
+  // Tipos de caminho/terreno: multiplicador de velocidade por transporte (null = proibido).
+  // "fixo" = feito num meio próprio, seja qual for o transporte (ex.: balsa).
   const RT_CAMINHOS = {
     estrada:  { label: 'Estrada',            cor: '#d9a520', mult: { pe: 1,   acrobike: 1,   machbike: 1,    montaria: 1 } },
     ciclovia: { label: 'Ciclovia',           cor: '#27ae60', mult: { pe: 1,   acrobike: 1.1, machbike: 1.25, montaria: 1 } },
@@ -51,29 +60,39 @@
     caverna:  { label: 'Caverna',            cor: '#6a4c93', mult: { pe: 0.8, acrobike: 0.6, machbike: 0.4,  montaria: 0.7 } },
     neve:     { label: 'Neve',               cor: '#7fb3d5', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.8 } },
     pantano:  { label: 'Pântano',            cor: '#556b2f', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.7 } },
+    floresta: { label: 'Floresta densa',     cor: '#2e7d32', mult: { pe: 0.7, acrobike: 0.5, machbike: null, montaria: 0.7 } },
     agua:     { label: 'Marítimo (balsa)',   cor: '#1e88e5', fixo: { vel: 25, label: 'Balsa', ico: '⛴️' } },
   };
+  const camDe = k => RT_CAMINHOS[k] || RT_CAMINHOS.estrada;
   const CAM_VOO = { label: 'Voo', cor: '#e8a020' };
 
   const RT_REQUISITOS = ['Flash', 'Surf', 'Strength', 'Rock Smash', 'Escalada', 'Mergulho'];
-  const RT_HORAS_DIA = 8;     // horas de deslocamento por dia de viagem (para o "≈ N dias")
-  const RT_MAX_OPCOES = 4;    // opções possíveis mostradas
-  const RT_MAX_BLOQ = 3;      // opções indisponíveis mostradas
+  const RT_HORAS_DIA = 8;      // horas de deslocamento por dia de viagem (para o "≈ N dias")
+  const RT_MAX_OPCOES = 4;     // opções possíveis mostradas
+  const RT_MAX_BLOQ = 3;       // opções indisponíveis mostradas
   const RT_SOBREPOSICAO = 0.7; // duas opções que dividem mais que isso do trajeto (em km) contam como "a mesma"
+  const RT_IMA_PX = 10;        // "ímã" ao desenhar polígonos: gruda em vértices a menos de N px de tela
 
   // ── Estado ────────────────────────────────────────────────────────────────
   let RT = carregar();
-  let rtDraw = null;          // { a, pts:[], editId, bFixo, mouse:[x,y] }
-  let rtOpcoes = null;        // { ok:[opção], bloq:[opção], erro }
-  let rtSelChave = null;      // chave da opção escolhida (sobrevive a recálculos)
+  let rtVer = 0;              // muda a cada salvar() (invalida caches de geometria)
+  let rtDraw = null;          // trecho: { modo:'trecho', a, pts, editId, bFixo, mouse } · polígono: { modo:'poli', alvo, pts, mouse }
+  let rtVert = null;          // polígono com vértices em edição: { tipo:'terr'|'pat', id }
+  let rtArrasto = null;       // vértice sendo arrastado: { i }
+  let rtMarcar = null;        // 'o' | 'd' → próximo clique no mapa marca partida/chegada
+  const rtPonto = { o: null, d: null }; // pontos livres ([x%,y%])
+  let rtOpcoes = null;        // { ok:[opção], bloq:[opção], erro, jaLa }
+  let rtSelChave = null;
   let rtAba = 'viagem';
-  let rtMostrarRede = true;
+  const rtVer_ = { trechos: true, territorios: true, terrenos: true }; // o que mostrar na aba Rede
   let rtIniciado = false;
-  const rtReqs = new Set();   // requisitos que o grupo possui
+  const rtReqs = new Set();
   let rtTransp = 'pe';
   let rtOrig = '', rtDest = '';
+  let rtTerSel = '';          // local escolhido na seção Territórios
+  let rtPatCam = 'neve';      // terreno escolhido para pintar
 
-  function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {} }; }
+  function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [] }; }
   function carregar() {
     try {
       const d = JSON.parse(localStorage.getItem(RT_LS) || 'null');
@@ -82,6 +101,7 @@
     return vazio();
   }
   function salvar() {
+    rtVer++;
     try { localStorage.setItem(RT_LS, JSON.stringify(RT)); } catch (e) {}
     rtRender();
   }
@@ -89,38 +109,43 @@
   // ── Utilidades ────────────────────────────────────────────────────────────
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const novoId = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const novoId = p => (p || 't') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const locais = () => (typeof MAPA_LOCAIS !== 'undefined' ? MAPA_LOCAIS : []);
   const loc = id => locais().find(l => String(l.id) === String(id));
-  const nomeDe = id => (loc(id) || {}).nome || id;
+  const virtual = id => id === '__o' || id === '__d';
+  function nomeDe(id) {
+    if (virtual(id)) {
+      const p = rtPonto[id === '__o' ? 'o' : 'd'], t = p ? terrEm(px(p)) : null;
+      return '📍 Ponto marcado' + (t ? ' em ' + nomeDe(t) : '');
+    }
+    return (loc(id) || {}).nome || id;
+  }
   const tipoLabel = t => { const x = (typeof MAPA_TIPOS !== 'undefined' ? MAPA_TIPOS : []).find(m => m.id === t); return x ? x.label : (t || ''); };
+  const corTipo = t => (typeof TIPO_CONFIG !== 'undefined' && TIPO_CONFIG[t] && TIPO_CONFIG[t].cor) || '#2563a8';
   const num = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : 0; };
-  const semPouso = id => !!(RT.locais[id] && RT.locais[id].sem_pouso);
-  const nomeTrecho = t => nomeDe(t.a) + ' – ' + nomeDe(t.b);
+  const semPouso = id => virtual(id) || !!(RT.locais[id] && RT.locais[id].sem_pouso);
+  const nomeTrecho = t => t ? nomeDe(t.a) + ' – ' + nomeDe(t.b) : 'ligação ao ponto marcado';
+  const temTerr = id => !!(id && !virtual(id) && RT.territorios[id] && (RT.territorios[id].pts || []).length >= 3 && loc(id));
 
   function imgTam() {
     const img = $('mapaImg');
     return { W: (img && img.naturalWidth) || 1400, H: (img && img.naturalHeight) || 674 };
   }
-  // % da imagem → px da imagem (corrige a distorção do cálculo antigo, que tratava
-  // 1% da altura igual a 1% da largura numa imagem 1400×674)
+  // % da imagem ↔ px da imagem
   function px(p) { const { W, H } = imgTam(); return [p[0] / 100 * W, p[1] / 100 * H]; }
-  function posLocal(id) { const l = loc(id); return l ? [l.x, l.y] : null; }
+  function pct(q) { const { W, H } = imgTam(); return [+(q[0] / W * 100).toFixed(3), +(q[1] / H * 100).toFixed(3)]; }
+  function posLocal(id) {
+    if (virtual(id)) return rtPonto[id === '__o' ? 'o' : 'd'];
+    const l = loc(id); return l ? [l.x, l.y] : null;
+  }
   function linhaDo(t) {
     const a = posLocal(t.a), b = posLocal(t.b);
     if (!a || !b) return null;
     return [a].concat(t.pts || [], [b]);
   }
-  function linhaPasso(p) {
-    if (p.voo) { const a = posLocal(p.de), b = posLocal(p.ate); return a && b ? [a, b] : null; }
-    return linhaDo(p.trecho);
-  }
   function compPx(pontos) {
     let s = 0;
-    for (let i = 1; i < pontos.length; i++) {
-      const p = px(pontos[i - 1]), q = px(pontos[i]);
-      s += Math.hypot(q[0] - p[0], q[1] - p[1]);
-    }
+    for (let i = 1; i < pontos.length; i++) { const p = px(pontos[i - 1]), q = px(pontos[i]); s += Math.hypot(q[0] - p[0], q[1] - p[1]); }
     return s;
   }
   function kmMedido(t) { const l = linhaDo(t); return l ? compPx(l) * RT.km_por_px : 0; }
@@ -136,77 +161,209 @@
     const d = Math.floor(min / 1440), H = Math.round((min % 1440) / 60);
     return d + ' d' + (H ? ' ' + H + ' h' : '');
   }
-  function fmtFaixa(o) { return Math.abs(o.hmax - o.hmin) < 1 / 60 ? fmtH(o.hmin) : fmtH(o.hmin) + ' a ' + fmtH(o.hmax); }
-  // Direção (rosa dos ventos) de A para B. y cresce para baixo na imagem.
+  const quase = (a, b) => Math.abs(a - b) < 1 / 60;
+  function fmtFaixa(o) { return quase(o.hmax, o.hmin) ? fmtH(o.hmin) : fmtH(o.hmin) + ' a ' + fmtH(o.hmax); }
+  function fmtKmFaixa(o) { return o.kmMax - o.km < 0.5 ? fmtKm(o.km) : fmtKm(o.km) + ' a ' + fmtKm(o.kmMax); }
   function direcao(a, b) {
     const p = px(posLocal(a)), q = px(posLocal(b));
-    const ang = Math.atan2(-(q[1] - p[1]), q[0] - p[0]) * 180 / Math.PI; // 0 = leste, 90 = norte
+    const ang = Math.atan2(-(q[1] - p[1]), q[0] - p[0]) * 180 / Math.PI;
     const dirs = ['L', 'NE', 'N', 'NO', 'O', 'SO', 'S', 'SE'];
     return dirs[((Math.round(ang / 45) % 8) + 8) % 8];
   }
 
-  // ══ MOTOR DE CÁLCULO ═══════════════════════════════════════════════════════
-  // Grafo para um transporte: todos os trechos que o transporte consegue percorrer
-  // (fechados e com requisito entram também; quem decide se pode usar é okE).
-  function grafo(transpId) {
-    const tr = RT_TRANSPORTES.find(t => t.id === transpId) || RT_TRANSPORTES[0];
-    const adj = {};
-    for (const t of RT.trechos) {
-      const cam = RT_CAMINHOS[t.caminho] || RT_CAMINHOS.estrada;
-      let vel, mult = 1, meio;
-      if (cam.fixo) { vel = cam.fixo.vel; meio = cam.fixo.ico + ' ' + cam.fixo.label; }
-      else {
-        mult = cam.mult[tr.id];
-        if (mult == null) continue; // transporte proibido neste tipo de caminho
-        vel = tr.vel * mult; meio = tr.ico + ' ' + tr.label;
-      }
-      const km = kmTrecho(t);
-      if (!(km > 0)) continue;
-      const base = { trecho: t, km, horas: km / vel, vel, mult, meio, cam };
-      (adj[t.a] = adj[t.a] || []).push(Object.assign({ para: t.b, chave: t.id + '>' }, base));
-      if (!t.mao_unica) (adj[t.b] = adj[t.b] || []).push(Object.assign({ para: t.a, chave: t.id + '<' }, base));
+  // ══ GEOMETRIA (em px da imagem) ════════════════════════════════════════════
+  function dentro(pt, poly) {
+    let d = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) d = !d;
     }
+    return d;
+  }
+  function areaPx(poly) { let s = 0; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) s += (poly[j][0] + poly[i][0]) * (poly[j][1] - poly[i][1]); return Math.abs(s / 2); }
+  // parâmetros t (0..1) em que o segmento a→b cruza as bordas do polígono
+  function cruzamentos(a, b, poly) {
+    const ts = [], r = [b[0] - a[0], b[1] - a[1]];
+    for (let i = 0; i < poly.length; i++) {
+      const c = poly[i], d = poly[(i + 1) % poly.length], s = [d[0] - c[0], d[1] - c[1]];
+      const den = r[0] * s[1] - r[1] * s[0];
+      if (Math.abs(den) < 1e-9) continue;
+      const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
+      const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+      if (t > 1e-9 && t < 1 - 1e-9 && u >= 0 && u <= 1) ts.push(t);
+    }
+    return ts;
+  }
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  function centroide(poly) { let x = 0, y = 0; poly.forEach(p => { x += p[0]; y += p[1]; }); return [x / poly.length, y / poly.length]; }
+
+  let geoCache = null;
+  function geo() {
+    const k = rtVer + '|' + imgTam().W + '|' + RT.km_por_px;
+    if (geoCache && geoCache.k === k) return geoCache;
+    const terr = Object.keys(RT.territorios || {}).filter(temTerr).map(id => {
+      const p = RT.territorios[id].pts.map(px); return { id, px: p, area: areaPx(p) };
+    });
+    const pat = (RT.terrenos || []).filter(p => (p.pts || []).length >= 3).map(p => ({ id: p.id, caminho: p.caminho, px: p.pts.map(px) }));
+    geoCache = { k, terr, pat, todos: terr.map(t => t.px).concat(pat.map(p => p.px)), pecas: new Map() };
+    return geoCache;
+  }
+  // território que contém o ponto (o menor, se houver sobreposição)
+  function terrEm(pt) {
+    let best = null;
+    for (const t of geo().terr) if (dentro(pt, t.px) && (!best || t.area < best.area)) best = t;
+    return best ? best.id : null;
+  }
+  // terreno pintado no ponto (a área pintada por último vence)
+  function terrenoEm(pt) {
+    const pat = geo().pat;
+    for (let i = pat.length - 1; i >= 0; i--) if (dentro(pt, pat[i].px)) return pat[i].caminho;
+    return null;
+  }
+
+  // Corta uma linha (em %) nos pontos em que cruza territórios/terrenos e devolve os
+  // PEDAÇOS: { pts(px), a, b, km, terr, caminho }. fator = km manual / km medido.
+  function pecasDe(linhaPct, base, agua, fator) {
+    const G = geo(), L = linhaPct.map(px), out = [];
+    for (let i = 1; i < L.length; i++) {
+      const a = L[i - 1], b = L[i], ts = [0, 1];
+      for (const pol of G.todos) ts.push(...cruzamentos(a, b, pol));
+      ts.sort((x, y) => x - y);
+      for (let k = 1; k < ts.length; k++) {
+        const t0 = ts[k - 1], t1 = ts[k];
+        if (t1 - t0 < 1e-7) continue;
+        const p0 = lerp(a, b, t0), p1 = lerp(a, b, t1), m = lerp(a, b, (t0 + t1) / 2);
+        const terr = terrEm(m);
+        const caminho = agua ? 'agua' : (terrenoEm(m) || (terr && RT.territorios[terr].caminho) || base);
+        const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+        const ult = out[out.length - 1];
+        if (ult && ult.terr === terr && ult.caminho === caminho) { ult.b = p1; ult.px += len; ult.pts.push(p1); }
+        else out.push({ a: p0, b: p1, px: len, terr, caminho, pts: [p0, p1] });
+      }
+    }
+    out.forEach(x => { x.km = x.px * RT.km_por_px * (fator || 1); });
+    return out;
+  }
+  const inverterPecas = ps => ps.slice().reverse().map(x => Object.assign({}, x, { a: x.b, b: x.a, pts: x.pts.slice().reverse() }));
+  function fatorTrecho(t) { const med = kmMedido(t); return t.km_manual > 0 && med > 0 ? t.km_manual / med : 1; }
+  function pecasTrecho(t) {
+    const G = geo();
+    if (G.pecas.has(t.id)) return G.pecas.get(t.id);
+    const l = linhaDo(t);
+    const ps = l ? pecasDe(l, t.caminho, t.caminho === 'agua', fatorTrecho(t)) : [];
+    G.pecas.set(t.id, ps);
+    return ps;
+  }
+  function velPeca(x, tr) {
+    if (x.voo) return tr.vel;
+    const cam = camDe(x.caminho);
+    if (cam.fixo) return cam.fixo.vel;
+    const m = cam.mult[tr.id];
+    return m == null ? null : tr.vel * m;
+  }
+
+  // ══ MOTOR DE CÁLCULO ═══════════════════════════════════════════════════════
+  // Liga um ponto livre à rede: projeção nos trechos mais próximos (o mais perto e os
+  // que estão quase tão perto quanto ele, até 4) — assim um trecho bloqueado ao lado
+  // não isola o ponto — e, se o ponto está num território, ao pin desse local.
+  function conectar(pt) {
+    const P = px(pt), porTrecho = [];
+    for (const t of RT.trechos) {
+      const L = linhaDo(t); if (!L) continue;
+      const Lp = L.map(px); let best = null;
+      for (let i = 1; i < Lp.length; i++) {
+        const a = Lp[i - 1], b = Lp[i], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+        const u = l2 ? Math.max(0, Math.min(1, ((P[0] - a[0]) * dx + (P[1] - a[1]) * dy) / l2)) : 0;
+        const Q = [a[0] + dx * u, a[1] + dy * u], d = Math.hypot(P[0] - Q[0], P[1] - Q[1]);
+        if (!best || d < best.d) best = { t, i, Q, d, L };
+      }
+      if (best) porTrecho.push(best);
+    }
+    porTrecho.sort((a, b) => a.d - b.d);
+    if (!porTrecho.length) return [];
+    const lim = Math.max(porTrecho[0].d * 2, porTrecho[0].d + 30);
+    return porTrecho.filter(c => c.d <= lim).slice(0, 4);
+  }
+  function arestasVirtuais(virt) {
+    const out = [];
+    const ligaPin = (pt, entrando) => {
+      const T = terrEm(px(pt)); if (!T || !posLocal(T)) return;
+      const lig = pecasDe(entrando ? [posLocal(T), pt] : [pt, posLocal(T)], 'trilha', false, 1);
+      out.push(entrando ? { de: T, para: '__d', chave: 'pin' + T + '>__d', trecho: null, pecas: lig }
+        : { de: '__o', para: T, chave: '__o>pin' + T, trecho: null, pecas: lig });
+    };
+    if (virt.o) {
+      conectar(virt.o).forEach(c => {
+        const X = pct(c.Q), t = c.t, ag = t.caminho === 'agua', f = fatorTrecho(t);
+        const lig = pecasDe([virt.o, X], 'trilha', false, 1);
+        out.push({ de: '__o', para: t.b, chave: '__o>' + t.id + 'b', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(c.i)), t.caminho, ag, f)) });
+        if (!t.mao_unica) out.push({ de: '__o', para: t.a, chave: '__o>' + t.id + 'a', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(0, c.i).reverse()), t.caminho, ag, f)) });
+      });
+      ligaPin(virt.o, false);
+    }
+    if (virt.d) {
+      conectar(virt.d).forEach(c => {
+        const X = pct(c.Q), t = c.t, ag = t.caminho === 'agua', f = fatorTrecho(t);
+        const lig = pecasDe([X, virt.d], 'trilha', false, 1);
+        out.push({ de: t.a, para: '__d', chave: t.id + 'a>__d', trecho: t, pecas: pecasDe(c.L.slice(0, c.i).concat([X]), t.caminho, ag, f).concat(lig) });
+        if (!t.mao_unica) out.push({ de: t.b, para: '__d', chave: t.id + 'b>__d', trecho: t, pecas: pecasDe(c.L.slice(c.i).reverse().concat([X]), t.caminho, ag, f).concat(lig) });
+      });
+      ligaPin(virt.d, true);
+    }
+    return out;
+  }
+  // Grafo para um transporte. Arestas com algum pedaço que o transporte não percorre ficam de fora.
+  function grafo(transpId, virt) {
+    const tr = trDe(transpId), adj = {};
+    const add = e => { (adj[e.de] = adj[e.de] || []).push(e); };
+    const mk = (de, para, chave, trecho, pecas) => {
+      let horas = 0;
+      for (const x of pecas) { const v = velPeca(x, tr); if (v == null) return null; horas += x.km / v; }
+      const cruza = [...new Set(pecas.map(x => x.terr).filter(x => x && x !== de && x !== para))];
+      return { de, para, chave, trecho, pecas, km: pecas.reduce((s, x) => s + x.km, 0), horas, cruza, tr: tr.id };
+    };
+    for (const t of RT.trechos) {
+      const ps = pecasTrecho(t); if (!ps.length) continue;
+      const e1 = mk(t.a, t.b, t.id + '>', t, ps); if (e1) add(e1);
+      if (!t.mao_unica) { const e2 = mk(t.b, t.a, t.id + '<', t, inverterPecas(ps)); if (e2) add(e2); }
+    }
+    if (virt) arestasVirtuais(virt).forEach(v => { const e = mk(v.de, v.para, v.chave, v.trecho, v.pecas); if (e) add(e); });
     return adj;
   }
-  // Grafo invertido (para "do destino para trás", usado no pouso mais próximo do destino)
-  function inverter(adj) {
+  function inverterGrafo(adj) {
     const r = {};
-    for (const u in adj) for (const e of adj[u]) (r[e.para] = r[e.para] || []).push(Object.assign({}, e, { para: u }));
+    for (const u in adj) for (const e of adj[u]) (r[e.para] = r[e.para] || []).push(Object.assign({}, e, { de: e.para, para: u, pecas: inverterPecas(e.pecas) }));
     return r;
   }
   const extraMed = id => { const g = RT.locais[id]; return g ? (num(g.extra_min) + num(g.extra_max)) / 2 : 0; };
-  // Motivos que impedem o grupo de usar um trecho / atravessar um local
+  function reqLocal(id, reqs) { const g = RT.locais[id]; return g && g.requisito && !reqs.has(g.requisito) ? nomeDe(id) + ' requer ' + g.requisito : null; }
   function bloqAresta(e, reqs) {
-    const r = [];
-    if (e.trecho.status === 'fechada') r.push(nomeTrecho(e.trecho) + ' está fechado');
-    if (e.trecho.requisito && !reqs.has(e.trecho.requisito)) r.push(nomeTrecho(e.trecho) + ' requer ' + e.trecho.requisito);
+    const r = [], t = e.trecho;
+    if (t && t.status === 'fechada') r.push(nomeTrecho(t) + ' está fechado');
+    if (t && t.requisito && !reqs.has(t.requisito)) r.push(nomeTrecho(t) + ' requer ' + t.requisito);
+    (e.cruza || []).forEach(id => { const m = reqLocal(id, reqs); if (m) r.push(m); });
     return r;
   }
-  function bloqNo(id, reqs) {
-    const g = RT.locais[id];
-    return g && g.requisito && !reqs.has(g.requisito) ? [nomeDe(id) + ' requer ' + g.requisito] : [];
-  }
+  const bloqNo = (id, reqs) => { const m = reqLocal(id, reqs); return m ? [m] : []; };
 
-  // Dijkstra por tempo. A regra de travessia de um local (tempo extra / requisito) é
-  // aplicada ao SAIR dele, então vale para locais do meio do caminho, nunca para a
-  // partida nem para a chegada. dest = null calcula para todos os locais.
+  // Dijkstra por tempo. Regra de travessia (tempo extra / requisito) de um local é
+  // aplicada ao SAIR do nó, e ao CRUZAR o território dele numa aresta.
   function dijkstra(adj, orig, dest, o) {
     o = o || {};
     const okE = o.okE || (() => true), okN = o.okN || (() => true);
     const banE = o.banE || new Set(), banN = o.banN || new Set();
-    const ini = o.inicioNoMeio; // a partida é um local do meio de um caminho maior (Yen)
     const dist = { [orig]: 0 }, prev = {}, feito = new Set();
     for (;;) {
       let u = null, best = Infinity;
       for (const k in dist) if (!feito.has(k) && dist[k] < best) { best = dist[k]; u = k; }
       if (u == null || u === dest) break;
       feito.add(u);
-      const noMeio = u !== orig || ini;
+      const noMeio = u !== orig || o.inicioNoMeio;
       if (noMeio && !okN(u)) continue;
       const extra = noMeio ? extraMed(u) : 0;
       for (const e of adj[u] || []) {
         if (banE.has(e.chave) || banN.has(e.para) || !okE(e)) continue;
-        const c = best + extra + e.horas;
+        const c = best + extra + e.horas + e.cruza.reduce((s, id) => s + extraMed(id), 0);
         if (c < (dist[e.para] ?? Infinity)) { dist[e.para] = c; prev[e.para] = { de: u, e }; }
       }
     }
@@ -215,30 +372,22 @@
   function caminhoAte(prev, orig, v) {
     if (v !== orig && !(v in prev)) return null;
     const passos = [];
-    for (let x = v; x !== orig; x = prev[x].de) passos.unshift(Object.assign({ de: prev[x].de, ate: x }, prev[x].e));
+    for (let x = v; x !== orig; x = prev[x].de) passos.unshift(Object.assign({}, prev[x].e, { de: prev[x].de, ate: x }));
     return passos;
   }
-  function custo(passos) {
-    let h = 0;
-    passos.forEach((p, i) => { h += p.horas; if (i > 0) h += extraMed(p.de); });
-    return h;
-  }
-  const chaveDe = passos => passos.map(p => p.chave).join(',');
-
+  const custo = ps => ps.reduce((h, p, i) => h + p.horas + (i > 0 ? extraMed(p.de) : 0), 0);
+  const chaveDe = ps => ps.map(p => p.chave).join(',');
   // k caminhos mais rápidos sem repetir local (algoritmo de Yen)
   function yen(adj, orig, dest, okE, okN, K) {
     const first = caminhoAte(dijkstra(adj, orig, dest, { okE, okN }).prev, orig, dest);
     if (!first || !first.length) return [];
     const A = [first], B = [], vistos = new Set([chaveDe(first)]);
     for (let k = 1; k < K; k++) {
-      const ult = A[k - 1];
-      const nos = [orig].concat(ult.map(p => p.ate));
+      const ult = A[k - 1], nos = [orig].concat(ult.map(p => p.ate));
       for (let i = 0; i < nos.length - 1; i++) {
-        const spur = nos[i], raiz = ult.slice(0, i), raizK = chaveDe(raiz);
-        const banE = new Set();
+        const spur = nos[i], raiz = ult.slice(0, i), raizK = chaveDe(raiz), banE = new Set();
         for (const p of A) if (p.length > i && chaveDe(p.slice(0, i)) === raizK) banE.add(p[i].chave);
-        const banN = new Set(nos.slice(0, i));
-        const sp = caminhoAte(dijkstra(adj, spur, dest, { okE, okN, banE, banN, inicioNoMeio: i > 0 }).prev, spur, dest);
+        const sp = caminhoAte(dijkstra(adj, spur, dest, { okE, okN, banE, banN: new Set(nos.slice(0, i)), inicioNoMeio: i > 0 }).prev, spur, dest);
         if (!sp) continue;
         const tot = raiz.concat(sp), ch = chaveDe(tot);
         if (vistos.has(ch)) continue;
@@ -250,82 +399,135 @@
     }
     return A;
   }
-  // fração do trajeto (em km) que dois caminhos dividem
   function sobreposicao(a, b) {
-    const kb = new Map(b.passos.map(p => [p.trecho ? p.trecho.id : 'v', p.km]));
+    const kb = new Set(b.passos.map(p => p.trecho && p.trecho.id).filter(Boolean));
     let comum = 0;
     a.passos.forEach(p => { if (p.trecho && kb.has(p.trecho.id)) comum += p.km; });
-    return comum / Math.max(1e-9, Math.min(a.km, b.km));
-  }
-  // monta a "opção" (resumo de um caminho)
-  function opcao(passos, reqs, extra) {
-    const nos = passos.length ? [passos[0].de].concat(passos.map(p => p.ate)) : [];
-    let km = 0, hmin = 0, hmax = 0;
-    passos.forEach(p => { km += p.km; hmin += p.horas; hmax += p.horas; });
-    const extras = [];
-    nos.slice(1, -1).forEach(id => {
-      const g = RT.locais[id];
-      if (g && (num(g.extra_min) || num(g.extra_max))) {
-        hmin += num(g.extra_min); hmax += num(g.extra_max);
-        extras.push({ id, min: num(g.extra_min), max: num(g.extra_max), nota: g.nota });
-      }
-    });
-    const bloq = [];
-    passos.forEach(p => { if (p.trecho) bloqAresta(p, reqs).forEach(m => bloq.includes(m) || bloq.push(m)); });
-    nos.slice(1, -1).forEach(id => bloqNo(id, reqs).forEach(m => bloq.includes(m) || bloq.push(m)));
-    const reqUsados = new Set();
-    passos.forEach(p => p.trecho && p.trecho.requisito && reqUsados.add(p.trecho.requisito));
-    nos.slice(1, -1).forEach(id => { const g = RT.locais[id]; if (g && g.requisito) reqUsados.add(g.requisito); });
-    const temMar = passos.some(p => p.cam && RT_CAMINHOS.agua === p.cam), temTerra = passos.some(p => !p.voo && p.cam !== RT_CAMINHOS.agua);
-    const tipo = passos.some(p => p.voo) ? { ico: '✈️', label: 'Aéreo' }
-      : temMar && temTerra ? { ico: '🧭', label: 'Misto (terra e mar)' }
-      : temMar ? { ico: '⛴️', label: 'Marítimo' } : { ico: '🥾', label: 'Terrestre' };
-    return Object.assign({ passos, nos, km, hmin, hmax, hmed: (hmin + hmax) / 2, extras, bloq, reqUsados: [...reqUsados], tipo, chave: chaveDe(passos) }, extra || {});
+    return comum / Math.max(1e-9, Math.min(a.kmBruto, b.kmBruto));
   }
 
-  // Todas as opções de viagem para (orig, dest, transporte, requisitos do grupo)
+  // Monta a OPÇÃO a partir dos passos: aplica território de partida/chegada, terrenos,
+  // regras dos locais atravessados e calcula km/tempo (com faixa).
+  function opcao(passos, reqs, ctx, extra) {
+    const { orig, dest } = ctx;
+    const pecas = [];
+    passos.forEach((p, i) => {
+      if (p.voo) { const a = px(posLocal(p.de)), b = px(posLocal(p.ate)); pecas.push({ voo: true, a, b, pts: [a, b], px: Math.hypot(b[0] - a[0], b[1] - a[1]), km: p.km, terr: null, caminho: 'voo', passo: i, tr: 'voo' }); }
+      else p.pecas.forEach(x => pecas.push(Object.assign({}, x, { passo: i, tr: p.tr })));
+    });
+    // chegada: ao ENTRAR no território do destino · partida: ao SAIR do território de origem
+    let ini = 0, fim = pecas.length, kOrig = -1;
+    if (temTerr(dest)) { const k = pecas.findIndex(x => x.terr === dest); if (k >= 0) fim = k; }
+    if (temTerr(orig)) { for (let i = 0; i < fim; i++) if (pecas[i].terr === orig) kOrig = i; ini = kOrig + 1; }
+    const cont = pecas.slice(ini, fim);
+    let km = 0, horas = 0;
+    cont.forEach(x => { const v = velPeca(x, trDe(x.tr)); x.vel = v; x.horas = v ? x.km / v : 0; km += x.km; horas += x.horas; });
+    // faixa da partida: o grupo pode estar em qualquer ponto do território de origem
+    let origKm = 0, origH = 0;
+    if (kOrig >= 0) {
+      const saida = cont.length ? cont[0].a : pecas[kOrig].b;
+      const pol = geo().terr.find(t => t.id === orig);
+      if (pol) {
+        origKm = Math.max(...pol.px.map(v => Math.hypot(v[0] - saida[0], v[1] - saida[1]))) * RT.km_por_px;
+        const trx = trDe((passos[0] && passos[0].tr) || 'pe');
+        const v = velPeca({ caminho: RT.territorios[orig].caminho || 'estrada' }, trx) || trDe('pe').vel;
+        origH = origKm / v;
+      }
+    }
+    // por onde passa (territórios atravessados + pins de junção), em ordem
+    const seq = [orig];
+    let pv = cont.length ? cont[0].passo : null;
+    cont.forEach(x => {
+      for (let j = pv; j < x.passo; j++) seq.push(passos[j].ate);
+      pv = x.passo;
+      if (x.terr) seq.push(x.terr);
+    });
+    seq.push(dest);
+    const nos = seq.filter((id, i) => id && id !== seq[i - 1]);
+    // ponto marcado já diz em qual território está ("Ponto marcado em Rota 1"): não repete
+    if (virtual(orig) && rtPonto.o && nos[1] === terrEm(px(rtPonto.o))) nos.splice(1, 1);
+    if (virtual(dest) && rtPonto.d && nos.length > 2 && nos[nos.length - 2] === terrEm(px(rtPonto.d))) nos.splice(nos.length - 2, 1);
+    const inter = [...new Set(nos.slice(1, -1).filter(id => id !== orig && id !== dest && !virtual(id)))];
+    let hmin = horas, hmax = horas + origH;
+    const extras = [];
+    inter.forEach(id => {
+      const g = RT.locais[id];
+      if (g && (num(g.extra_min) || num(g.extra_max))) { hmin += num(g.extra_min); hmax += num(g.extra_max); extras.push({ id, min: num(g.extra_min), max: num(g.extra_max), nota: g.nota }); }
+    });
+    const usados = [...new Set(cont.map(x => x.passo))].map(i => passos[i]);
+    const bloq = [], reqUsados = new Set();
+    usados.forEach(p => {
+      const t = p.trecho; if (!t) return;
+      if (t.status === 'fechada') { const m = nomeTrecho(t) + ' está fechado'; if (!bloq.includes(m)) bloq.push(m); }
+      if (t.requisito) { reqUsados.add(t.requisito); if (!reqs.has(t.requisito)) { const m = nomeTrecho(t) + ' requer ' + t.requisito; if (!bloq.includes(m)) bloq.push(m); } }
+    });
+    inter.forEach(id => { const g = RT.locais[id]; if (g && g.requisito) { reqUsados.add(g.requisito); const m = reqLocal(id, reqs); if (m && !bloq.includes(m)) bloq.push(m); } });
+    const temMar = cont.some(x => x.caminho === 'agua'), temTerra = cont.some(x => !x.voo && x.caminho !== 'agua');
+    const tipo = cont.some(x => x.voo) ? { ico: '✈️', label: 'Aéreo' }
+      : temMar && temTerra ? { ico: '🧭', label: 'Misto (terra e mar)' }
+      : temMar ? { ico: '⛴️', label: 'Marítimo' } : { ico: '🥾', label: 'Terrestre' };
+    return Object.assign({
+      passos, pecas, ini, fim, cont, nos, km, kmMax: km + origKm, origKm, hmin, hmax, hmed: (hmin + hmax) / 2,
+      kmBruto: passos.reduce((s, p) => s + p.km, 0), extras, bloq, reqUsados: [...reqUsados], tipo, chave: chaveDe(passos), orig, dest,
+    }, extra || {});
+  }
+
+  function virtDe(orig, dest) {
+    const v = {};
+    if (orig === '__o' && rtPonto.o) v.o = rtPonto.o;
+    if (dest === '__d' && rtPonto.d) v.d = rtPonto.d;
+    return v.o || v.d ? v : null;
+  }
+  // já está no destino? (ponto de partida dentro do território de chegada, ou vice-versa)
+  function jaNoDestino(orig, dest) {
+    const pO = virtual(orig) ? rtPonto.o : null, pD = virtual(dest) ? rtPonto.d : null;
+    if (pO && temTerr(dest) && terrEm(px(pO)) === dest) return true;
+    if (pD && temTerr(orig) && terrEm(px(pD)) === orig) return true;
+    if (pO && pD) { const a = terrEm(px(pO)); return !!a && a === terrEm(px(pD)); }
+    return false;
+  }
+
   function calcularOpcoes(orig, dest, transpId, reqs) {
     if (!orig || !dest || orig === dest) return null;
-    if (transpId === 'voo') return opcoesVoo(orig, dest, reqs);
-    const adj = grafo(transpId);
+    if (jaNoDestino(orig, dest)) return { ok: [], bloq: [], jaLa: true };
+    const ctx = { orig, dest }, virt = virtDe(orig, dest);
+    if (transpId === 'voo') return opcoesVoo(orig, dest, reqs, virt);
+    const adj = grafo(transpId, virt);
     const okE = e => !bloqAresta(e, reqs).length, okN = id => !bloqNo(id, reqs).length;
     const escolhe = (lista, ja, max) => {
       const out = [];
       for (const o of lista) {
         if (out.length >= max) break;
-        if (ja.concat(out).some(x => sobreposicao(o, x) > RT_SOBREPOSICAO && sobreposicao(x, o) > RT_SOBREPOSICAO)) continue;
+        if (ja.concat(out).some(x => x.chave === o.chave || sobreposicao(o, x) > RT_SOBREPOSICAO)) continue;
         out.push(o);
       }
       return out;
     };
-    const ok = escolhe(yen(adj, orig, dest, okE, okN, 12).map(p => opcao(p, reqs)), [], RT_MAX_OPCOES);
-    // caminhos que só seriam possíveis sem as restrições (fechados / requisitos que faltam)
-    const todos = yen(adj, orig, dest, () => true, () => true, 12).map(p => opcao(p, reqs)).filter(o => o.bloq.length);
+    const ord = l => l.sort((a, b) => a.hmed - b.hmed);
+    const ok = escolhe(ord(yen(adj, orig, dest, okE, okN, 12).map(p => opcao(p, reqs, ctx)).filter(o => !o.bloq.length)), [], RT_MAX_OPCOES);
+    const todos = ord(yen(adj, orig, dest, () => true, () => true, 12).map(p => opcao(p, reqs, ctx)).filter(o => o.bloq.length));
     // caminhos que existem a pé, mas que ESTE transporte não percorre (ex.: Mach Bike na neve)
     let proib = [];
     if (transpId !== 'pe') {
-      const tr = RT_TRANSPORTES.find(t => t.id === transpId);
-      const adjPe = grafo('pe');
-      proib = yen(adjPe, orig, dest, okE, okN, 8).map(p => opcao(p, reqs)).map(o => {
+      const tr = trDe(transpId);
+      proib = ord(yen(grafo('pe', virt), orig, dest, okE, okN, 8).map(p => opcao(p, reqs, ctx))).map(o => {
         const m = [];
-        o.passos.forEach(p => {
-          if (p.cam && !p.cam.fixo && p.cam.mult[transpId] == null) {
-            const txt = `${tr.label} não percorre ${p.cam.label} (${nomeTrecho(p.trecho)})`;
+        o.cont.forEach(x => {
+          if (!x.voo && velPeca(x, tr) == null) {
+            const onde = x.terr ? 'em ' + nomeDe(x.terr) : nomeTrecho(o.passos[x.passo].trecho);
+            const txt = `${tr.label} não percorre ${camDe(x.caminho).label} (${onde})`;
             if (!m.includes(txt)) m.push(txt);
           }
         });
         return m.length ? Object.assign(o, { bloq: o.bloq.concat(m), aPe: true }) : null;
       }).filter(Boolean);
     }
-    const bloq = escolhe(todos.concat(proib), ok, RT_MAX_BLOQ);
-    return { ok, bloq };
+    return { ok, bloq: escolhe(todos.concat(proib), ok, RT_MAX_BLOQ) };
   }
 
-  // Voo: linha reta entre locais com pouso. Partida/chegada sem pouso → perna a pé
-  // até/desde o local com pouso mais próximo (pela rede, respeitando o grupo).
-  function opcoesVoo(orig, dest, reqs) {
-    const tr = RT_TRANSPORTES.find(t => t.id === 'voo');
-    const adjPe = grafo('pe');
+  // Voo: linha reta entre locais com pouso; partida/chegada sem pouso → perna a pé.
+  function opcoesVoo(orig, dest, reqs, virt) {
+    const tr = trDe('voo'), adjPe = grafo('pe', virt);
     const okE = e => !bloqAresta(e, reqs).length, okN = id => !bloqNo(id, reqs).length;
     const pousos = locais().map(l => l.id).filter(id => !semPouso(id));
     let ini = [], fim = [], a = orig, b = dest;
@@ -336,19 +538,15 @@
       ini = caminhoAte(prev, orig, a);
     }
     if (semPouso(dest)) {
-      const { dist, prev } = dijkstra(inverter(adjPe), dest, null, { okE, okN });
+      const { dist, prev } = dijkstra(inverterGrafo(adjPe), dest, null, { okE, okN });
       b = pousos.filter(id => id !== dest && id in dist).sort((x, y) => dist[x] - dist[y])[0];
       if (!b) return { ok: [], bloq: [], erro: `${nomeDe(dest)} não tem pouso de Flying Táxi e não dá para chegar lá a pé a partir de nenhum local com pouso.` };
-      // o caminho veio no grafo invertido (dest → b): desvira
-      fim = caminhoAte(prev, dest, b).reverse().map(p => Object.assign({}, p, { de: p.ate, ate: p.de }));
+      fim = caminhoAte(prev, dest, b).reverse().map(p => Object.assign({}, p, { de: p.ate, ate: p.de, pecas: inverterPecas(p.pecas) }));
     }
     const passos = ini.slice();
-    if (a !== b) {
-      const km = kmLinhaReta(a, b);
-      passos.push({ de: a, ate: b, voo: true, km, horas: km / tr.vel, vel: tr.vel, mult: 1, meio: tr.ico + ' ' + tr.label, cam: CAM_VOO, chave: 'voo:' + a + '>' + b });
-    }
+    if (a !== b) { const km = kmLinhaReta(a, b); passos.push({ de: a, ate: b, voo: true, km, horas: km / tr.vel, tr: 'voo', chave: 'voo:' + a + '>' + b }); }
     passos.push(...fim);
-    const o = opcao(passos, reqs, {
+    const o = opcao(passos, reqs, { orig, dest }, {
       avisoVoo: [semPouso(orig) ? `${nomeDe(orig)} não tem pouso: a pé até ${nomeDe(a)}` : '', semPouso(dest) ? `${nomeDe(dest)} não tem pouso: voo até ${nomeDe(b)} e o resto a pé` : ''].filter(Boolean),
     });
     return { ok: [o], bloq: [] };
@@ -364,76 +562,110 @@
       s.id = 'rtSvg';
       s.setAttribute('preserveAspectRatio', 'none');
       canvas.insertBefore(s, pins || null);
+      ligarVertices(s);
     }
     const { W, H } = imgTam();
     s.setAttribute('viewBox', `0 0 ${W} ${H}`);
     return s;
   }
-  const pontosAttr = pontos => pontos.map(p => px(p).map(v => v.toFixed(1)).join(',')).join(' ');
+  const ptsPct = pontos => pontos.map(p => px(p).map(v => v.toFixed(1)).join(',')).join(' ');
+  const ptsPx = pontos => pontos.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
   const painelAberto = () => { const p = $('rtPanel'); return !!(p && p.classList.contains('open')); };
   function opcaoSelecionada() {
     if (!rtOpcoes) return null;
     const todas = rtOpcoes.ok.concat(rtOpcoes.bloq);
     return todas.find(o => o.chave === rtSelChave) || todas[0] || null;
   }
+  function svgTerritorio(id, cls) {
+    const t = RT.territorios[id], cor = corTipo((loc(id) || {}).tipo);
+    const P = t.pts.map(px), c = centroide(P);
+    return `<polygon points="${ptsPx(P)}" class="${cls}" style="fill:${cor};stroke:${cor}"/>` +
+      `<text x="${c[0].toFixed(1)}" y="${c[1].toFixed(1)}" class="rt-ter-nome">${esc(nomeDe(id))}${t.caminho ? ' · ' + esc(camDe(t.caminho).label) : ''}</text>`;
+  }
+  function svgMarcador(id) {
+    const p = posLocal(id); if (!p) return '';
+    const q = px(p);
+    return `<g transform="translate(${q[0].toFixed(1)},${q[1].toFixed(1)})" class="rt-marca"><circle r="9"/><circle r="3.5" class="rt-marca-c"/></g>`;
+  }
 
   // O que aparece no mapa:
-  //  • painel fechado → nada (só o desenho em andamento, se houver);
-  //  • aba Viagem     → SÓ o caminho escolhido (partida → chegada);
-  //  • aba Rede       → a rede inteira, para editar.
+  //  • painel fechado → nada (só um desenho em andamento, se houver);
+  //  • aba Viagem     → SÓ o caminho escolhido + territórios de partida/chegada;
+  //  • aba Rede       → territórios, terrenos e trechos (para editar).
   function rtRender() {
     const s = svg();
     if (!s) return;
-    const aberto = painelAberto();
+    const aberto = painelAberto(), rede = aberto && rtAba === 'rede';
     let h = '';
-    if (aberto && rtAba === 'rede' && rtMostrarRede) {
+    if (rede && rtVer_.territorios) Object.keys(RT.territorios).filter(temTerr).forEach(id => { h += svgTerritorio(id, 'rt-ter' + (rtVert && rtVert.tipo === 'terr' && rtVert.id === id ? ' rt-sel' : '')); });
+    if (rede && rtVer_.terrenos) (RT.terrenos || []).forEach(p => {
+      if ((p.pts || []).length < 3) return;
+      const cam = camDe(p.caminho);
+      h += `<polygon points="${ptsPct(p.pts)}" class="rt-pat${rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id ? ' rt-sel' : ''}" style="fill:${cam.cor};stroke:${cam.cor}"><title>${esc(cam.label)}</title></polygon>`;
+    });
+    if (rede && rtVer_.trechos) {
       for (const t of RT.trechos) {
         const l = linhaDo(t); if (!l) continue;
-        const cam = RT_CAMINHOS[t.caminho] || RT_CAMINHOS.estrada;
-        const pts = pontosAttr(l);
-        const fechada = t.status === 'fechada';
+        const cam = camDe(t.caminho), pts = ptsPct(l), fechada = t.status === 'fechada';
         const dash = fechada ? '10 7' : (t.caminho === 'agua' ? '3 7' : (t.rascunho ? '14 6' : ''));
-        const edit = !rtDraw;
+        const edit = !rtDraw && !rtVert;
         h += `<g class="rt-trecho${edit ? ' rt-clicavel' : ''}" data-id="${esc(t.id)}">` +
           `<title>${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.requisito ? ' · requer ' + esc(t.requisito) : ''}${fechada ? ' · FECHADA' : ''}</title>` +
-          `<polyline points="${pts}" class="rt-hit"/>` +
-          `<polyline points="${pts}" class="rt-casing"/>` +
+          `<polyline points="${pts}" class="rt-hit"/><polyline points="${pts}" class="rt-casing"/>` +
           `<polyline points="${pts}" class="rt-linha" stroke="${fechada ? '#d63031' : cam.cor}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>` +
-          (t.mao_unica ? seta(l, fechada ? '#d63031' : cam.cor) : '') +
-          `</g>`;
+          (t.mao_unica ? seta(l.map(px), fechada ? '#d63031' : cam.cor) : '') + `</g>`;
       }
     }
-    const sel = aberto && rtAba === 'viagem' ? opcaoSelecionada() : null;
+    const viagem = aberto && rtAba === 'viagem';
+    const sel = viagem ? opcaoSelecionada() : null;
+    if (viagem) [rtOrig, rtDest].forEach(id => { if (temTerr(id)) h += svgTerritorio(id, 'rt-ter rt-ter-od'); });
     if (sel) {
       const bloq = sel.bloq.length > 0;
-      for (const p of sel.passos) {
-        const l = linhaPasso(p); if (!l) continue;
-        const pts = pontosAttr(l);
-        if (p.voo) h += `<polyline points="${pts}" class="rt-caminho-glow"/><polyline points="${pts}" class="rt-voo"/>`;
-        else h += `<polyline points="${pts}" class="rt-caminho-glow"/><polyline points="${pts}" class="rt-caminho${bloq ? ' rt-caminho-bloq' : ''}"${p.cam === RT_CAMINHOS.agua ? ' stroke-dasharray="10 9"' : ''}/>`;
-      }
-      for (const p of sel.passos) {
-        const l = linhaPasso(p); if (!l) continue;
-        const m = meio(l);
-        h += `<text x="${m[0].toFixed(1)}" y="${m[1].toFixed(1)}" class="rt-rotulo">${esc(fmtKm(p.km))}</text>`;
-      }
+      sel.pecas.forEach((x, i) => {
+        const conta = i >= sel.ini && i < sel.fim;
+        if (!conta) { h += `<polyline points="${ptsPx(x.pts)}" class="rt-fora"/>`; return; }
+        h += `<polyline points="${ptsPx(x.pts)}" class="rt-caminho-glow"/>`;
+        h += x.voo ? `<polyline points="${ptsPx(x.pts)}" class="rt-voo"/>`
+          : `<polyline points="${ptsPx(x.pts)}" class="rt-caminho${bloq ? ' rt-caminho-bloq' : ''}"${x.caminho === 'agua' ? ' stroke-dasharray="10 9"' : ''}/>`;
+      });
+      // rótulo de km por passo, no maior pedaço contado
+      const porPasso = new Map();
+      sel.cont.forEach(x => { const g = porPasso.get(x.passo) || { km: 0, maior: null }; g.km += x.km; if (!g.maior || x.px > g.maior.px) g.maior = x; porPasso.set(x.passo, g); });
+      porPasso.forEach(g => { if (g.km < 0.05) return; const m = meio(g.maior.pts); h += `<text x="${m[0].toFixed(1)}" y="${m[1].toFixed(1)}" class="rt-rotulo">${esc(fmtKm(g.km))}</text>`; });
     }
-    if (rtDraw && rtDraw.a) {
+    if (viagem) ['__o', '__d'].forEach(id => { if ((id === rtOrig || id === rtDest) && posLocal(id)) h += svgMarcador(id); });
+    // desenho em andamento
+    if (rtDraw && rtDraw.modo === 'trecho' && rtDraw.a) {
       const l = [posLocal(rtDraw.a)].concat(rtDraw.pts);
       if (rtDraw.mouse) l.push(rtDraw.mouse);
-      if (l.length > 1) h += `<polyline points="${pontosAttr(l)}" class="rt-desenho"/>`;
+      if (l.length > 1) h += `<polyline points="${ptsPct(l)}" class="rt-desenho"/>`;
       rtDraw.pts.forEach(p => { const q = px(p); h += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="4" class="rt-ponto"/>`; });
     }
+    if (rtDraw && rtDraw.modo === 'poli') {
+      const l = rtDraw.pts.slice(); if (rtDraw.mouse) l.push(rtDraw.mouse);
+      if (l.length > 2) h += `<polygon points="${ptsPct(l)}" class="rt-poli-novo"/>`;
+      else if (l.length > 1) h += `<polyline points="${ptsPct(l)}" class="rt-desenho"/>`;
+      rtDraw.pts.forEach((p, i) => { const q = px(p); h += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="${i === 0 && rtDraw.pts.length >= 3 ? 7 : 4.5}" class="rt-ponto${i === 0 ? ' rt-ponto-1' : ''}"/>`; });
+    }
+    // alças de vértices
+    if (rtVert) {
+      const P = (polAlvo(rtVert) || []).map(px);
+      P.forEach((q, i) => {
+        const r = P[(i + 1) % P.length], m = [(q[0] + r[0]) / 2, (q[1] + r[1]) / 2];
+        h += `<circle cx="${m[0].toFixed(1)}" cy="${m[1].toFixed(1)}" r="4" class="rt-mid" data-i="${i}"><title>Arraste para criar um vértice</title></circle>`;
+      });
+      P.forEach((q, i) => { h += `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="6" class="rt-vert" data-i="${i}"><title>Arraste · duplo clique remove</title></circle>`; });
+    }
     s.innerHTML = h;
+    document.body.classList.toggle('rt-poli', !!(rtDraw && rtDraw.modo === 'poli') || !!rtVert);
     document.querySelectorAll('#mapaPins .mapa-pin').forEach(p => {
       const id = p.dataset.id;
-      p.classList.toggle('rt-pin-a', !!(rtDraw && rtDraw.a === id));
+      p.classList.toggle('rt-pin-a', !!(rtDraw && rtDraw.modo === 'trecho' && rtDraw.a === id));
       p.classList.toggle('rt-pin-rota', !!(sel && sel.nos.includes(id)));
     });
   }
-  // ponto no meio do comprimento da linha (para o rótulo de km)
-  function meio(l) {
-    const P = l.map(px); let total = 0; const seg = [];
+  function meio(P) {
+    let total = 0; const seg = [];
     for (let i = 1; i < P.length; i++) { const d = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); seg.push(d); total += d; }
     let alvo = total / 2;
     for (let i = 1; i < P.length; i++) {
@@ -442,29 +674,81 @@
     }
     return P[0];
   }
-  function seta(l, cor) {
-    const P = l.map(px), m = meio(l); m[1] += 6;
+  function seta(P, cor) {
+    const m = meio(P); m[1] += 6;
     let best = 1, bd = Infinity;
     for (let i = 1; i < P.length; i++) { const cx = (P[i][0] + P[i - 1][0]) / 2, cy = (P[i][1] + P[i - 1][1]) / 2, d = Math.hypot(cx - m[0], cy - m[1]); if (d < bd) { bd = d; best = i; } }
     const ang = Math.atan2(P[best][1] - P[best - 1][1], P[best][0] - P[best - 1][0]) * 180 / Math.PI;
     return `<path d="M-7,-6 L7,0 L-7,6 Z" fill="${cor}" stroke="#fff" stroke-width="1.5" transform="translate(${m[0].toFixed(1)},${m[1].toFixed(1)}) rotate(${ang.toFixed(1)})"/>`;
   }
 
+  // ── Edição de vértices (arrastar / criar / remover) ──────────────────────
+  function polAlvo(a) {
+    if (!a) return null;
+    if (a.tipo === 'terr') return RT.territorios[a.id] && RT.territorios[a.id].pts;
+    const p = (RT.terrenos || []).find(x => x.id === a.id); return p && p.pts;
+  }
+  function ligarVertices(s) {
+    const down = e => {
+      const el = e.target.closest && e.target.closest('.rt-vert,.rt-mid');
+      if (!el || !rtVert) return;
+      e.stopPropagation(); e.preventDefault();
+      const pts = polAlvo(rtVert); let i = +el.dataset.i;
+      if (el.classList.contains('rt-mid')) { const q = pts[(i + 1) % pts.length]; pts.splice(i + 1, 0, [(pts[i][0] + q[0]) / 2, (pts[i][1] + q[1]) / 2]); i = i + 1; }
+      rtArrasto = { i };
+    };
+    s.addEventListener('mousedown', down);
+    s.addEventListener('touchstart', down, { passive: false });
+    s.addEventListener('dblclick', e => {
+      const el = e.target.closest && e.target.closest('.rt-vert');
+      if (!el || !rtVert) return;
+      e.stopPropagation();
+      const pts = polAlvo(rtVert);
+      if (pts.length > 3) { pts.splice(+el.dataset.i, 1); salvar(); } else toast('Um polígono precisa de pelo menos 3 vértices');
+    });
+    const move = (x, y) => {
+      if (!rtArrasto || !rtVert) return;
+      const pts = polAlvo(rtVert);
+      pts[rtArrasto.i] = ima(x, y, pts[rtArrasto.i]) || pontoDoClique(x, y);
+      rtRender();
+    };
+    window.addEventListener('mousemove', e => move(e.clientX, e.clientY));
+    window.addEventListener('touchmove', e => { if (rtArrasto && e.touches[0]) { e.preventDefault(); move(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
+    const up = () => { if (rtArrasto) { rtArrasto = null; salvar(); depoisDeMudarRede(); } };
+    window.addEventListener('mouseup', up);
+    window.addEventListener('touchend', up);
+  }
+  // "ímã": gruda num vértice de outro polígono que esteja perto (para as bordas encaixarem)
+  function ima(clientX, clientY, ignorar) {
+    const img = $('mapaImg'); if (!img) return null;
+    const r = img.getBoundingClientRect();
+    let best = null, bd = RT_IMA_PX;
+    const testa = p => {
+      if (p === ignorar) return;
+      const cx = r.left + p[0] / 100 * r.width, cy = r.top + p[1] / 100 * r.height, d = Math.hypot(cx - clientX, cy - clientY);
+      if (d < bd) { bd = d; best = p; }
+    };
+    Object.values(RT.territorios || {}).forEach(t => (t.pts || []).forEach(testa));
+    (RT.terrenos || []).forEach(t => (t.pts || []).forEach(testa));
+    if (rtDraw && rtDraw.modo === 'poli') rtDraw.pts.forEach(testa);
+    return best ? best.slice() : null;
+  }
+
   // ══ PAINEL ═════════════════════════════════════════════════════════════════
-  function opcoesLocais(sel) {
+  function opcoesLocais(sel, lado) {
     const grupos = {};
     locais().forEach(l => { (grupos[l.tipo] = grupos[l.tipo] || []).push(l); });
     let h = '<option value="">— escolha —</option>';
+    const vid = lado === 'o' ? '__o' : '__d';
+    if (lado && rtPonto[lado]) h += `<option value="${vid}"${sel === vid ? ' selected' : ''}>${esc(nomeDe(vid))}</option>`;
     Object.keys(grupos).forEach(t => {
       h += `<optgroup label="${esc(tipoLabel(t))}">` +
         grupos[t].slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
-          .map(l => `<option value="${esc(l.id)}"${String(sel) === String(l.id) ? ' selected' : ''}>${esc(l.nome)}</option>`).join('') +
+          .map(l => `<option value="${esc(l.id)}"${String(sel) === String(l.id) ? ' selected' : ''}>${esc(l.nome)}${temTerr(l.id) ? ' ▣' : ''}</option>`).join('') +
         '</optgroup>';
     });
     return h;
   }
-
-  // cliques dentro destes elementos nunca viram "ponto do traçado" (ver iniciar())
   const pararClique = el => { ['click', 'mousedown', 'touchstart', 'dblclick'].forEach(ev => el.addEventListener(ev, e => e.stopPropagation())); };
 
   function montarPainel() {
@@ -513,19 +797,25 @@
     const p = $('rtPanel'); if (!p) return;
     p.classList.toggle('open', !!abrir);
     $('rtBtn') && $('rtBtn').classList.toggle('rt-on', !!abrir);
+    if (!abrir) { rtVert = null; rtMarcar = null; barra(); }
     if (abrir) desenharPainel();
-    rtRender(); // fechado → o caminho some do mapa
+    rtRender();
   }
   function trocarAba(a) {
     rtAba = a;
+    if (a !== 'rede') rtVert = null;
+    if (a !== 'viagem') rtMarcar = null;
+    barra();
     document.querySelectorAll('#rtPanel .rt-tabs button').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
     desenharPainel(); rtRender();
   }
   function desenharPainel() {
     const b = $('rtBody'); if (!b) return;
+    const top = b.scrollTop;
     if (rtAba === 'viagem') { recalcular(); b.innerHTML = htmlViagem(); }
     else if (rtAba === 'rede') b.innerHTML = htmlRede();
     else b.innerHTML = htmlAjustes();
+    b.scrollTop = top;
   }
 
   // ── Aba Viagem ────────────────────────────────────────────────────────────
@@ -533,15 +823,24 @@
     rtOpcoes = rtOrig && rtDest && rtOrig !== rtDest ? calcularOpcoes(rtOrig, rtDest, rtTransp, rtReqs) : null;
     if (rtOpcoes && !rtOpcoes.ok.concat(rtOpcoes.bloq).some(o => o.chave === rtSelChave)) { const t = rtOpcoes.ok.concat(rtOpcoes.bloq); rtSelChave = t[0] ? t[0].chave : null; }
   }
+  function htmlPonto(lado) {
+    const id = lado === 'o' ? '__o' : '__d', p = rtPonto[lado];
+    if (rtMarcar === lado) return `<div class="rt-marcando">👆 Clique no mapa onde o grupo ${lado === 'o' ? 'está' : 'quer chegar'} (ou num pin) · <a href="#" onclick="event.preventDefault();RTRotas.marcar(null)">cancelar</a></div>`;
+    if (!p || (lado === 'o' ? rtOrig : rtDest) !== id) return '';
+    const t = terrEm(px(p)), cam = terrenoEm(px(p)) || (t && RT.territorios[t].caminho);
+    return `<div class="rt-ponto-info">📍 ${t ? 'Em <b>' + esc(nomeDe(t)) + '</b>' : 'Fora de qualquer território'}${cam ? ' · terreno ' + esc(camDe(cam).label) : ''}</div>`;
+  }
   function htmlViagem() {
     const semRede = !RT.trechos.length;
     return `
       ${semRede ? `<div class="rt-aviso">A rede ainda está vazia. Vá em <b>✏️ Rede</b> e desenhe alguns trechos, ou em <b>⚙️ Ajustes → Gerar rascunho</b> para criar ligações a partir da rosa dos ventos das fichas.</div>` : ''}
-      <label class="rt-lbl">Partida</label>
-      <select id="rtOrig" onchange="RTRotas.setOD('o',this.value)">${opcoesLocais(rtOrig)}</select>
+      <div class="rt-od"><label class="rt-lbl">Partida</label><button class="rt-mini${rtMarcar === 'o' ? ' on' : ''}" onclick="RTRotas.marcar('o')" title="Marcar um ponto no mapa">📍 marcar no mapa</button></div>
+      <select id="rtOrig" onchange="RTRotas.setOD('o',this.value)">${opcoesLocais(rtOrig, 'o')}</select>
+      ${htmlPonto('o')}
       <div class="rt-troca"><button onclick="RTRotas.trocarOD()" title="Inverter">⇅</button></div>
-      <label class="rt-lbl">Chegada</label>
-      <select id="rtDest" onchange="RTRotas.setOD('d',this.value)">${opcoesLocais(rtDest)}</select>
+      <div class="rt-od"><label class="rt-lbl">Chegada</label><button class="rt-mini${rtMarcar === 'd' ? ' on' : ''}" onclick="RTRotas.marcar('d')" title="Marcar um ponto no mapa">📍 marcar no mapa</button></div>
+      <select id="rtDest" onchange="RTRotas.setOD('d',this.value)">${opcoesLocais(rtDest, 'd')}</select>
+      ${htmlPonto('d')}
       <label class="rt-lbl">Transporte</label>
       <div class="rt-chips">${RT_TRANSPORTES.map(t => `<button class="${rtTransp === t.id ? 'on' : ''}" onclick="RTRotas.setTransp('${t.id}')">${t.ico} ${esc(t.label)}</button>`).join('')}</div>
       <label class="rt-lbl">O grupo possui</label>
@@ -549,31 +848,32 @@
       <div id="rtRes">${htmlResultado()}</div>`;
   }
   function viaTxt(o) {
-    const meio = o.nos.slice(1, -1).map(nomeDe);
-    if (!meio.length) return 'direto';
-    return 'via ' + (meio.length <= 4 ? meio.join(' › ') : meio.slice(0, 2).join(' › ') + ' › … › ' + meio[meio.length - 1]);
+    const m = o.nos.slice(1, -1).map(nomeDe);
+    if (!m.length) return 'direto';
+    return 'via ' + (m.length <= 4 ? m.join(' › ') : m.slice(0, 2).join(' › ') + ' › … › ' + m[m.length - 1]);
   }
   function cartaoOpcao(o, extraCls, selos) {
     const on = o.chave === (opcaoSelecionada() || {}).chave;
     return `<button class="rt-op${on ? ' on' : ''}${extraCls}" onclick="RTRotas.escolherOpcao('${esc(o.chave)}')">
       <div class="rt-op-top"><span class="rt-op-tipo">${o.tipo.ico} ${esc(o.tipo.label)}</span>${selos.map(s => `<span class="rt-selo">${s}</span>`).join('')}</div>
-      <div class="rt-op-num"><b>${fmtFaixa(o)}</b> · ${fmtKm(o.km)}${o.aPe ? ' <small>(tempo a pé)</small>' : ''}</div>
+      <div class="rt-op-num"><b>${fmtFaixa(o)}</b> · ${fmtKmFaixa(o)}${o.aPe ? ' <small>(tempo a pé)</small>' : ''}</div>
       <div class="rt-op-via">${esc(viaTxt(o))}</div>
       ${o.reqUsados.length ? `<div class="rt-op-reqs">${o.reqUsados.map(q => `<span class="${rtReqs.has(q) ? 'tem' : 'falta'}">${rtReqs.has(q) ? '✓' : '✕'} ${esc(q)}</span>`).join('')}</div>` : ''}
       ${o.bloq.length ? `<div class="rt-op-bloq">🚫 ${o.bloq.map(esc).join(' · ')}</div>` : ''}
     </button>`;
   }
   function htmlResultado() {
-    if (!rtOrig || !rtDest) return '<div class="rt-dica">Escolha partida e chegada (ou use “Partir daqui / Ir até aqui” no popup de um local).</div>';
+    if (!rtOrig || !rtDest) return '<div class="rt-dica">Escolha partida e chegada (pela lista, por “📍 marcar no mapa” ou pelos botões “Partir daqui / Ir até aqui” no popup de um local).</div>';
     if (rtOrig === rtDest) return '<div class="rt-dica">Partida e chegada são o mesmo local.</div>';
     const r = rtOpcoes || { ok: [], bloq: [] };
-    const reta = kmLinhaReta(rtOrig, rtDest);
+    if (r.jaLa) return `<div class="rt-ok">✅ O ponto já está dentro do território de chegada: não é preciso viajar.</div>`;
     if (r.erro) return `<div class="rt-erro">✈️ ${esc(r.erro)}</div>`;
+    const reta = posLocal(rtOrig) && posLocal(rtDest) ? kmLinhaReta(rtOrig, rtDest) : 0;
     let h = '';
     if (r.ok.length) {
       const maisRapida = r.ok.reduce((a, b) => (b.hmed < a.hmed ? b : a));
       const maisCurta = r.ok.reduce((a, b) => (b.km < a.km ? b : a));
-      h += `<div class="rt-sub">${r.ok.length > 1 ? r.ok.length + ' caminhos possíveis' : 'Caminho'} <small>· linha reta ${fmtKm(reta)}</small></div>`;
+      h += `<div class="rt-sub">${r.ok.length > 1 ? r.ok.length + ' caminhos possíveis' : 'Caminho'} <small>· linha reta entre os pins ${fmtKm(reta)}</small></div>`;
       h += '<div class="rt-opcoes">' + r.ok.map(o => {
         const selos = [];
         if (r.ok.length > 1 && o === maisRapida) selos.push('⚡ Mais rápido');
@@ -582,46 +882,66 @@
       }).join('') + '</div>';
     } else {
       h += `<div class="rt-erro">Sem caminho possível de ${esc(nomeDe(rtOrig))} até ${esc(nomeDe(rtDest))} com este transporte e o que o grupo possui.</div>
-        <div class="rt-dica">Linha reta (referência): ${fmtKm(reta)}. Se faltam ligações, desenhe os trechos em ✏️ Rede.</div>`;
+        <div class="rt-dica">Se faltam ligações, desenhe os trechos em ✏️ Rede.</div>`;
     }
-    if (r.bloq.length) {
-      h += `<div class="rt-sub rt-sub-bloq">Indisponíveis para o grupo</div><div class="rt-opcoes">` + r.bloq.map(o => cartaoOpcao(o, ' rt-op-off', [])).join('') + '</div>';
-    }
+    if (r.bloq.length) h += `<div class="rt-sub rt-sub-bloq">Indisponíveis para o grupo</div><div class="rt-opcoes">` + r.bloq.map(o => cartaoOpcao(o, ' rt-op-off', [])).join('') + '</div>';
     const sel = opcaoSelecionada();
     if (sel) h += htmlDetalhe(sel);
     return h;
   }
   function htmlDetalhe(o) {
-    const diasTxt = o.hmax > RT_HORAS_DIA ? `<div class="rt-dias">≈ ${Math.ceil(o.hmax / RT_HORAS_DIA)} dia(s) de viagem, contando ${RT_HORAS_DIA} h de deslocamento por dia</div>` : '';
-    const passos = o.passos.map(p => `<li>
+    const dMin = Math.ceil(o.hmin / RT_HORAS_DIA), dMax = Math.ceil(o.hmax / RT_HORAS_DIA);
+    const diasTxt = o.hmax > RT_HORAS_DIA ? `<div class="rt-dias">≈ ${dMin}${dMax !== dMin ? ' a ' + dMax : ''} dia(s) de viagem, contando ${RT_HORAS_DIA} h de deslocamento por dia</div>` : '';
+    // itinerário: agrupa os pedaços contados por passo
+    const grupos = new Map();
+    o.cont.forEach(x => { if (!grupos.has(x.passo)) grupos.set(x.passo, []); grupos.get(x.passo).push(x); });
+    let itens = '';
+    grupos.forEach((xs, i) => {
+      const p = o.passos[i];
+      const km = xs.reduce((s, x) => s + x.km, 0), h = xs.reduce((s, x) => s + x.horas, 0);
+      if (km < 0.05) return;
+      const notaIni = i === o.cont[0].passo && o.ini > 0 && o.pecas[o.ini - 1].passo === i ? `a partir da saída de ${nomeDe(o.orig)}` : '';
+      const notaFim = o.fim < o.pecas.length && o.pecas[o.fim].passo === i ? `até entrar em ${nomeDe(o.dest)}` : '';
+      const partes = [];
+      xs.forEach(x => {
+        const u = partes[partes.length - 1];
+        if (u && u.caminho === x.caminho && u.terr === x.terr) { u.km += x.km; u.horas += x.horas; }
+        else partes.push({ caminho: x.caminho, terr: x.terr, km: x.km, horas: x.horas, vel: x.vel, voo: x.voo, mult: x.voo ? 1 : (camDe(x.caminho).fixo ? null : camDe(x.caminho).mult[x.tr]) });
+      });
+      const meioTr = p.voo ? '✈️ Flying Táxi' : trDe(p.tr).ico + ' ' + trDe(p.tr).label;
+      itens += `<li>
         <div class="rt-p-tit">${esc(nomeDe(p.de))} → ${esc(nomeDe(p.ate))}</div>
-        <div class="rt-p-det"><span class="rt-cam" style="background:${p.cam.cor}">${esc(p.cam.label)}</span>
-          ${fmtKm(p.km)}${p.voo ? ' em linha reta' : ''}${p.trecho && p.trecho.km_manual > 0 ? ' <i title="km definido manualmente">(manual)</i>' : ''} · ${esc(p.meio)} ${Math.round(p.vel)} km/h${p.mult && p.mult !== 1 ? ` <i>(×${String(p.mult).replace('.', ',')})</i>` : ''} · <b>${fmtH(p.horas)}</b>
+        <div class="rt-p-det">${fmtKm(km)}${p.voo ? ' em linha reta' : ''} · ${esc(meioTr)} · <b>${fmtH(h)}</b>${notaIni || notaFim ? ` <i>(${esc([notaIni, notaFim].filter(Boolean).join(', '))})</i>` : ''}
           ${p.trecho && p.trecho.requisito ? `<span class="rt-req${rtReqs.has(p.trecho.requisito) ? ' rt-req-ok' : ''}">requer ${esc(p.trecho.requisito)}</span>` : ''}
           ${p.trecho && p.trecho.status === 'fechada' ? '<span class="rt-req">fechado</span>' : ''}</div>
+        ${partes.filter(x => x.km >= 0.05).map(x => {
+          const cam = x.voo ? CAM_VOO : camDe(x.caminho);
+          return `<div class="rt-parte"><span class="rt-cam" style="background:${cam.cor}">${esc(cam.label)}</span> ${fmtKm(x.km)}${x.terr ? ' em ' + esc(nomeDe(x.terr)) : ''} · ${Math.round(x.vel || 0)} km/h${x.mult != null && x.mult !== 1 ? ` (×${String(x.mult).replace('.', ',')})` : ''} · ${fmtH(x.horas)}</div>`;
+        }).join('')}
         ${p.trecho && p.trecho.nota ? `<div class="rt-p-nota">${esc(p.trecho.nota)}</div>` : ''}
-      </li>`).join('');
+      </li>`;
+    });
     const extras = (o.extras || []).map(x => `<li class="rt-extra"><div class="rt-p-tit">⏳ Travessia de ${esc(nomeDe(x.id))}</div><div class="rt-p-det">+${fmtH(x.min)} a ${fmtH(x.max)}${x.nota ? ' · ' + esc(x.nota) : ''}</div></li>`).join('');
+    const faixaOrig = o.origKm >= 0.5 ? `<div class="rt-aviso">↔ A partida é o território de <b>${esc(nomeDe(o.orig))}</b>: saindo da borda são <b>${fmtKm(o.km)}</b>; de dentro dele, até <b>+${fmtKm(o.origKm)}</b> até a saída. Por isso a faixa de km e tempo. Para um valor exato, use “📍 marcar no mapa”.</div>` : '';
     const fichas = typeof _mapaFichas !== 'undefined' ? _mapaFichas : {};
     const biomas = [];
     o.nos.slice(1, -1).forEach(id => {
-      const f = fichas[id] || {};
-      const bs = [f.bioma1, f.bioma2, f.bioma3].filter(Boolean);
+      const f = fichas[id] || {}, bs = [f.bioma1, f.bioma2, f.bioma3].filter(Boolean);
       if (bs.length) biomas.push(`<b>${esc(nomeDe(id))}</b>: ${bs.map(esc).join(', ')}`);
     });
     return `
       <div class="rt-detalhe">
       <div class="rt-total">
-        <div><b>${fmtKm(o.km)}</b><span>${o.tipo.ico} ${esc(o.tipo.label)}</span></div>
-        <div><b>${fmtFaixa(o)}</b><span>${o.aPe ? 'tempo a pé' : esc((RT_TRANSPORTES.find(t => t.id === rtTransp) || {}).label || '')}</span></div>
+        <div><b>${fmtKmFaixa(o)}</b><span>${o.tipo.ico} ${esc(o.tipo.label)}</span></div>
+        <div><b>${fmtFaixa(o)}</b><span>${o.aPe ? 'tempo a pé' : esc(trDe(rtTransp).label)}</span></div>
       </div>
       ${o.bloq.length ? `<div class="rt-erro">Este caminho não está disponível agora: ${o.bloq.map(esc).join(' · ')}.</div>` : ''}
       ${(o.avisoVoo || []).map(a => `<div class="rt-aviso">✈️ ${esc(a)}.</div>`).join('')}
-      ${diasTxt}
+      ${faixaOrig}${diasTxt}
       <div class="rt-sub">Passa por</div>
-      <div class="rt-nos">${o.nos.map(id => `<span${semPouso(id) ? ' title="sem pouso de Flying Táxi"' : ''}>${esc(nomeDe(id))}</span>`).join('<i>›</i>')}</div>
+      <div class="rt-nos">${o.nos.map(id => `<span${semPouso(id) && !virtual(id) ? ' title="sem pouso de Flying Táxi"' : ''}>${esc(nomeDe(id))}</span>`).join('<i>›</i>')}</div>
       <div class="rt-sub">Itinerário</div>
-      <ol class="rt-passos">${passos}${extras}</ol>
+      <ol class="rt-passos">${itens}${extras}</ol>
       ${biomas.length ? `<div class="rt-sub">Encontros possíveis no caminho</div><div class="rt-biomas">${biomas.join('<br>')}</div>` : ''}
       </div>`;
   }
@@ -635,13 +955,34 @@
   function htmlRede() {
     const lista = RT.trechos.slice().sort((x, y) => nomeDe(x.a).localeCompare(nomeDe(y.a), 'pt-BR'));
     const regras = Object.keys(RT.locais).filter(id => loc(id));
+    const ters = Object.keys(RT.territorios).filter(temTerr).sort((a, b) => nomeDe(a).localeCompare(nomeDe(b), 'pt-BR'));
+    const kmq = id => { const t = geo().terr.find(x => x.id === id); return t ? t.area * RT.km_por_px * RT.km_por_px : 0; };
     return `
-      <button class="rt-btn rt-btn-pri" onclick="RTRotas.iniciarDesenho()">➕ Desenhar trecho</button>
-      <div class="rt-dica">Clique no local de partida, depois clique no mapa para marcar as curvas do caminho (seguindo a estrada/trilha da imagem) e por fim clique no local de chegada. <b>Esc</b> cancela, <b>Backspace</b> desfaz o último ponto. Clique numa linha do mapa para editá-la.</div>
-      <label class="rt-check"><input type="checkbox" ${rtMostrarRede ? 'checked' : ''} onchange="RTRotas.mostrarRede(this.checked)"> Mostrar a rede no mapa (só nesta aba)</label>
+      <div class="rt-row rt-wrap rt-mostrar">Mostrar:
+        <label><input type="checkbox" ${rtVer_.trechos ? 'checked' : ''} onchange="RTRotas.mostrar('trechos',this.checked)"> trechos</label>
+        <label><input type="checkbox" ${rtVer_.territorios ? 'checked' : ''} onchange="RTRotas.mostrar('territorios',this.checked)"> territórios</label>
+        <label><input type="checkbox" ${rtVer_.terrenos ? 'checked' : ''} onchange="RTRotas.mostrar('terrenos',this.checked)"> terrenos</label>
+      </div>
+
+      <div class="rt-sub">Territórios</div>
+      <div class="rt-dica">A área que pertence a um local. A viagem termina ao <b>entrar</b> no território do destino e começa na <b>saída</b> do território de partida. O terreno padrão vale para tudo o que se anda dentro dele (a não ser que haja um terreno pintado por cima).</div>
+      <select id="rtTerLocal" onchange="RTRotas.selTerritorio(this.value)">${opcoesLocais(rtTerSel)}</select>
+      ${htmlTerForm()}
+      ${ters.length ? `<ul class="rt-lista">${ters.map(id => { const t = RT.territorios[id]; return `<li${rtTerSel === id ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${t.caminho ? esc(camDe(t.caminho).label) : 'terreno do trecho'} · ${t.pts.length} vértices · ≈ ${Math.round(kmq(id))} km²</small></div><button onclick="RTRotas.selTerritorio('${esc(id)}')" title="Editar">✏️</button></li>`; }).join('')}</ul>` : ''}
+
+      <div class="rt-sub">Terrenos pintados</div>
+      <div class="rt-dica">Áreas de terreno desenhadas por cima de qualquer território (ex.: a parte nevada da Rota 4). Quando um trecho passa por cima, aquele pedaço usa este terreno. Se duas áreas se sobrepõem, vale a pintada por último.</div>
+      <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).filter(k => k !== 'agua').map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
+        <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'pat'})">🎨 Pintar área</button></div>
+      ${(RT.terrenos || []).length ? `<ul class="rt-lista">${RT.terrenos.map(p => { const c = camDe(p.caminho), ed = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id; return `<li${ed ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${c.cor}"></span><div class="rt-li-txt"><b>${esc(c.label)}</b><small>${p.pts.length} vértices${ed ? ' · ajustando' : ''}</small></div>
+        <button onclick="RTRotas.editarVertices(${ed ? 'null' : `{tipo:'pat',id:'${esc(p.id)}'}`})" title="Ajustar vértices">${ed ? '✓' : '✋'}</button>
+        <button onclick="RTRotas.apagarTerreno('${esc(p.id)}')" title="Excluir">🗑</button></li>`; }).join('')}</ul>` : ''}
+
       <div class="rt-sub">Trechos (${lista.length})</div>
+      <button class="rt-btn rt-btn-pri" onclick="RTRotas.iniciarDesenho()">➕ Desenhar trecho</button>
+      <div class="rt-dica">Clique no local de partida, depois no mapa para marcar as curvas do caminho e por fim no local de chegada. <b>Esc</b> cancela, <b>Backspace</b> desfaz o último ponto. Clique numa linha do mapa para editá-la.</div>
       ${lista.length ? `<ul class="rt-lista">${lista.map(t => {
-        const cam = RT_CAMINHOS[t.caminho] || RT_CAMINHOS.estrada;
+        const cam = camDe(t.caminho);
         return `<li>
           <span class="rt-dot" style="background:${t.status === 'fechada' ? '#d63031' : cam.cor}"></span>
           <div class="rt-li-txt"><b>${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))}</b>
@@ -649,11 +990,27 @@
           <button onclick="RTRotas.editarTrecho('${esc(t.id)}')" title="Editar">✏️</button>
         </li>`;
       }).join('')}</ul>` : '<div class="rt-dica">Nenhum trecho ainda.</div>'}
+
       <div class="rt-sub">Regras de locais</div>
-      <div class="rt-dica">Para lugares com regra própria, ex.: <i>Rush Cave — labirinto: +0,5 a 3 h, requer Flash, sem pouso de Flying Táxi</i>. Tempo extra e requisito valem quando o local é atravessado no meio da viagem.</div>
+      <div class="rt-dica">Ex.: <i>Rush Cave — labirinto: +0,5 a 3 h, requer Flash, sem pouso de Flying Táxi</i>. Tempo extra e requisito valem quando o caminho atravessa o local (pelo pin ou pelo território).</div>
       <select id="rtRegraLocal" onchange="RTRotas.carregarRegra(this.value)">${opcoesLocais('')}</select>
       <div id="rtRegraForm"></div>
       ${regras.length ? `<ul class="rt-lista">${regras.map(id => { const g = RT.locais[id]; return `<li><span class="rt-dot" style="background:#6a4c93"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${resumoRegra(g)}</small></div><button onclick="RTRotas.carregarRegra('${esc(id)}', true)" title="Editar">✏️</button></li>`; }).join('')}</ul>` : ''}`;
+  }
+  function htmlTerForm() {
+    const id = rtTerSel;
+    if (!id || !loc(id)) return '';
+    const t = RT.territorios[id], tem = temTerr(id), ed = rtVert && rtVert.tipo === 'terr' && rtVert.id === id;
+    return `<div class="rt-terform">
+      ${tem ? `<label class="rt-lbl">Terreno padrão do território</label>
+        <select onchange="RTRotas.setTerCam('${esc(id)}',this.value)"><option value="">— usar o tipo de cada trecho —</option>${Object.keys(RT_CAMINHOS).filter(k => k !== 'agua').map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
+        <div class="rt-row rt-wrap">
+          <button class="rt-btn${ed ? ' rt-btn-on' : ''}" onclick="RTRotas.editarVertices(${ed ? 'null' : `{tipo:'terr',id:'${esc(id)}'}`})">${ed ? '✓ Concluir ajuste' : '✋ Ajustar vértices'}</button>
+          <button class="rt-btn" onclick="RTRotas.desenharPoli({tipo:'terr',id:'${esc(id)}'})">✏️ Redesenhar</button>
+          <button class="rt-btn rt-btn-del" onclick="RTRotas.apagarTerritorio('${esc(id)}')">🗑 Excluir</button>
+        </div>`
+      : `<button class="rt-btn rt-btn-pri" onclick="RTRotas.desenharPoli({tipo:'terr',id:'${esc(id)}'})">✏️ Desenhar território de ${esc(nomeDe(id))}</button>`}
+    </div>`;
   }
   function resumoRegra(g) {
     const r = [];
@@ -685,8 +1042,7 @@
     let mn = Math.max(0, num($('rtRgMin').value)), mx = Math.max(0, num($('rtRgMax').value));
     if (mx < mn) { const x = mn; mn = mx; mx = x; }
     const g = { extra_min: mn, extra_max: mx, requisito: $('rtRgReq').value, nota: $('rtRgNota').value.trim(), sem_pouso: $('rtRgPouso').checked };
-    if (!mn && !mx && !g.requisito && !g.nota && !g.sem_pouso) delete RT.locais[id];
-    else RT.locais[id] = g;
+    if (!mn && !mx && !g.requisito && !g.nota && !g.sem_pouso) delete RT.locais[id]; else RT.locais[id] = g;
     salvar(); desenharPainel(); toast('Regra salva para ' + nomeDe(id));
   }
   function apagarRegra(id) { delete RT.locais[id]; salvar(); desenharPainel(); }
@@ -702,14 +1058,14 @@
       <select id="rtCalT">${RT.trechos.map(t => `<option value="${esc(t.id)}">${esc(nomeDe(t.a))} ↔ ${esc(nomeDe(t.b))} (${fmtKm(kmMedido(t))})</option>`).join('') || '<option value="">— desenhe um trecho primeiro —</option>'}</select>
       <div class="rt-row"><span>mede</span><input id="rtCalKm" type="number" step="0.5" min="0" style="max-width:90px"><span>km</span><button class="rt-btn" onclick="RTRotas.calibrar()">Calibrar</button></div>
 
-      <div class="rt-sub">Tipos de caminho × transporte</div>
+      <div class="rt-sub">Terrenos × transporte</div>
       <table class="rt-tab"><tr><th></th>${RT_TRANSPORTES.filter(t => !t.linhaReta).map(t => `<th title="${esc(t.label)}">${t.ico}</th>`).join('')}</tr>
       ${Object.keys(RT_CAMINHOS).map(k => { const c = RT_CAMINHOS[k]; return `<tr><td><span class="rt-dot" style="background:${c.cor}"></span>${esc(c.label)}</td>${RT_TRANSPORTES.filter(t => !t.linhaReta).map(t => `<td>${c.fixo ? c.fixo.vel : (c.mult[t.id] == null ? '<span style="color:#d63031">✕</span>' : Math.round(t.vel * c.mult[t.id]))}</td>`).join('')}</tr>`; }).join('')}
       </table>
-      <div class="rt-dica">Velocidade efetiva em km/h (✕ = proibido). ✈️ Flying Táxi: ${RT_TRANSPORTES.find(t => t.linhaReta).vel} km/h em linha reta, só entre locais com pouso. Esses valores são só uma proposta para o teste.</div>
+      <div class="rt-dica">Velocidade efetiva em km/h (✕ = proibido). ✈️ Flying Táxi: ${trDe('voo').vel} km/h em linha reta, só entre locais com pouso. Esses valores são só uma proposta para o teste.</div>
 
       <div class="rt-sub">Rascunho automático</div>
-      <div class="rt-dica">Cria trechos retos entre cada local e os vizinhos da sua <b>rosa dos ventos</b> (fichas atuais) e usa os km do campo <b>rotas</b> quando existir. Depois é só ajustar o traçado e o tipo de caminho.</div>
+      <div class="rt-dica">Cria trechos retos entre cada local e os vizinhos da sua <b>rosa dos ventos</b> (fichas atuais) e usa os km do campo <b>rotas</b> quando existir.</div>
       <button class="rt-btn" onclick="RTRotas.gerarRascunho()">🪄 Gerar rascunho pela rosa dos ventos</button>
 
       <div class="rt-sub">Dados do teste</div>
@@ -719,13 +1075,13 @@
         <label class="rt-btn">⬆️ Importar<input type="file" accept="application/json,.json" style="display:none" onchange="RTRotas.importar(this.files[0])"></label>
         <button class="rt-btn rt-btn-del" onclick="RTRotas.limpar()">🗑 Limpar tudo</button>
       </div>
-      <div class="rt-dica">A rede fica salva só neste navegador. Exporte o JSON para guardar ou enviar para outra pessoa.</div>`;
+      <div class="rt-dica">A rede (trechos, territórios, terrenos e regras) fica salva só neste navegador. Exporte o JSON para guardar ou enviar para outra pessoa.</div>`;
   }
   function salvarEscala() { const v = num($('rtEscala').value); if (v > 0) { RT.km_por_px = v / 100; salvar(); desenharPainel(); toast('Escala atualizada'); } }
   function calibrar() {
     const t = RT.trechos.find(x => x.id === $('rtCalT').value), km = num($('rtCalKm').value);
     if (!t || !(km > 0)) return toast('Escolha um trecho e informe os km');
-    const l = linhaDo(t); const p = l ? compPx(l) : 0;
+    const l = linhaDo(t), p = l ? compPx(l) : 0;
     if (!(p > 0)) return;
     RT.km_por_px = km / p; salvar(); desenharPainel(); toast('Escala calibrada: ' + (RT.km_por_px * 100).toFixed(1).replace('.', ',') + ' km por 100 px');
   }
@@ -768,23 +1124,78 @@
       RT = Object.assign(vazio(), d); salvar(); desenharPainel(); toast('Rede importada: ' + RT.trechos.length + ' trechos');
     }).catch(() => toast('Arquivo inválido'));
   }
-  function limpar() { if (!confirm('Apagar toda a rede de teste deste navegador?')) return; RT = vazio(); rtOpcoes = null; salvar(); desenharPainel(); }
+  function limpar() { if (!confirm('Apagar toda a rede de teste deste navegador?')) return; RT = vazio(); rtOpcoes = null; rtVert = null; salvar(); desenharPainel(); }
+
+  // ── Territórios e terrenos (polígonos) ───────────────────────────────────
+  function desenharPoli(alvo) {
+    if (alvo.tipo === 'pat' && !alvo.id) alvo.caminho = rtPatCam;
+    rtVert = null;
+    rtDraw = { modo: 'poli', alvo, pts: [], mouse: null };
+    barra(); rtRender();
+    if (window.matchMedia('(max-width:768px)').matches) abrirPainel(false);
+  }
+  function concluirPoli() {
+    const d = rtDraw;
+    if (!d || d.modo !== 'poli') return;
+    if (d.pts.length < 3) return toast('Marque pelo menos 3 cantos');
+    cancelarDesenho();
+    if (d.alvo.tipo === 'terr') {
+      const ant = RT.territorios[d.alvo.id] || {};
+      RT.territorios[d.alvo.id] = { pts: d.pts, caminho: ant.caminho || '' };
+      rtTerSel = d.alvo.id;
+      toast('Território de ' + nomeDe(d.alvo.id) + ' salvo');
+    } else {
+      RT.terrenos = RT.terrenos || [];
+      RT.terrenos.push({ id: novoId('p'), caminho: d.alvo.caminho, pts: d.pts });
+      toast('Área de ' + camDe(d.alvo.caminho).label + ' pintada');
+    }
+    salvar();
+    if (!painelAberto()) abrirPainel(true);
+    if (rtAba !== 'rede') trocarAba('rede'); else desenharPainel();
+    depoisDeMudarRede();
+  }
+  function editarVertices(alvo) { rtVert = alvo && polAlvo(alvo) ? alvo : null; barra(); desenharPainel(); rtRender(); }
+  function apagarTerritorio(id) {
+    if (!confirm('Excluir o território de ' + nomeDe(id) + '?')) return;
+    delete RT.territorios[id]; if (rtVert && rtVert.id === id) rtVert = null;
+    salvar(); desenharPainel(); depoisDeMudarRede();
+  }
+  function apagarTerreno(id) {
+    if (!confirm('Excluir esta área de terreno?')) return;
+    RT.terrenos = (RT.terrenos || []).filter(p => p.id !== id); if (rtVert && rtVert.id === id) rtVert = null;
+    salvar(); desenharPainel(); depoisDeMudarRede();
+  }
 
   // ── Desenho de trechos ────────────────────────────────────────────────────
   function iniciarDesenho(editId) {
     const t = editId ? RT.trechos.find(x => x.id === editId) : null;
-    rtDraw = { a: t ? t.a : null, pts: [], editId: editId || null, bFixo: t ? t.b : null, mouse: null };
+    rtVert = null;
+    rtDraw = { modo: 'trecho', a: t ? t.a : null, pts: [], editId: editId || null, bFixo: t ? t.b : null, mouse: null };
     document.body.classList.add('rt-desenhando');
     barra(); rtRender();
     if (window.matchMedia('(max-width:768px)').matches) abrirPainel(false);
   }
   function barra() {
     const b = $('rtDrawBar'); if (!b) return;
-    if (!rtDraw) { b.style.display = 'none'; return; }
+    let txt = '', bts = '';
+    if (rtDraw && rtDraw.modo === 'trecho') {
+      txt = '✏️ ' + (!rtDraw.a ? '1/2 · Clique no <b>local de partida</b>'
+        : `2/2 · Saindo de <b>${esc(nomeDe(rtDraw.a))}</b>: clique no mapa para marcar as curvas e depois no <b>local de chegada</b>${rtDraw.bFixo ? ` (<b>${esc(nomeDe(rtDraw.bFixo))}</b>)` : ''} · ${rtDraw.pts.length} ponto(s)`);
+      bts = (rtDraw.pts.length ? '<button onclick="RTRotas.desfazer()">↶ Desfazer</button>' : '') + '<button onclick="RTRotas.cancelarDesenho()">Cancelar</button>';
+    } else if (rtDraw && rtDraw.modo === 'poli') {
+      const oq = rtDraw.alvo.tipo === 'terr' ? 'território de <b>' + esc(nomeDe(rtDraw.alvo.id)) + '</b>' : 'área de <b>' + esc(camDe(rtDraw.alvo.caminho).label) + '</b>';
+      txt = `🖊️ Desenhando ${oq}: clique nos cantos (gruda nas bordas vizinhas)${rtDraw.pts.length >= 3 ? '; clique no 1º ponto ou em Concluir para fechar' : ''} · ${rtDraw.pts.length} ponto(s)`;
+      bts = (rtDraw.pts.length ? '<button onclick="RTRotas.desfazer()">↶ Desfazer</button>' : '') + (rtDraw.pts.length >= 3 ? '<button class="rt-bar-ok" onclick="RTRotas.concluirPoli()">✓ Concluir</button>' : '') + '<button onclick="RTRotas.cancelarDesenho()">Cancelar</button>';
+    } else if (rtVert) {
+      txt = '✋ Ajustando vértices: arraste os pontos, puxe os pontos menores para criar novos, duplo clique remove';
+      bts = '<button class="rt-bar-ok" onclick="RTRotas.editarVertices(null)">✓ Concluir</button>';
+    } else if (rtMarcar) {
+      txt = `📍 Clique no mapa para marcar a <b>${rtMarcar === 'o' ? 'partida' : 'chegada'}</b> (ou num pin para usar o local)`;
+      bts = '<button onclick="RTRotas.marcar(null)">Cancelar</button>';
+    }
+    if (!txt) { b.style.display = 'none'; return; }
     b.style.display = 'flex';
-    const passo = !rtDraw.a ? '1/2 · Clique no <b>local de partida</b>'
-      : `2/2 · Saindo de <b>${esc(nomeDe(rtDraw.a))}</b>: clique no mapa para marcar as curvas e depois no <b>local de chegada</b>${rtDraw.bFixo ? ` (<b>${esc(nomeDe(rtDraw.bFixo))}</b>)` : ''} · ${rtDraw.pts.length} ponto(s)`;
-    b.innerHTML = `<span>✏️ ${passo}</span>${rtDraw.pts.length ? '<button onclick="RTRotas.desfazer()">↶ Desfazer</button>' : ''}<button onclick="RTRotas.cancelarDesenho()">Cancelar</button>`;
+    b.innerHTML = `<span>${txt}</span>${bts}`;
   }
   function cancelarDesenho() { rtDraw = null; document.body.classList.remove('rt-desenhando'); barra(); rtRender(); }
   function desfazer() { if (rtDraw && rtDraw.pts.length) { rtDraw.pts.pop(); barra(); rtRender(); } }
@@ -809,19 +1220,31 @@
     const img = $('mapaImg'); if (!img) return null;
     const r = img.getBoundingClientRect();
     const cl = v => Math.min(100, Math.max(0, v));
-    return [+cl((clientX - r.left) / r.width * 100).toFixed(2), +cl((clientY - r.top) / r.height * 100).toFixed(2)];
+    return [+cl((clientX - r.left) / r.width * 100).toFixed(3), +cl((clientY - r.top) / r.height * 100).toFixed(3)];
+  }
+
+  // ── Marcar partida/chegada no mapa ───────────────────────────────────────
+  function marcar(lado) { rtMarcar = lado; barra(); desenharPainel(); }
+  function definirPonto(lado, p) {
+    rtPonto[lado] = p;
+    if (lado === 'o') rtOrig = '__o'; else rtDest = '__d';
+    rtMarcar = null; barra(); desenharPainel(); rtRender();
   }
 
   // ── Modal do trecho ───────────────────────────────────────────────────────
   function editarTrecho(id, novo) {
     const t = RT.trechos.find(x => x.id === id); if (!t) return;
     const m = $('rtModal');
+    const ps = pecasTrecho(t).filter(x => x.km >= 0.05);
+    const composicao = ps.length > 1 || (ps[0] && (ps[0].terr || ps[0].caminho !== t.caminho))
+      ? `<div class="rt-dica"><b>Composição pelo mapa:</b> ${ps.map(x => `<span class="rt-cam" style="background:${camDe(x.caminho).cor}">${esc(camDe(x.caminho).label)}</span> ${fmtKm(x.km)}${x.terr ? ' em ' + esc(nomeDe(x.terr)) : ''}`).join(' · ')}</div>` : '';
     m.innerHTML = `<div class="rt-modal">
       <div class="rt-head"><div class="rt-tit">${novo ? 'Novo trecho' : 'Trecho'}</div><button class="rt-x" onclick="RTRotas.fecharModal()">✕</button></div>
       <div class="rt-body">
         <div class="rt-modal-od"><b>${esc(nomeDe(t.a))}</b> <span id="rtMdSeta">${t.mao_unica ? '→' : '↔'}</span> <b>${esc(nomeDe(t.b))}</b></div>
         <div class="rt-dica">Traçado medido: <b>${fmtKm(kmMedido(t))}</b> (${(t.pts || []).length} ponto(s) intermediários) · direção: ${direcao(t.a, t.b)}</div>
-        <label class="rt-lbl">Tipo de caminho</label>
+        ${composicao}
+        <label class="rt-lbl">Tipo de caminho <small>(vale onde não há território com terreno nem área pintada)</small></label>
         <select id="rtMdCam">${Object.keys(RT_CAMINHOS).map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
         <div class="rt-grid2">
           <div><label class="rt-lbl">Situação</label>
@@ -844,17 +1267,17 @@
     m.classList.add('open');
   }
   function fecharModal() { $('rtModal').classList.remove('open'); }
-  function depoisDeMudarRede() { if (rtAba === 'viagem') atualizarResultado(); else if (rtAba === 'rede') desenharPainel(); rtRender(); }
+  function depoisDeMudarRede() { if (rtAba === 'viagem') atualizarResultado(); rtRender(); }
   function salvarTrecho(id) {
     const t = RT.trechos.find(x => x.id === id); if (!t) return;
     t.caminho = $('rtMdCam').value; t.status = $('rtMdStatus').value; t.requisito = $('rtMdReq').value;
     t.mao_unica = $('rtMdMao').checked; t.km_manual = Math.max(0, num($('rtMdKm').value)); t.nota = $('rtMdNota').value.trim();
     t.rascunho = false;
-    salvar(); fecharModal(); depoisDeMudarRede();
+    salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
   function apagarTrecho(id) {
     if (!confirm('Excluir este trecho?')) return;
-    RT.trechos = RT.trechos.filter(t => t.id !== id); salvar(); fecharModal(); depoisDeMudarRede();
+    RT.trechos = RT.trechos.filter(t => t.id !== id); salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
   function redesenhar(id) { fecharModal(); iniciarDesenho(id); }
   function inverterTrecho(id) {
@@ -862,7 +1285,7 @@
     const a = t.a; t.a = t.b; t.b = a; t.pts = (t.pts || []).slice().reverse(); salvar(); editarTrecho(id);
   }
 
-  // ── Popup do local: conexões da rede + regras ─────────────────────────────
+  // ── Popup do local: conexões + território + regras ───────────────────────
   function enriquecerPopup(id) {
     const old = $('rtPopupBox'); if (old) old.remove();
     const btns = $('mapaRotaBtnPartir'); if (!btns) return;
@@ -873,15 +1296,16 @@
       if (t.a === id) { outro = t.b; sentido = t.mao_unica ? ' (só ida)' : ''; }
       else if (t.b === id) { outro = t.a; sentido = t.mao_unica ? ' (só volta)' : ''; }
       if (!outro) return;
-      const cam = RT_CAMINHOS[t.caminho] || RT_CAMINHOS.estrada;
+      const cam = camDe(t.caminho);
       viz.push(`<li><span class="rt-dir">${direcao(id, outro)}</span> <a href="#" onclick="event.preventDefault();abrirMapaPopup('${esc(outro)}')">${esc(nomeDe(outro))}</a> <small>${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · fechada' : ''}${sentido}</small></li>`);
     });
-    const g = RT.locais[id];
-    if (!viz.length && !g) return;
+    const g = RT.locais[id], ter = temTerr(id) ? RT.territorios[id] : null;
+    if (!viz.length && !g && !ter) return;
     const box = document.createElement('div');
     box.id = 'rtPopupBox';
     box.className = 'mapa-ficha-section';
     box.innerHTML = `<div class="rt-pop-tit">🛤️ Conexões <span class="rt-badge">TESTE</span></div>
+      ${ter ? `<div class="rt-pop-ter">▣ Território desenhado${ter.caminho ? ' · terreno ' + esc(camDe(ter.caminho).label) : ''}</div>` : ''}
       ${g ? `<div class="rt-pop-regra">${resumoRegra(g)}</div>` : ''}
       ${viz.length ? `<ul class="rt-pop-lista">${viz.join('')}</ul>` : ''}`;
     ancora.parentElement.insertBefore(box, ancora);
@@ -906,47 +1330,63 @@
     wrap.addEventListener('mousedown', e => { down = [e.clientX, e.clientY]; }, true);
     wrap.addEventListener('touchstart', e => { if (e.touches[0]) down = [e.touches[0].clientX, e.touches[0].clientY]; }, { capture: true, passive: true });
     wrap.addEventListener('click', e => {
-      // Um botão que se redesenha no próprio clique (ex.: "Desfazer") já saiu da página
-      // quando o clique chega aqui; sem esta checagem ele virava um ponto novo no mapa.
+      // Botão que se redesenha no próprio clique (ex.: "Desfazer") já saiu da página quando
+      // o clique chega aqui; sem esta checagem ele virava um ponto novo no mapa.
       if (!e.target.isConnected) return;
       const moveu = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6;
+      const naImagem = e.target.closest('#mapaCanvas') && !e.target.closest('.mapa-pin');
       if (rtDraw) {
-        if (moveu || !rtDraw.a) return;
-        // só cliques na própria imagem do mapa (ou nas linhas desenhadas por cima) viram ponto
-        if (!e.target.closest('#mapaCanvas') || e.target.closest('.mapa-pin')) return;
-        const p = pontoDoClique(e.clientX, e.clientY);
-        if (p) { rtDraw.pts.push(p); barra(); rtRender(); }
+        if (moveu || !naImagem) return;
+        if (rtDraw.modo === 'trecho') {
+          if (!rtDraw.a) return;
+          const p = pontoDoClique(e.clientX, e.clientY);
+          if (p) { rtDraw.pts.push(p); barra(); rtRender(); }
+        } else {
+          const p0 = rtDraw.pts[0];
+          if (p0 && rtDraw.pts.length >= 3) {
+            const img = $('mapaImg').getBoundingClientRect();
+            if (Math.hypot(img.left + p0[0] / 100 * img.width - e.clientX, img.top + p0[1] / 100 * img.height - e.clientY) < RT_IMA_PX + 2) { concluirPoli(); return; }
+          }
+          const p = ima(e.clientX, e.clientY) || pontoDoClique(e.clientX, e.clientY);
+          if (p) { rtDraw.pts.push(p); barra(); rtRender(); }
+        }
         return;
       }
+      if (rtMarcar && naImagem && !moveu) { definirPonto(rtMarcar, pontoDoClique(e.clientX, e.clientY)); return; }
       const g = e.target.closest && e.target.closest('.rt-trecho.rt-clicavel');
       if (g && !moveu) editarTrecho(g.dataset.id);
     });
     wrap.addEventListener('mousemove', e => {
-      if (!rtDraw || !rtDraw.a) return;
-      rtDraw.mouse = e.target.closest && e.target.closest('#mapaCanvas') ? pontoDoClique(e.clientX, e.clientY) : null;
+      if (!rtDraw || (rtDraw.modo === 'trecho' && !rtDraw.a)) return;
+      const noMapa = e.target.closest && e.target.closest('#mapaCanvas');
+      rtDraw.mouse = !noMapa ? null : rtDraw.modo === 'poli' ? (ima(e.clientX, e.clientY) || pontoDoClique(e.clientX, e.clientY)) : pontoDoClique(e.clientX, e.clientY);
       rtRender();
     });
     document.addEventListener('keydown', e => {
-      if (!rtDraw) { if (e.key === 'Escape') fecharModal(); return; }
+      if (!rtDraw) { if (e.key === 'Escape') { fecharModal(); if (rtMarcar) marcar(null); if (rtVert) editarVertices(null); } return; }
       if (e.key === 'Escape') cancelarDesenho();
+      else if (e.key === 'Enter' && rtDraw.modo === 'poli') concluirPoli();
       else if (e.key === 'Backspace' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); desfazer(); }
     });
     rtRender();
   }
 
-  // renderMapaPins: depois de desenhar os pins, liga o módulo e redesenha as linhas
   const renderOrig = window.renderMapaPins;
   window.renderMapaPins = function () { renderOrig.apply(this, arguments); iniciar(); rtRender(); };
 
-  // abrirMapaPopup: durante o desenho, clique no pin escolhe a ponta do trecho
+  // abrirMapaPopup: durante o desenho de trecho escolhe a ponta; ao marcar, usa o local
   const popupOrig = window.abrirMapaPopup;
   window.abrirMapaPopup = function (id) {
-    if (rtDraw) { cliquePin(id); return; }
+    if (rtDraw && rtDraw.modo === 'trecho') { cliquePin(id); return; }
+    if (rtDraw) return;
+    if (rtMarcar) {
+      if (rtMarcar === 'o') rtOrig = id; else rtDest = id;
+      rtMarcar = null; barra(); desenharPainel(); rtRender(); return;
+    }
     popupOrig.apply(this, arguments);
     enriquecerPopup(id);
   };
 
-  // "Partir daqui" / "Ir até aqui" do popup passam a usar o painel novo
   window.mapaRotaDefinir = function (tipo) {
     const l = typeof _mapaLocalAtual !== 'undefined' ? _mapaLocalAtual : null;
     if (!l) return;
@@ -956,14 +1396,23 @@
     abrirPainel(true); trocarAba('viagem');
   };
 
-  // API usada pelos onclick do painel
   window.RTRotas = {
     abrirPainel, trocarAba, iniciarDesenho, cancelarDesenho, desfazer, editarTrecho, fecharModal, salvarTrecho,
     apagarTrecho, redesenhar, inverterTrecho, carregarRegra, salvarRegra, apagarRegra, salvarEscala, calibrar,
-    gerarRascunho, exportar, copiar, importar, limpar,
-    mostrarRede(v) { rtMostrarRede = !!v; rtRender(); },
-    setOD(q, v) { if (q === 'o') rtOrig = v; else rtDest = v; atualizarResultado(); },
-    trocarOD() { const x = rtOrig; rtOrig = rtDest; rtDest = x; desenharPainel(); rtRender(); },
+    gerarRascunho, exportar, copiar, importar, limpar, desenharPoli, concluirPoli, editarVertices,
+    apagarTerritorio, apagarTerreno, marcar,
+    mostrar(k, v) { rtVer_[k] = !!v; rtRender(); },
+    selTerritorio(id) { rtTerSel = id; if (rtVert && rtVert.tipo === 'terr' && rtVert.id !== id) rtVert = null; barra(); desenharPainel(); rtRender(); },
+    setTerCam(id, v) { if (RT.territorios[id]) { RT.territorios[id].caminho = v; salvar(); desenharPainel(); depoisDeMudarRede(); } },
+    setPatCam(v) { rtPatCam = v; },
+    setOD(q, v) { if (q === 'o') rtOrig = v; else rtDest = v; desenharPainel(); rtRender(); },
+    trocarOD() {
+      const x = rtOrig; rtOrig = rtDest; rtDest = x;
+      const p = rtPonto.o; rtPonto.o = rtPonto.d; rtPonto.d = p;
+      if (rtOrig === '__d') rtOrig = '__o';
+      if (rtDest === '__o') rtDest = '__d';
+      desenharPainel(); rtRender();
+    },
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     toggleReq(q) { if (rtReqs.has(q)) rtReqs.delete(q); else rtReqs.add(q); desenharPainel(); rtRender(); },
     escolherOpcao(ch) {
@@ -971,7 +1420,6 @@
       const el = $('rtRes'); if (el) { const top = $('rtBody').scrollTop; el.innerHTML = htmlResultado(); $('rtBody').scrollTop = top; }
       rtRender();
     },
-    // para testes/depuração no console
-    _estado: () => RT, _opcoes: calcularOpcoes,
+    _estado: () => RT, _opcoes: calcularOpcoes, _ponto: (lado, p) => definirPonto(lado, p),
   };
 })();
