@@ -62,7 +62,20 @@
     { id: 'montaria', label: 'Pokémon (montaria)', vel: 40, ico: '🐾' },
     { id: 'voo',      label: 'Flying Táxi',        vel: 80, ico: '✈️', linhaReta: true },
   ];
-  const trDe = id => RT_TRANSPORTES.find(t => t.id === id) || RT_TRANSPORTES[0];
+  // Transportes com Pokémon do Time: a velocidade vem do Pokémon escolhido (tabela de capacidades)
+  function trDe(id) {
+    if (id === 'ride') { const p = rtPk.ride; return p ? { id: 'ride', base: 'montaria', label: 'Ride · ' + p.rotulo, vel: p.vel } : Object.assign({}, RT_TRANSPORTES.find(t => t.id === 'montaria'), { id: 'ride', base: 'montaria' }); }
+    if (id === 'fly') { const p = rtPk.fly; return { id: 'fly', label: p ? 'Fly · ' + p.rotulo : 'Fly', vel: p ? p.vel : 80, linhaReta: true }; }
+    return RT_TRANSPORTES.find(t => t.id === id) || RT_TRANSPORTES[0];
+  }
+  // Pokémon escolhido por modo (só do Time Principal): { nome, apelido, rotulo, vel }
+  const rtPk = { ride: null, surf: null, fly: null, escalada: null };
+  const MODOS_PK = [
+    { id: 'ride', label: 'Ride', dica: 'em terra, no lugar da montaria' },
+    { id: 'surf', label: 'Surf', dica: 'no mar, no lugar da balsa; libera trechos que pedem Surf' },
+    { id: 'fly', label: 'Fly', dica: 'voo em linha reta entre locais com pouso' },
+    { id: 'escalada', label: 'Escalada', dica: 'em montanha; libera trechos que pedem Escalada' },
+  ];
 
   // Tipos de caminho/terreno: multiplicador de velocidade por transporte (null = proibido).
   // "fixo" = feito num meio próprio, seja qual for o transporte (ex.: balsa).
@@ -340,9 +353,12 @@
   function velPeca(x, tr) {
     if (x.voo) return tr.vel;
     const cam = camDe(x.caminho);
-    if (cam.fixo) return cam.fixo.vel;
-    const m = cam.mult[tr.id];
-    return m == null ? null : tr.vel * m;
+    if (cam.fixo) return x.caminho === 'agua' && rtPk.surf ? rtPk.surf.vel : cam.fixo.vel;
+    const m = cam.mult[tr.base || tr.id];
+    let v = m == null ? null : tr.vel * m;
+    // Pokémon de escalada leva o grupo montanha acima (qualquer que seja o transporte em terra)
+    if (x.caminho === 'montanha' && rtPk.escalada) v = Math.max(v || 0, rtPk.escalada.vel);
+    return v;
   }
 
   // ══ MOTOR DE CÁLCULO ═══════════════════════════════════════════════════════
@@ -515,7 +531,7 @@
     const { orig, dest } = ctx;
     const pecas = [];
     passos.forEach((p, i) => {
-      if (p.voo) { const a = px(posLocal(p.de)), b = px(posLocal(p.ate)); pecas.push({ voo: true, a, b, pts: [a, b], px: Math.hypot(b[0] - a[0], b[1] - a[1]), km: p.km, terr: null, caminho: 'voo', passo: i, tr: 'voo' }); }
+      if (p.voo) { const a = px(posLocal(p.de)), b = px(posLocal(p.ate)); pecas.push({ voo: true, a, b, pts: [a, b], px: Math.hypot(b[0] - a[0], b[1] - a[1]), km: p.km, terr: null, caminho: 'voo', passo: i, tr: p.tr || 'voo' }); }
       else p.pecas.forEach(x => pecas.push(Object.assign({}, x, { passo: i, tr: p.tr })));
     });
     // chegada: ao ENTRAR no território do destino · partida: ao SAIR do território de origem
@@ -594,7 +610,7 @@
     if (!orig || !dest || orig === dest) return null;
     if (jaNoDestino(orig, dest)) return { ok: [], bloq: [], jaLa: true };
     const ctx = { orig, dest }, virt = virtDe(orig, dest);
-    if (transpId === 'voo') return opcoesVoo(orig, dest, reqs, virt);
+    if (trDe(transpId).linhaReta) return opcoesVoo(orig, dest, reqs, virt, transpId);
     const adj = grafo(transpId, virt);
     const okE = e => !bloqAresta(e, reqs).length, okN = id => !bloqNo(id, reqs).length;
     const escolhe = (lista, ja, max) => {
@@ -629,8 +645,8 @@
   }
 
   // Voo: linha reta entre locais com pouso; partida/chegada sem pouso → perna a pé.
-  function opcoesVoo(orig, dest, reqs, virt) {
-    const tr = trDe('voo'), adjPe = grafo('pe', virt);
+  function opcoesVoo(orig, dest, reqs, virt, tid) {
+    const tr = trDe(tid || 'voo'), adjPe = grafo('pe', virt);
     const okE = e => !bloqAresta(e, reqs).length, okN = id => !bloqNo(id, reqs).length;
     const pousos = locais().map(l => l.id).filter(id => !semPouso(id));
     let ini = [], fim = [], a = orig, b = dest;
@@ -647,7 +663,7 @@
       fim = caminhoAte(prev, dest, b).reverse().map(p => Object.assign({}, p, { de: p.ate, ate: p.de, pecas: inverterPecas(p.pecas) }));
     }
     const passos = ini.slice();
-    if (a !== b) { const km = kmLinhaReta(a, b); passos.push({ de: a, ate: b, voo: true, km, horas: km / tr.vel, tr: 'voo', chave: 'voo:' + a + '>' + b }); }
+    if (a !== b) { const km = kmLinhaReta(a, b); passos.push({ de: a, ate: b, voo: true, km, horas: km / tr.vel, tr: tr.id, chave: 'voo:' + a + '>' + b }); }
     passos.push(...fim);
     const o = opcao(passos, reqs, { orig, dest }, {
       avisoVoo: [semPouso(orig) ? `${nomeDe(orig)} não tem pouso: a pé até ${nomeDe(a)}` : '', semPouso(dest) ? `${nomeDe(dest)} não tem pouso: voo até ${nomeDe(b)} e o resto a pé` : ''].filter(Boolean),
@@ -994,9 +1010,125 @@
     b.scrollTop = top;
   }
 
+
+  // ── Personagem e Pokémon do Time (ficha) ────────────────────────────────────
+  // Lê a ficha pelo mesmo endpoint do Fichário (só leitura) e cruza o TIME PRINCIPAL com a
+  // tabela de capacidades (provisória, em Ajustes; no futuro virá da National Dex).
+  let rtFichas = null;        // índice das fichas visíveis (do player logado; staff vê todas)
+  let rtFicha = '';           // slug escolhido
+  let rtTime = null;          // [{ nome, apelido, level }] do Time Principal
+  let rtFichaErro = '';
+  const nrmPk = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+  function sessaoPlayer() {
+    for (const k of ['kp_ficha_sessao', 'player_session']) for (const S of [localStorage, sessionStorage]) {
+      try { const v = JSON.parse(S.getItem(k)); if (v && (v.player_id != null || v.id != null || v.nome)) return { id: v.player_id ?? v.id ?? null, nome: v.nome || '' }; } catch (e) {}
+    }
+    return null;
+  }
+  async function carregarFichas() {
+    if (rtFichas) return;
+    rtFichas = [];
+    try {
+      const r = await fetch('/api/ficha-salvar?lista=1'); const j = await r.json();
+      const lista = (Array.isArray(j) ? j : (j && (j.fichas || j.lista || j.index)) || []).filter(e => e && e.slug && e.desativada !== 'true');
+      const ses = sessaoPlayer(), staff = window.KPAdm && (KPAdm.isAdm() || KPAdm.pode());
+      rtFichas = staff ? lista : lista.filter(e => ses && ((ses.id != null && String(e.player_id) === String(ses.id)) || (ses.nome && nrmPk(e.player) === nrmPk(ses.nome))));
+      rtFichas.sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    } catch (e) { rtFichaErro = 'Não foi possível ler a lista de fichas.'; }
+    if (rtAba === 'viagem') desenharPainel();
+  }
+  async function escolherFicha(slug) {
+    rtFicha = slug; rtTime = null; rtFichaErro = '';
+    Object.keys(rtPk).forEach(k => { rtPk[k] = null; });
+    if (rtTransp === 'ride' || rtTransp === 'fly') rtTransp = 'pe';
+    desenharPainel();
+    if (!slug) return;
+    try {
+      const r = await fetch('/api/ficha-salvar?slug=' + encodeURIComponent(slug)); const f = await r.json();
+      rtTime = ((f && f.d && f.d.time) || []).filter(x => x && x.nome).map(x => ({ nome: x.nome, apelido: x.apelido || '', level: x.level || '' }));
+      // escolhe sozinho o mais rápido de cada modo
+      MODOS_PK.forEach(m => { const c = capazes(m.id); rtPk[m.id] = c[0] || null; });
+    } catch (e) { rtFichaErro = 'Não foi possível ler esta ficha.'; }
+    desenharPainel(); rtRender();
+  }
+  const capDe = especie => (RT.capacidades || {})[nrmPk(especie)] || null;
+  function capazes(modo) {
+    return (rtTime || []).map((x, i) => { const c = capDe(x.nome), v = c ? num(c[modo]) : 0; return v > 0 ? { i, nome: x.nome, apelido: x.apelido, rotulo: x.apelido && nrmPk(x.apelido) !== nrmPk(x.nome) ? x.apelido + ' (' + x.nome + ')' : x.nome, vel: v, ritmo: c.ritmo || '' } : null; })
+      .filter(Boolean).sort((a, b) => b.vel - a.vel);
+  }
+  function reqPorPk(q) { return q === 'Surf' ? rtPk.surf : q === 'Escalada' ? rtPk.escalada : null; }
+  function reqsEf() { const s = new Set(rtReqs); if (rtPk.surf) s.add('Surf'); if (rtPk.escalada) s.add('Escalada'); return s; }
+  function htmlPersonagem() {
+    if (!rtFichas) { carregarFichas(); return '<label class="rt-lbl">Personagem</label><div class="rt-dica">Carregando fichas…</div>'; }
+    const op = `<option value="">— sem personagem (transportes comuns) —</option>` + rtFichas.map(e => `<option value="${esc(e.slug)}"${e.slug === rtFicha ? ' selected' : ''}>${esc(e.nome)}${e.player ? ' · ' + esc(e.player) : ''}</option>`).join('');
+    let h = `<label class="rt-lbl">Personagem <small>(Pokémon do Time Principal que levam o grupo)</small></label><select onchange="RTRotas.escolherFicha(this.value)">${op}</select>`;
+    if (rtFichaErro) h += `<div class="rt-erro">${esc(rtFichaErro)}</div>`;
+    if (!rtFichas.length && !rtFichaErro) h += '<div class="rt-dica">Nenhuma ficha sua encontrada. Entre com o seu player no site.</div>';
+    if (rtFicha && !rtTime && !rtFichaErro) h += '<div class="rt-dica">Lendo a ficha…</div>';
+    if (rtTime) {
+      h += `<div class="rt-pk-time">${rtTime.map(x => { const c = capDe(x.nome), tags = c ? MODOS_PK.filter(m => num(c[m.id]) > 0).map(m => m.label + ' ' + num(c[m.id])) : []; return `<span class="${tags.length ? 'on' : ''}" title="${esc(tags.length ? tags.join(' · ') + ' km/h' : 'sem capacidade de transporte na tabela')}">${esc(x.apelido || x.nome)}${tags.length ? '<small>' + esc(tags.join(' · ')) + '</small>' : ''}</span>`; }).join('') || '<em>Time vazio</em>'}</div>`;
+      h += '<div class="rt-pk-modos">' + MODOS_PK.map(m => {
+        const c = capazes(m.id), sel = rtPk[m.id];
+        if (!c.length) return `<div class="rt-pk-modo off"><b>${m.label}</b><span>Nenhum Pokémon do Time faz ${m.label}</span></div>`;
+        return `<div class="rt-pk-modo"><b title="${esc(m.dica)}">${m.label}</b><select onchange="RTRotas.setPk('${m.id}',this.value)"><option value="">não usar</option>${c.map(p => `<option value="${p.i}"${sel && sel.i === p.i ? ' selected' : ''}>${esc(p.rotulo)} · ${p.vel} km/h</option>`).join('')}</select></div>`;
+      }).join('') + '</div>';
+    }
+    return h;
+  }
+
+  // ── Ritmo de descanso (blocos contados desde a partida) ──────────────────────
+  // Formato: "8h 100%, 3h 40%, 1h 0%" — repete até o fim. 0% = parado (descanso).
+  function lerRitmo(txt) {
+    const out = [];
+    String(txt || '').split(/[,;\n]+/).forEach(p => {
+      const m = p.match(/(\d+(?:[.,]\d+)?)\s*h?\s*(?:@|a|:|\s)\s*(\d+(?:[.,]\d+)?)\s*%?/i);
+      if (m) { const h = num(m[1]), pct = num(m[2]); if (h > 0 && pct >= 0) out.push({ h, pct: Math.min(100, pct) }); }
+    });
+    return out.length && out.some(b => b.pct > 0) ? out : null;
+  }
+  const fmtRitmo = r => r.map(b => `${String(b.h).replace('.', ',')} h ${b.pct === 0 ? 'parado' : b.pct + '%'}`).join(' → ');
+  // ritmo de cada pedaço: transporte público (balsa, Flying Táxi) não cansa
+  function ritmoDaPeca(x) {
+    const R = RT.ritmos || {};
+    if (x.voo) return x.tr === 'fly' ? lerRitmo((rtPk.fly && rtPk.fly.ritmo) || R.pokemon) : null;
+    if (x.caminho === 'agua') return rtPk.surf ? lerRitmo(rtPk.surf.ritmo || R.pokemon) : null;
+    if (x.tr === 'ride') return lerRitmo((rtPk.ride && rtPk.ride.ritmo) || R.pokemon);
+    if (x.tr === 'montaria') return lerRitmo(R.pokemon);
+    return lerRitmo(R.pessoa);
+  }
+  // simula o relógio real: cada pedaço anda no % do bloco em que o relógio está
+  function simularRitmo(pecas) {
+    let t = 0, mov = 0, usou = false; const usados = new Set();
+    for (const x of pecas) {
+      let rem = x.horas || 0; mov += rem;
+      const r = ritmoDaPeca(x);
+      if (!r) { t += rem; continue; }
+      usou = true; usados.add(fmtRitmo(r));
+      const ciclo = r.reduce((s, b) => s + b.h, 0);
+      let guard = 0;
+      while (rem > 1e-9 && guard++ < 100000) {
+        const pos = t % ciclo; let acc = 0, b = r[0], fimB = 0;
+        for (const q of r) { if (pos < acc + q.h - 1e-9) { b = q; fimB = acc + q.h; break; } acc += q.h; }
+        const resta = fimB - pos;
+        if (b.pct === 0) { t += resta; continue; }
+        const pode = resta * b.pct / 100;
+        if (pode >= rem) { t += rem / (b.pct / 100); rem = 0; } else { rem -= pode; t += resta; }
+      }
+    }
+    return usou ? { total: t, mov, resumo: 'Ritmo: ' + [...usados].join(' | ') + ' (repete; blocos contados desde a partida).' } : null;
+  }
+  function aplicarRitmo(o) {
+    const sim = simularRitmo(o.cont || []);
+    if (!sim || sim.total - sim.mov < 1 / 60) { o.real = null; return; }
+    const f = sim.mov > 0 ? sim.total / sim.mov : 1;
+    o.real = { min: o.hmin * f, max: o.hmax * f, resumo: sim.resumo };
+  }
+  const fmtFaixaReal = o => quase(o.real.max, o.real.min) ? fmtH(o.real.min) : fmtH(o.real.min) + ' a ' + fmtH(o.real.max);
+
   // ── Aba Viagem ────────────────────────────────────────────────────────────
   function recalcular() {
-    rtOpcoes = rtOrig && rtDest && rtOrig !== rtDest ? calcularOpcoes(rtOrig, rtDest, rtTransp, rtReqs) : null;
+    rtOpcoes = rtOrig && rtDest && rtOrig !== rtDest ? calcularOpcoes(rtOrig, rtDest, rtTransp, reqsEf()) : null;
+    if (rtOpcoes) rtOpcoes.ok.concat(rtOpcoes.bloq).forEach(aplicarRitmo);
     if (rtOpcoes && !rtOpcoes.ok.concat(rtOpcoes.bloq).some(o => o.chave === rtSelChave)) { const t = rtOpcoes.ok.concat(rtOpcoes.bloq); rtSelChave = t[0] ? t[0].chave : null; }
   }
   // Partida: sempre um ponto no mapa (ou um mini-local); o sistema diz em que território ele fica
@@ -1032,10 +1164,13 @@
       <div class="rt-od"><label class="rt-lbl">Chegada</label><button class="rt-mini${rtMarcar === 'd' ? ' on' : ''}" onclick="RTRotas.marcar('d')" title="Escolher no mapa">${ic('pin', 13)}escolher no mapa</button></div>
       <select id="rtDest" onchange="RTRotas.setOD('d',this.value)">${opcoesLocais(rtDest, 'd')}</select>
       ${htmlPonto('d')}
+      ${htmlPersonagem()}
       <label class="rt-lbl">Transporte</label>
-      <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => `<button class="${rtTransp === t.id ? 'on' : ''}" onclick="RTRotas.setTransp('${t.id}')" title="${esc(t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`).join('')}</div>
+      <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => `<button class="${rtTransp === t.id ? 'on' : ''}" onclick="RTRotas.setTransp('${t.id}')" title="${esc(t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`).join('')}
+        ${rtPk.ride ? `<button class="${rtTransp === 'ride' ? 'on' : ''}" onclick="RTRotas.setTransp('ride')" title="${esc(trDe('ride').label)} · ${rtPk.ride.vel} km/h">${ic('pata', 15)}<span>Ride</span></button>` : ''}
+        ${rtPk.fly ? `<button class="${rtTransp === 'fly' ? 'on' : ''}" onclick="RTRotas.setTransp('fly')" title="${esc(trDe('fly').label)} · ${rtPk.fly.vel} km/h">${ic('aviao', 15)}<span>Fly</span></button>` : ''}</div>
       <label class="rt-lbl">O grupo possui</label>
-      <div class="rt-chips rt-chips-sm">${RT_REQUISITOS.map(q => `<button class="${rtReqs.has(q) ? 'on' : ''}" onclick="RTRotas.toggleReq('${esc(q)}')">${esc(q)}</button>`).join('')}</div>
+      <div class="rt-chips rt-chips-sm">${RT_REQUISITOS.map(q => { const pk = reqPorPk(q); return pk ? `<button class="on rt-auto" title="Liberado por ${esc(pk.rotulo)} (Time)">${esc(q)} · ${esc(pk.rotulo)}</button>` : `<button class="${rtReqs.has(q) ? 'on' : ''}" onclick="RTRotas.toggleReq('${esc(q)}')">${esc(q)}</button>`; }).join('')}</div>
       <div id="rtRes">${htmlResultado()}</div>`;
   }
   function viaTxt(o) {
@@ -1048,8 +1183,9 @@
     return `<button class="rt-op${on ? ' on' : ''}${extraCls}" onclick="RTRotas.escolherOpcao('${esc(o.chave)}')">
       <div class="rt-op-top"><span class="rt-op-tipo">${ic(o.tipo.i, 13)}${esc(o.tipo.label)}</span>${selos.map(s => `<span class="rt-selo">${s}</span>`).join('')}</div>
       <div class="rt-op-num"><b>${fmtFaixa(o)}</b> · ${fmtKmFaixa(o)}${o.aPe ? ' <small>(tempo a pé)</small>' : ''}</div>
+      ${o.real ? `<div class="rt-op-real">≈ ${fmtFaixaReal(o)} no total, com descansos</div>` : ''}
       <div class="rt-op-via">${esc(viaTxt(o))}</div>
-      ${o.reqUsados.length ? `<div class="rt-op-reqs">${o.reqUsados.map(q => `<span class="${rtReqs.has(q) ? 'tem' : 'falta'}">${rtReqs.has(q) ? '✓' : '✕'} ${esc(q)}</span>`).join('')}</div>` : ''}
+      ${o.reqUsados.length ? `<div class="rt-op-reqs">${o.reqUsados.map(q => `<span class="${reqsEf().has(q) ? 'tem' : 'falta'}">${reqsEf().has(q) ? '✓' : '✕'} ${esc(q)}</span>`).join('')}</div>` : ''}
       ${o.bloq.length ? `<div class="rt-op-bloq">${o.bloq.map(esc).join(' · ')}</div>` : ''}
     </button>`;
   }
@@ -1082,7 +1218,8 @@
   }
   function htmlDetalhe(o) {
     const dMin = Math.ceil(o.hmin / RT_HORAS_DIA), dMax = Math.ceil(o.hmax / RT_HORAS_DIA);
-    const diasTxt = o.hmax > RT_HORAS_DIA ? `<div class="rt-dias">≈ ${dMin}${dMax !== dMin ? ' a ' + dMax : ''} dia(s) de viagem, contando ${RT_HORAS_DIA} h de deslocamento por dia</div>` : '';
+    const diasTxt = o.real ? `<div class="rt-dias">Em movimento: <b>${fmtFaixa(o)}</b> · no total, com o ritmo de descanso: <b>${fmtFaixaReal(o)}</b>${o.real.max >= 24 ? ` (≈ ${(o.real.max / 24).toFixed(1).replace('.', ',')} dia(s) reais)` : ''}.<br><small>${esc(o.real.resumo)}</small></div>`
+      : o.hmax > RT_HORAS_DIA ? `<div class="rt-dias">Sem ritmo de descanso definido: ${fmtFaixa(o)} seguidas. Defina o ritmo em Ajustes (blocos contados desde a partida).</div>` : '';
     // itinerário: agrupa os pedaços contados por passo
     const grupos = new Map();
     o.cont.forEach(x => { if (!grupos.has(x.passo)) grupos.set(x.passo, []); grupos.get(x.passo).push(x); });
@@ -1099,11 +1236,11 @@
         if (u && u.caminho === x.caminho && u.terr === x.terr) { u.km += x.km; u.horas += x.horas; }
         else partes.push({ caminho: x.caminho, terr: x.terr, km: x.km, horas: x.horas, vel: x.vel, voo: x.voo, mult: x.voo ? 1 : (camDe(x.caminho).fixo ? null : camDe(x.caminho).mult[x.tr]) });
       });
-      const meioTr = p.voo ? 'Flying Táxi' : trDe(p.tr).label;
+      const meioTr = p.voo ? trDe(p.tr || 'voo').label : trDe(p.tr).label + (xs.some(x => x.caminho === 'agua') && rtPk.surf ? ' · Surf · ' + rtPk.surf.rotulo : '') + (xs.some(x => x.caminho === 'montanha') && rtPk.escalada ? ' · Escalada · ' + rtPk.escalada.rotulo : '');
       itens += `<li>
         <div class="rt-p-tit">${esc(nomeDe(p.de))} → ${esc(nomeDe(p.ate))}${p.trecho && p.trecho.nome ? ` <small>· ${esc(p.trecho.nome)}</small>` : ''}</div>
         <div class="rt-p-det">${fmtKm(km)}${p.voo ? ' em linha reta' : ''} · ${esc(meioTr)} · <b>${fmtH(h)}</b>${notaIni || notaFim ? ` <i>(${esc([notaIni, notaFim].filter(Boolean).join(', '))})</i>` : ''}
-          ${p.trecho && p.trecho.requisito ? `<span class="rt-req${rtReqs.has(p.trecho.requisito) ? ' rt-req-ok' : ''}">requer ${esc(p.trecho.requisito)}</span>` : ''}
+          ${p.trecho && p.trecho.requisito ? `<span class="rt-req${reqsEf().has(p.trecho.requisito) ? ' rt-req-ok' : ''}">requer ${esc(p.trecho.requisito)}</span>` : ''}
           ${p.trecho && p.trecho.status === 'fechada' ? '<span class="rt-req">fechado</span>' : ''}</div>
         ${partes.filter(x => x.km >= 0.05).map(x => {
           const cam = x.voo ? CAM_VOO : camDe(x.caminho);
@@ -1124,7 +1261,7 @@
       <div class="rt-detalhe">
       <div class="rt-total">
         <div><b>${fmtKmFaixa(o)}</b><span>${esc(o.tipo.label)}</span></div>
-        <div><b>${fmtFaixa(o)}</b><span>${o.aPe ? 'tempo a pé' : esc(trDe(rtTransp).label)}</span></div>
+        <div><b>${o.real ? fmtFaixaReal(o) : fmtFaixa(o)}</b><span>${o.aPe ? 'tempo a pé' : esc(trDe(rtTransp).label)}${o.real ? ' · com descansos' : ''}</span></div>
       </div>
       ${o.bloq.length ? `<div class="rt-erro">Este caminho não está disponível agora: ${o.bloq.map(esc).join(' · ')}.</div>` : ''}
       ${(o.avisoVoo || []).map(a => `<div class="rt-aviso">${esc(a)}.</div>`).join('')}
@@ -1588,6 +1725,17 @@
       </table>
       <div class="rt-dica">Velocidade efetiva em km/h (✕ = proibido). Flying Táxi: ${trDe('voo').vel} km/h em linha reta, só entre locais com pouso. Esses valores são só uma proposta para o teste.</div>
 
+      <div class="rt-sub">Capacidades dos Pokémon <small>(provisório)</small></div>
+      <div class="rt-dica">Velocidade média em km/h de cada espécie como transporte (vazio = não faz). Fica só neste navegador até a National Dex ganhar esses campos. O nome precisa ser igual ao da ficha.</div>
+      ${htmlCapacidades()}
+
+      <div class="rt-sub">Ritmo de descanso</div>
+      <div class="rt-dica">Blocos contados desde a partida, que se repetem até a chegada. Ex.: <b>8h 100%, 3h 40%, 9h 100%, 4h 0%</b> (0% = parado). Vazio = sem pausas. Balsa e Flying Táxi não cansam.</div>
+      <label class="rt-lbl">A pé e bicicletas</label>
+      <input value="${esc((RT.ritmos || {}).pessoa || '')}" placeholder="ex.: 8h 100%, 3h 40%" onchange="RTRotas.setRitmo('pessoa',this.value)">
+      <label class="rt-lbl">Pokémon (padrão; cada espécie pode ter o seu na tabela acima)</label>
+      <input value="${esc((RT.ritmos || {}).pokemon || '')}" placeholder="ex.: 6h 100%, 2h 0%" onchange="RTRotas.setRitmo('pokemon',this.value)">
+
       <div class="rt-sub">Rascunho automático</div>
       <div class="rt-dica">Cria trechos retos entre cada local e os vizinhos da sua <b>rosa dos ventos</b> (fichas atuais) e usa os km do campo <b>rotas</b> quando existir.</div>
       <button class="rt-btn" onclick="RTRotas.gerarRascunho()">Gerar rascunho pela rosa dos ventos</button>
@@ -1601,6 +1749,16 @@
       </div>
       <div class="rt-dica">A rede (trechos, territórios, terrenos e regras) fica salva só neste navegador. Exporte o JSON para guardar ou enviar para outra pessoa.</div>`;
   }
+  function htmlCapacidades() {
+    const C = RT.capacidades || {}, ks = Object.keys(C).sort((a, b) => String(C[a].nome).localeCompare(String(C[b].nome), 'pt-BR'));
+    const cel = (k, m) => `<td><input type="number" min="0" step="1" value="${C[k][m] ? esc(C[k][m]) : ''}" onchange="RTRotas.setCap('${esc(k)}','${m}',this.value)"></td>`;
+    return `<table class="rt-tab rt-cap"><tr><th>Espécie</th>${MODOS_PK.map(m => `<th title="${esc(m.dica)}">${m.label}</th>`).join('')}<th>Ritmo</th><th></th></tr>
+      ${ks.map(k => `<tr><td><b>${esc(C[k].nome)}</b></td>${MODOS_PK.map(m => cel(k, m.id)).join('')}<td><input value="${esc(C[k].ritmo || '')}" placeholder="padrão" onchange="RTRotas.setCap('${esc(k)}','ritmo',this.value)"></td><td>${btnDel(`RTRotas.apagarCap('${esc(k)}')`)}</td></tr>`).join('')}
+      </table>
+      <div class="rt-row"><input id="rtCapNova" placeholder="Espécie (ex.: Mudsdale)"><button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.novaCap(document.getElementById('rtCapNova').value)">${ic('mais', 15)}Adicionar</button></div>`;
+  }
+  // depois de mudar a tabela de capacidades: reavalia os Pokémon escolhidos
+  function refrescarPk() { if (!rtTime) return; MODOS_PK.forEach(m => { const c = capazes(m.id), a = rtPk[m.id]; rtPk[m.id] = a ? c.find(p => p.i === a.i) || c[0] || null : c[0] || null; }); }
   function salvarEscala() { const v = num($('rtEscala').value); if (v > 0) { RT.km_por_px = v / 100; salvar(); desenharPainel(); toast('Escala atualizada'); } }
   function calibrar() {
     const t = RT.trechos.find(x => x.id === $('rtCalT').value), km = num($('rtCalKm').value);
@@ -2359,6 +2517,12 @@
       desenharPainel(); rtRender();
     },
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
+    escolherFicha,
+    setPk(modo, i) { const c = capazes(modo); rtPk[modo] = i === '' ? null : c.find(p => String(p.i) === String(i)) || null; if (!rtPk.ride && rtTransp === 'ride') rtTransp = 'pe'; if (!rtPk.fly && rtTransp === 'fly') rtTransp = 'pe'; desenharPainel(); rtRender(); },
+    novaCap(nome) { nome = String(nome || '').trim(); const k = nrmPk(nome); if (!k) return; RT.capacidades = RT.capacidades || {}; if (!RT.capacidades[k]) RT.capacidades[k] = { nome }; salvar(); desenharPainel(); },
+    setCap(k, m, v) { const c = (RT.capacidades || {})[k]; if (!c) return; if (m === 'ritmo') { v = String(v).trim(); if (v) c.ritmo = v; else delete c.ritmo; } else { const n = num(v); if (n > 0) c[m] = n; else delete c[m]; } salvar(); refrescarPk(); },
+    apagarCap(k) { if (RT.capacidades) delete RT.capacidades[k]; salvar(); refrescarPk(); desenharPainel(); },
+    setRitmo(k, v) { RT.ritmos = RT.ritmos || {}; v = String(v).trim(); if (v && !lerRitmo(v)) { toast('Não entendi o ritmo. Use, por exemplo: 8h 100%, 3h 40%'); return; } if (v) RT.ritmos[k] = v; else delete RT.ritmos[k]; salvar(); },
     toggleReq(q) { if (rtReqs.has(q)) rtReqs.delete(q); else rtReqs.add(q); desenharPainel(); rtRender(); },
     escolherOpcao(ch) {
       rtSelChave = ch;
