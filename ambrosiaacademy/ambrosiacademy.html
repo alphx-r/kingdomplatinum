@@ -512,6 +512,19 @@ dialog#gal-zoom .gz-area img{max-width:100%;max-height:100%;user-select:none;-we
 #adm .badge{font-size:10px;padding:2px 6px}
 #adm #m-filtro{padding:5px 8px}
 #adm label[style*="max-width"]{max-width:200px!important;flex-direction:row;align-items:center}
+/* Minha área */
+#mi-box{display:grid;gap:14px}
+#mi-box .mi-card{display:grid;gap:14px;padding:20px 22px}
+#mi-box .mi-id{display:flex;align-items:center;gap:16px;min-width:0}
+#mi-box .mi-av{width:64px;height:64px;font-size:26px}
+#mi-box .mi-info{display:grid;gap:3px;min-width:0}
+#mi-box .mi-info h4{font-size:20px;margin:0}
+#mi-box .mi-quem{display:grid;gap:6px;font-size:13px;color:var(--muted)}
+#mi-box .mi-quem select{font-size:16px;padding:10px 12px}
+#mi-box .mi-acoes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#mi-box .mi-acoes .btn{width:100%;text-align:center;justify-content:center;padding:12px 10px}
+#mi-box .mi-tit{margin:6px 0 0;font-size:14px}
+@media(max-width:560px){#mi-box .mi-acoes{grid-template-columns:1fr}#mi-box .mi-id{gap:12px}#mi-box .mi-av{width:52px;height:52px;font-size:21px}}
 /* Documentos: formulário em 2 colunas (só o nome do personagem ocupa a linha toda) e prévia menor */
 @media(min-width:761px){
 #adm #fd{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}
@@ -2751,14 +2764,25 @@ window.AMB_DOC=(function(){
   function desenharMinha(){
     var box=$('mi-box');if(!box)return;box.textContent='';
     var m=meuMembro(),eu=euNome(),n=m&&m.npc?npcPorSlug(m.npc):null;
-    var av=h('div',{c:'pt-av'});if(m)foto(av,n&&n.foto,eu.replace(/^prof[ªº]?[a.]*\s+/i,''));
-    var info=h('div',{style:'display:grid;gap:3px;min-width:0'},[h('h4',{t:m?eu:'Quem é você na equipe?'})]);
+    var pl=(window.KPAdm&&KPAdm.nome&&KPAdm.nome())||'';
+    var av=h('div',{c:'pt-av mi-av'});
+    if(m)foto(av,n&&n.foto,eu.replace(/^prof[ªº]?[a.]*\s+/i,''));else av.textContent=(pl||'?').trim().charAt(0).toUpperCase();
+    var info=h('div',{c:'mi-info'},[h('h4',{t:m?eu:(pl?'Olá, '+pl+'!':'Bem-vindo(a)!')})]);
     if(m){
-      if(m.cargo)info.appendChild(h('span',{c:'meta',t:m.cargo}));
-      if(deptosDe(m).length)info.appendChild(h('span',{c:'meta',t:'Departamentos: '+deptosDe(m).join(' · ')}));
-      if(discsDe(m).length)info.appendChild(h('span',{c:'meta',t:'Disciplina(s): '+discsDe(m).join(' · ')}));
-    }else info.appendChild(h('span',{c:'meta',t:nomesStaff().length?'Escolha um membro da equipe no nome da barra lateral: assim as aulas e os carimbos saem em nome dele.':'A equipe ainda não foi cadastrada. Cadastre os membros na aba Equipe.'}));
-    box.appendChild(h('div',{c:'card'},[h('div',{c:'eq-top'},[av,info])]));
+      var meta=[m.cargo].filter(Boolean).concat(deptosDe(m).length?['Departamentos: '+deptosDe(m).join(' · ')]:[],discsDe(m).length?['Disciplina(s): '+discsDe(m).join(' · ')]:[]);
+      meta.forEach(function(t){info.appendChild(h('span',{c:'meta',t:t}));});
+    }else info.appendChild(h('span',{c:'meta',t:nomesStaff().length?'Escolha abaixo quem você é na equipe. Assim as aulas e os carimbos saem em seu nome.':'A equipe ainda não foi cadastrada. Cadastre os membros na aba Equipe.'}));
+    var topo=[h('div',{c:'mi-id'},[av,info])];
+    var ns=nomesStaff();
+    if(ns.length&&(ehAdm()||!euLigado())){
+      var sel=h('select',{id:'mi-quem','aria-label':'Quem é você na equipe'});
+      sel.appendChild(h('option',{value:'',t:'Escolher meu nome…'}));
+      ns.forEach(function(x){sel.appendChild(h('option',{value:String(membroPor(x).id),t:x}));});
+      sel.value=m?String(m.id):'';
+      sel.addEventListener('change',function(){trocarEu(this.value);});
+      topo.push(h('label',{c:'mi-quem'},['Quem é você na equipe?',sel]));
+    }
+    box.appendChild(h('div',{c:'card mi-card'},topo));
     if(m){
       var cor=corDe(eu),pode=ehAdm()||(euLigado()&&euLigado().id===m.id);
       var pv=h('canvas',{width:'200',height:'200',role:'img','aria-label':'Prévia do meu carimbo',style:'width:140px;height:140px;border-radius:12px;flex:none'});
@@ -2785,16 +2809,16 @@ window.AMB_DOC=(function(){
       pintarSelo();if(document.fonts&&document.fonts.ready)document.fonts.ready.then(pintarSelo);
     }
     var pend=DB.matriculas.filter(function(x){return x.status==='pendente';}).length;
-    box.appendChild(h('div',{c:'row',style:'margin:12px 0'},[
+    box.appendChild(h('div',{c:'mi-acoes'},[
       h('button',{c:'btn',type:'button',t:'Nova aula',onclick:function(){tab='aulas';abas();limparAula();$('fa').classList.add('aberto');$('fa').scrollIntoView({behavior:'smooth',block:'start'});}}),
       h('button',{c:'btn out',type:'button',t:'Carimbar documento',onclick:function(){carimbarDoc('');}}),
       h('button',{c:'btn out',type:'button',t:'Matrículas'+(pend?' ('+pend+' pendentes)':''),onclick:function(){tab='matriculas';abas();}})
     ]));
-    box.appendChild(h('h3',{t:'Minhas próximas aulas',style:'margin:14px 0 0'}));
+    box.appendChild(h('h3',{t:'Minhas próximas aulas',c:'mi-tit'}));
     var lst=h('div',{c:'lista'}),agora=Date.now();
     var mias=eu?DB.aulas.filter(function(a){return String(a.prof||'').trim()===eu;}):[];
     var prox=mias.filter(function(a){return new Date(a.data)>=agora;}).sort(function(a,b){return new Date(a.data)-new Date(b.data);});
-    if(!eu)vazio(lst,'Escolha seu nome acima para ver as suas aulas.');
+    if(!eu)vazio(lst,'Escolha seu nome no cartão acima para ver as suas aulas.');
     else if(!prox.length)vazio(lst,'Nenhuma aula futura. Use “Nova aula” para montar uma.');
     prox.forEach(function(a){
       var ins=DB.inscricoes.filter(function(i){return i.aula_id===a.id;});
