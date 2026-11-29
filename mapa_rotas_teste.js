@@ -1285,6 +1285,7 @@
     return {
       zonas: RT.climas || [], escala: { W, H, kmPorPx: RT.km_por_px }, faixaKm: RT.clima_faixa_km || 30, estacao: est,
       micro: microLista(), microEntradaKm: RT.micro_entrada_km || 8,
+      trava: RT.clima_trava || 'fora',
       camada: g.camada || 'superficie', altitude: g.altitude != null && g.altitude !== '' ? Number(g.altitude) : null,
     };
   }
@@ -1389,6 +1390,12 @@
         <select style="width:auto" onchange="RTRotas.setCalorEst(this.value)"><option value="ativa"${rtCalorEst === 'ativa' ? ' selected' : ''}>Estação ativa (${esc(EST_LABEL[estAtiva()] || estAtiva())})</option>${Object.keys(EST_LABEL).map(k => `<option value="${k}"${rtCalorEst === k ? ' selected' : ''}>${EST_LABEL[k]}</option>`).join('')}</select>
       </div>
       ${rtCalor ? `<div class="rt-cl-leg">${legenda}</div><div class="rt-dica">Cor = média entre a mínima e a máxima da estação, já com os pins norte/sul. A trava de latitude só vale para a temperatura do dia.</div>` : ''}
+      <label class="rt-lbl">Trava de latitude</label>
+      <select onchange="RTRotas.setTrava(this.value)">
+        <option value="fora"${(RT.clima_trava || 'fora') === 'fora' ? ' selected' : ''}>Só fora das zonas (dentro de uma zona, vale o desenho)</option>
+        <option value="zona"${RT.clima_trava === 'zona' ? ' selected' : ''}>Sempre, exceto zonas com faixa própria</option>
+      </select>
+      <div class="rt-dica">A trava foi feita para o sistema antigo (clima pela posição norte/sul) e corta, por exemplo, o calor do deserto no meio do mapa. Os pins norte/sul continuam valendo.</div>
       ${htmlMicro()}
       ${htmlLugares()}
       <label class="rt-lbl">Zonas desenhadas (${zs.length}) <small>· onde duas se sobrepõem, vale a de baixo na lista (desenhada por último)</small></label>
@@ -2324,6 +2331,7 @@
     cliqueJunc, editarJuncao, salvarJuncao, moverJuncao, apagarJuncao,
     consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,
     setMicroSel(v) { rtMicroSel = v; },
+    setTrava(v) { RT.clima_trava = v; salvar(); desenharPainel(); },
     setMicroEntrada(v) { const n = num(v); if (n > 0) { RT.micro_entrada_km = n; salvar(); desenharPainel(); } },
     setMicroTerrenos(v) { RT.micro_terrenos = !!v; salvar(); desenharPainel(); },
     trocarTipoZona(id, v) { const z = (RT.climas || []).find(x => x.id === id); const t = $('rtZLinhas'); if (z && t) t.innerHTML = linhasZona(Object.assign({}, z, { zona: v, ajustes: lerAjustesModal() })); },

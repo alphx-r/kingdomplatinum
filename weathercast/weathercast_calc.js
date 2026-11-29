@@ -493,7 +493,8 @@ function aplicarMicro(faixa, micros, altitudeLocal){
   return f;
 }
 // Clima de um ponto qualquer do mapa (x,y em %).
-// opts: { zonas, escala, faixaKm, estacao, micro, microEntradaKm, altitude, camada:'superficie'|'subterraneo' }
+// opts: { zonas, escala, faixaKm, estacao, micro, microEntradaKm, altitude, camada:'superficie'|'subterraneo',
+//         trava:'zona'|'fora'|'nunca' }
 // Sem zona por perto (e na superfície) → null.
 function climaNoPonto(ponto, data, opts){
   opts = opts || {};
@@ -509,7 +510,14 @@ function climaNoPonto(ponto, data, opts){
   const comMicro = micro.length || (opts.altitude != null && opts.altitude !== '');
   const local = {
     nome: 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona,
-    _faixaFn: est => { const f = faixaPorMistura(ponto, mistura, est); return comMicro ? aplicarMicro(f, micro, opts.altitude) : f; }
+    _faixaFn: est => {
+      let f = faixaPorMistura(ponto, mistura, est);
+      if (comMicro) f = aplicarMicro(f, micro, opts.altitude);
+      // trava de latitude com zonas: 'zona' (padrão) = só a faixa própria da zona a dispensa;
+      // 'fora' / 'nunca' = dentro de zona desenhada ela não vale
+      if (opts.trava === 'fora' || opts.trava === 'nunca') f = Object.assign({}, f, { _semTrava: true });
+      return f;
+    }
   };
   const dia = climaDoLocal(local, data, opts.estacao);
   return Object.assign(dia, { mistura, micro, faixa: dia._debug.faixa, _local: local });
