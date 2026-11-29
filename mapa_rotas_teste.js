@@ -136,6 +136,7 @@
   let rtAddPonto = null;      // { pre:{nome,desc} } ou { mover:id } → próximo clique posiciona um mini-local
   let rtPontoSel = null;      // mini-local selecionado (id)
   let rtOrigMini = null;      // partida escolhida num mini-local: { id }
+  let rtDestMini = null;      // chegada escolhida num mini-local: { id }
   let rtZoomMini = false;     // zoom alto o bastante para mostrar os mini-locais
   const rtSecAbertas = new Set(['trechos']); // seções abertas na aba Rede
 
@@ -162,7 +163,8 @@
   const virtual = id => id === '__o' || id === '__d';
   function nomeDe(id) {
     if (virtual(id)) {
-      if (id === '__o' && rtOrigMini) { const m = acharMini(rtOrigMini.id); if (m) return m.q.nome + ' · ' + nomeDe(m.local); }
+      const mm = id === '__o' ? rtOrigMini : rtDestMini;
+      if (mm) { const m = acharMini(mm.id); if (m) return m.q.nome + ' · ' + nomeDe(m.local); }
       const p = rtPonto[id === '__o' ? 'o' : 'd'], t = p ? terrEm(px(p)) : null;
       return 'Ponto marcado' + (t ? ' em ' + nomeDe(t) : '');
     }
@@ -332,31 +334,51 @@
     const lim = Math.max(porTrecho[0].d * 2, porTrecho[0].d + 30);
     return porTrecho.filter(c => c.d <= lim).slice(0, 4);
   }
+  // Saídas de um território: os lugares onde algum trecho cruza a borda dele.
+  function saidas(T) {
+    const pol = geo().terr.find(t => t.id === T); if (!pol) return [];
+    const out = [];
+    for (const t of RT.trechos) {
+      const L = linhaDo(t); if (!L) continue;
+      const Lp = L.map(px);
+      for (let i = 1; i < Lp.length; i++) cruzamentos(Lp[i - 1], Lp[i], pol.px).forEach((u, k) => out.push({ t, i, k, Q: lerp(Lp[i - 1], Lp[i], u), L }));
+    }
+    return out;
+  }
+  // Liga os pontos livres (partida/chegada) à rede.
+  //  • Ponto DENTRO de um território: vai em linha reta até cada SAÍDA do território e segue
+  //    pelo trecho dali (não passa pelo pin do local). O cálculo escolhe a saída que levar
+  //    mais rápido ao destino. Na chegada é o inverso: entra pela melhor entrada e vai direto.
+  //  • Ponto fora de território (ou território sem saídas): liga aos trechos mais próximos.
   function arestasVirtuais(virt) {
     const out = [];
-    const ligaPin = (pt, entrando) => {
-      const T = terrEm(px(pt)); if (!T || !posLocal(T)) return;
-      const lig = pecasDe(entrando ? [posLocal(T), pt] : [pt, posLocal(T)], 'trilha', false, 1);
-      out.push(entrando ? { de: T, para: '__d', chave: 'pin' + T + '>__d', trecho: null, pecas: lig }
-        : { de: '__o', para: T, chave: '__o>pin' + T, trecho: null, pecas: lig });
+    const lado = (pt, ehOrigem) => {
+      const T = terrEm(px(pt)), sai = T ? saidas(T) : [];
+      const cands = sai.length ? sai.map(c => Object.assign({ tag: '@' + c.i + '.' + c.k }, c)) : conectar(pt).map(c => Object.assign({ tag: '~' }, c));
+      cands.forEach(c => {
+        const X = pct(c.Q), t = c.t, ag = t.caminho === 'agua', f = fatorTrecho(t);
+        if (ehOrigem) {
+          const lig = pecasDe([pt, X], 'trilha', false, 1);
+          out.push({ de: '__o', para: t.b, chave: '__o>' + t.id + c.tag + 'b', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(c.i)), t.caminho, ag, f)) });
+          if (!t.mao_unica) out.push({ de: '__o', para: t.a, chave: '__o>' + t.id + c.tag + 'a', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(0, c.i).reverse()), t.caminho, ag, f)) });
+        } else {
+          const lig = pecasDe([X, pt], 'trilha', false, 1);
+          out.push({ de: t.a, para: '__d', chave: t.id + c.tag + 'a>__d', trecho: t, pecas: pecasDe(c.L.slice(0, c.i).concat([X]), t.caminho, ag, f).concat(lig) });
+          if (!t.mao_unica) out.push({ de: t.b, para: '__d', chave: t.id + c.tag + 'b>__d', trecho: t, pecas: pecasDe(c.L.slice(c.i).reverse().concat([X]), t.caminho, ag, f).concat(lig) });
+        }
+      });
+      // sem saídas desenhadas: também liga ao pin do território
+      if (T && !sai.length && posLocal(T)) {
+        const lig = pecasDe(ehOrigem ? [pt, posLocal(T)] : [posLocal(T), pt], 'trilha', false, 1);
+        out.push(ehOrigem ? { de: '__o', para: T, chave: '__o>pin' + T, trecho: null, pecas: lig } : { de: T, para: '__d', chave: 'pin' + T + '>__d', trecho: null, pecas: lig });
+      }
     };
-    if (virt.o) {
-      conectar(virt.o).forEach(c => {
-        const X = pct(c.Q), t = c.t, ag = t.caminho === 'agua', f = fatorTrecho(t);
-        const lig = pecasDe([virt.o, X], 'trilha', false, 1);
-        out.push({ de: '__o', para: t.b, chave: '__o>' + t.id + 'b', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(c.i)), t.caminho, ag, f)) });
-        if (!t.mao_unica) out.push({ de: '__o', para: t.a, chave: '__o>' + t.id + 'a', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(0, c.i).reverse()), t.caminho, ag, f)) });
-      });
-      ligaPin(virt.o, false);
-    }
-    if (virt.d) {
-      conectar(virt.d).forEach(c => {
-        const X = pct(c.Q), t = c.t, ag = t.caminho === 'agua', f = fatorTrecho(t);
-        const lig = pecasDe([X, virt.d], 'trilha', false, 1);
-        out.push({ de: t.a, para: '__d', chave: t.id + 'a>__d', trecho: t, pecas: pecasDe(c.L.slice(0, c.i).concat([X]), t.caminho, ag, f).concat(lig) });
-        if (!t.mao_unica) out.push({ de: t.b, para: '__d', chave: t.id + 'b>__d', trecho: t, pecas: pecasDe(c.L.slice(c.i).reverse().concat([X]), t.caminho, ag, f).concat(lig) });
-      });
-      ligaPin(virt.d, true);
+    if (virt.o) lado(virt.o, true);
+    if (virt.d) lado(virt.d, false);
+    // partida e chegada no mesmo território: caminhada direta entre os dois pontos
+    if (virt.o && virt.d) {
+      const T = terrEm(px(virt.o));
+      if (T && T === terrEm(px(virt.d))) out.push({ de: '__o', para: '__d', chave: '__o>__d', trecho: null, pecas: pecasDe([virt.o, virt.d], 'trilha', false, 1) });
     }
     return out;
   }
@@ -531,7 +553,6 @@
     const pO = virtual(orig) ? rtPonto.o : null, pD = virtual(dest) ? rtPonto.d : null;
     if (pO && temTerr(dest) && terrEm(px(pO)) === dest) return true;
     if (pD && temTerr(orig) && terrEm(px(pD)) === orig) return true;
-    if (pO && pD) { const a = terrEm(px(pO)); return !!a && a === terrEm(px(pD)); }
     return false;
   }
 
@@ -914,9 +935,11 @@
   }
   function htmlPonto(lado) {
     if (lado !== 'd') return '';
-    if (rtMarcar === 'd') return `<div class="rt-marcando">Clique no mapa ou num local para definir a chegada · <a href="#" onclick="event.preventDefault();RTRotas.marcar(null)">cancelar</a></div>`;
+    if (rtMarcar === 'd') return `<div class="rt-marcando">Clique no mapa, num local ou num mini-local para definir a chegada · <a href="#" onclick="event.preventDefault();RTRotas.marcar(null)">cancelar</a></div>`;
     const p = rtPonto.d;
     if (!p || rtDest !== '__d') return '';
+    const m = rtDestMini ? acharMini(rtDestMini.id) : null;
+    if (m) return `<div class="rt-ponto-info">${esc(tipoPonto(m.q.tipo).label)} em <b>${esc(nomeDe(m.local))}</b> · a viagem vai até o ponto exato</div>`;
     return `<div class="rt-ponto-info">Ponto fora de qualquer território</div>`;
   }
   function htmlViagem() {
@@ -1293,7 +1316,7 @@
       bts = '<button onclick="RTRotas.cancelarPonto()">Cancelar</button>';
     } else if (rtMarcar) {
       txt = rtMarcar === 'o' ? 'Clique no mapa onde o grupo está para definir a <b>partida</b> · aproxime o zoom para ver os mini-locais'
-        : 'Clique no mapa ou num local para definir a <b>chegada</b>';
+        : 'Clique no mapa, num local ou num mini-local para definir a <b>chegada</b>';
       bts = '<button onclick="RTRotas.marcar(null)">Cancelar</button>';
     }
     if (!txt) { b.style.display = 'none'; return; }
@@ -1334,7 +1357,7 @@
       // chegada: um clique dentro de um território vale como "ir até esse local"
       const T = terrEm(px(p));
       if (T) { rtDest = T; toast('Chegada: ' + nomeDe(T)); }
-      else { rtPonto.d = p; rtDest = '__d'; }
+      else { rtPonto.d = p; rtDestMini = null; rtDest = '__d'; }
     }
     rtMarcar = null; barra(); desenharPainel(); rtRender();
   }
@@ -1453,14 +1476,15 @@
   // que podem ser partida); com a partida em modo "escolher no mapa", o clique já define a partida.
   function minisHtml() {
     const locs = rtArea ? [rtArea] : rtZoomMini ? Object.keys(RT.pontos || {}).filter(id => loc(id)) : [];
-    const origem = rtOrig === '__o' && rtOrigMini ? rtOrigMini.id : null;
+    const origem = rtOrig === '__o' && rtOrigMini ? rtOrigMini.id : null, chegada = rtDest === '__d' && rtDestMini ? rtDestMini.id : null;
     return locs.map(local => {
       const cor = corTipo((loc(local) || {}).tipo);
       return pontosDe(local).map(q => {
-        const on = rtPontoSel === q.id, part = origem === q.id;
-        return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}${part ? ' partida' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.cliqueMini('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
+        const on = rtPontoSel === q.id, part = origem === q.id, cheg = chegada === q.id;
+        return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}${part ? ' partida' : ''}${cheg ? ' chegada' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.cliqueMini('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
           <span class="rt-mp-nome">${esc(q.nome)}</span>${on ? `<span class="rt-mp-desc"><small>${esc(tipoPonto(q.tipo).label)} · ${esc(nomeDe(local))}</small>${q.desc ? esc(q.desc) : ''}
-            <button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 13)}${part ? 'Partida atual' : 'Partir daqui'}</button></span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
+            <span class="rt-mp-acoes"><button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 13)}${part ? 'Partida atual' : 'Partir daqui'}</button>
+            <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 13)}${cheg ? 'Chegada atual' : 'Ir até aqui'}</button></span></span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
       }).join('');
     }).join('');
   }
@@ -1478,6 +1502,7 @@
           <span class="rt-mp-ic" style="--c:${cor}">${ic(q.tipo || 'ponto', 14)}</span>
           <div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}</small>${on && q.desc ? `<p>${esc(q.desc)}</p>` : ''}</div>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')" title="Partir daqui">${ic('pin', 14)}</button>
+          <button class="rt-ib" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')" title="Ir até aqui">${ic('alvo', 14)}</button>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.editarPonto('${esc(q.id)}')" title="Editar">${ic('lapis', 14)}</button>
           <button class="rt-ib rt-del" onclick="event.stopPropagation();RTRotas.apagarPonto('${esc(q.id)}')" title="Excluir">${ic('lixo', 14)}</button></li>`; }).join('')}</ul>`
         : '<div class="rt-vazio">Nenhum mini-local ainda.</div>'}
@@ -1508,7 +1533,14 @@
     if (canvas && typeof mapaReset === 'function') { esconderEtiquetas(550); canvas.style.transition = 'transform .5s cubic-bezier(.2,.8,.2,1)'; mapaReset(); setTimeout(() => { canvas.style.transition = ''; }, 550); }
   }
   function selPonto(pid) { rtPontoSel = rtPontoSel === pid ? null : pid; desenharArea(); rtRender(); }
-  function cliqueMini(pid) { if (rtMarcar === 'o') origemMini(pid); else selPonto(pid); }
+  function cliqueMini(pid) { if (rtMarcar === 'o') origemMini(pid); else if (rtMarcar === 'd') destinoMini(pid); else selPonto(pid); }
+  function destinoMini(pid) {
+    const m = acharMini(pid); if (!m) return;
+    rtPonto.d = [m.q.x, m.q.y]; rtDestMini = { id: pid }; rtDest = '__d'; rtMarcar = null; rtPontoSel = null;
+    if (rtArea) { rtArea = null; rtAddPonto = null; desenharArea(); }
+    rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem');
+    toast('Chegada: ' + m.q.nome + ' (' + nomeDe(m.local) + ')');
+  }
   function origemMini(pid) {
     const m = acharMini(pid); if (!m) return;
     rtPonto.o = [m.q.x, m.q.y]; rtOrigMini = { id: pid }; rtOrig = '__o'; rtMarcar = null; rtPontoSel = null;
@@ -1679,7 +1711,7 @@
     if (rtDraw || rtArea) return;
     if (rtMarcar === 'o') return; // pins principais não são partida (só pontos no território ou mini-locais)
     if (rtMarcar) {
-      rtDest = id;
+      rtDest = id; rtDestMini = null;
       rtMarcar = null; barra(); desenharPainel(); rtRender(); return;
     }
     popupOrig.apply(this, arguments);
@@ -1690,7 +1722,7 @@
     const l = typeof _mapaLocalAtual !== 'undefined' ? _mapaLocalAtual : null;
     if (!l) return;
     if (tipo === 'origem') return; // a partida é escolhida direto no mapa
-    rtDest = l.id;
+    rtDest = l.id; rtDestMini = null;
     if (typeof fecharMapaPopup === 'function') fecharMapaPopup();
     rtAba = 'viagem';
     abrirPainel(true); trocarAba('viagem');
@@ -1701,14 +1733,14 @@
     apagarTrecho, redesenhar, inverterTrecho, carregarRegra, salvarRegra, apagarRegra, salvarEscala, calibrar,
     gerarRascunho, exportar, copiar, importar, limpar, apagarRegraLista, desenharPoli, concluirPoli, editarVertices,
     apagarTerritorio, apagarTerreno, marcar, abrirRegra,
-    entrarArea, sairArea, selPonto, cliqueMini, origemMini, novoPonto, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
+    entrarArea, sairArea, selPonto, cliqueMini, origemMini, destinoMini, novoPonto, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
     cancelarPonto() { rtAddPonto = null; barra(); rtRender(); },
     secToggle(k, aberto) { if (aberto) rtSecAbertas.add(k); else rtSecAbertas.delete(k); },
     mostrar(k, v) { rtVer_[k] = !!v; rtRender(); },
     selTerritorio(id) { rtTerSel = id; if (rtVert && rtVert.tipo === 'terr' && rtVert.id !== id) rtVert = null; barra(); desenharPainel(); rtRender(); },
     setTerCam(id, v) { if (RT.territorios[id]) { RT.territorios[id].caminho = v; salvar(); desenharPainel(); depoisDeMudarRede(); } },
     setPatCam(v) { rtPatCam = v; },
-    setOD(q, v) { if (q === 'o') rtOrig = v; else rtDest = v; desenharPainel(); rtRender(); },
+    setOD(q, v) { if (q === 'o') rtOrig = v; else { rtDest = v; if (v !== '__d') rtDestMini = null; } desenharPainel(); rtRender(); },
     trocarOD() {
       const x = rtOrig; rtOrig = rtDest; rtDest = x;
       const p = rtPonto.o; rtPonto.o = rtPonto.d; rtPonto.d = p;
