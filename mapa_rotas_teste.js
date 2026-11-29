@@ -1037,10 +1037,14 @@
     } catch (e) { rtFichaErro = 'Não foi possível ler a lista de fichas.'; }
     if (rtAba === 'viagem') desenharPainel();
   }
+  // Ficha de teste (adm): o Time é TODA a tabela de capacidades, para testar sem fichas reais
+  const FICHA_TESTE = '__teste__';
+  const timeTeste = () => Object.values(RT.capacidades || {}).map(c => ({ nome: c.nome, apelido: '', level: '' }));
   async function escolherFicha(slug) {
     rtFicha = slug; rtTime = null; rtFichaErro = '';
     Object.keys(rtPk).forEach(k => { rtPk[k] = null; });
     if (rtTransp === 'ride' || rtTransp === 'fly') rtTransp = 'pe';
+    if (slug === FICHA_TESTE) { rtTime = timeTeste(); MODOS_PK.forEach(m => { const c = capazes(m.id); rtPk[m.id] = c[0] || null; }); desenharPainel(); rtRender(); return; }
     desenharPainel();
     if (!slug) return;
     try {
@@ -1060,10 +1064,11 @@
   function reqsEf() { const s = new Set(rtReqs); if (rtPk.surf) s.add('Surf'); if (rtPk.escalada) s.add('Escalada'); return s; }
   function htmlPersonagem() {
     if (!rtFichas) { carregarFichas(); return '<label class="rt-lbl">Personagem</label><div class="rt-dica">Carregando fichas…</div>'; }
-    const op = `<option value="">— sem personagem (transportes comuns) —</option>` + rtFichas.map(e => `<option value="${esc(e.slug)}"${e.slug === rtFicha ? ' selected' : ''}>${esc(e.nome)}${e.player ? ' · ' + esc(e.player) : ''}</option>`).join('');
+    const op = `<option value="">— sem personagem (transportes comuns) —</option><option value="${FICHA_TESTE}"${rtFicha === FICHA_TESTE ? ' selected' : ''}>Ficha de teste (adm) · todos os Pokémon da tabela</option>` + rtFichas.map(e => `<option value="${esc(e.slug)}"${e.slug === rtFicha ? ' selected' : ''}>${esc(e.nome)}${e.player ? ' · ' + esc(e.player) : ''}</option>`).join('');
     let h = `<label class="rt-lbl">Personagem <small>(Pokémon do Time Principal que levam o grupo)</small></label><select onchange="RTRotas.escolherFicha(this.value)">${op}</select>`;
     if (rtFichaErro) h += `<div class="rt-erro">${esc(rtFichaErro)}</div>`;
-    if (!rtFichas.length && !rtFichaErro) h += '<div class="rt-dica">Nenhuma ficha sua encontrada. Entre com o seu player no site.</div>';
+    if (!rtFichas.length && !rtFichaErro && rtFicha !== FICHA_TESTE) h += '<div class="rt-dica">Nenhuma ficha sua encontrada. Entre com o seu player no site, ou use a ficha de teste.</div>';
+    if (rtFicha === FICHA_TESTE) h += `<div class="rt-dica">Ficha só de teste: o Time são todas as espécies de Ajustes → Capacidades dos Pokémon${rtTime && rtTime.length ? '' : ' (ainda vazia: adicione espécies lá)'}. Não existe no Fichário.</div>`;
     if (rtFicha && !rtTime && !rtFichaErro) h += '<div class="rt-dica">Lendo a ficha…</div>';
     if (rtTime) {
       h += `<div class="rt-pk-time">${rtTime.map(x => { const c = capDe(x.nome), tags = c ? MODOS_PK.filter(m => num(c[m.id]) > 0).map(m => m.label + ' ' + num(c[m.id])) : []; return `<span class="${tags.length ? 'on' : ''}" title="${esc(tags.length ? tags.join(' · ') + ' km/h' : 'sem capacidade de transporte na tabela')}">${esc(x.apelido || x.nome)}${tags.length ? '<small>' + esc(tags.join(' · ')) + '</small>' : ''}</span>`; }).join('') || '<em>Time vazio</em>'}</div>`;
@@ -1758,7 +1763,7 @@
       <div class="rt-row"><input id="rtCapNova" placeholder="Espécie (ex.: Mudsdale)"><button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.novaCap(document.getElementById('rtCapNova').value)">${ic('mais', 15)}Adicionar</button></div>`;
   }
   // depois de mudar a tabela de capacidades: reavalia os Pokémon escolhidos
-  function refrescarPk() { if (!rtTime) return; MODOS_PK.forEach(m => { const c = capazes(m.id), a = rtPk[m.id]; rtPk[m.id] = a ? c.find(p => p.i === a.i) || c[0] || null : c[0] || null; }); }
+  function refrescarPk() { if (rtFicha === FICHA_TESTE) rtTime = timeTeste(); if (!rtTime) return; MODOS_PK.forEach(m => { const c = capazes(m.id), a = rtPk[m.id]; rtPk[m.id] = a ? c.find(p => p.i === a.i) || c[0] || null : c[0] || null; }); }
   function salvarEscala() { const v = num($('rtEscala').value); if (v > 0) { RT.km_por_px = v / 100; salvar(); desenharPainel(); toast('Escala atualizada'); } }
   function calibrar() {
     const t = RT.trechos.find(x => x.id === $('rtCalT').value), km = num($('rtCalKm').value);
@@ -2519,7 +2524,7 @@
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     escolherFicha,
     setPk(modo, i) { const c = capazes(modo); rtPk[modo] = i === '' ? null : c.find(p => String(p.i) === String(i)) || null; if (!rtPk.ride && rtTransp === 'ride') rtTransp = 'pe'; if (!rtPk.fly && rtTransp === 'fly') rtTransp = 'pe'; desenharPainel(); rtRender(); },
-    novaCap(nome) { nome = String(nome || '').trim(); const k = nrmPk(nome); if (!k) return; RT.capacidades = RT.capacidades || {}; if (!RT.capacidades[k]) RT.capacidades[k] = { nome }; salvar(); desenharPainel(); },
+    novaCap(nome) { nome = String(nome || '').trim(); const k = nrmPk(nome); if (!k) return; RT.capacidades = RT.capacidades || {}; if (!RT.capacidades[k]) RT.capacidades[k] = { nome }; salvar(); refrescarPk(); desenharPainel(); },
     setCap(k, m, v) { const c = (RT.capacidades || {})[k]; if (!c) return; if (m === 'ritmo') { v = String(v).trim(); if (v) c.ritmo = v; else delete c.ritmo; } else { const n = num(v); if (n > 0) c[m] = n; else delete c[m]; } salvar(); refrescarPk(); },
     apagarCap(k) { if (RT.capacidades) delete RT.capacidades[k]; salvar(); refrescarPk(); desenharPainel(); },
     setRitmo(k, v) { RT.ritmos = RT.ritmos || {}; v = String(v).trim(); if (v && !lerRitmo(v)) { toast('Não entendi o ritmo. Use, por exemplo: 8h 100%, 3h 40%'); return; } if (v) RT.ritmos[k] = v; else delete RT.ritmos[k]; salvar(); },
