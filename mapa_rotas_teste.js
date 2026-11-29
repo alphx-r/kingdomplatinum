@@ -1477,17 +1477,17 @@
     toast(sai > ms0 ? `${quem}: partida agendada para ${fmtData(sai)}. Chegada prevista: ${fmtData(v.chegada)}` : `${quem} partiu. Chegada prevista: ${fmtData(v.chegada)}`);
     desenharPainel(); rtRender();
   }
-  function interromper(ficha) {
+  async function interromper(ficha) {
     const v = emViagem(ficha); if (!v) return;
     if (!podeInterromper(v)) return toast('Só o próprio player ou a administração podem interromper esta viagem.');
     const e = estadoEm(v, agora());
     if (e.fase === 'agendada') {
-      if (!confirm(`Cancelar a partida de ${nomesDoRegistro(v).join(', ')} marcada para ${fmtData(v.partida)}?`)) return;
+      if (!await confirmar(`Cancelar a partida de ${nomesDoRegistro(v).join(', ')} marcada para ${fmtData(v.partida)}?`)) return;
       VJ.viagens = VJ.viagens.filter(x => x !== v); salvarVJ(); toast('Partida cancelada.');
       if (ficha === rtFicha) partidaNaPosicao(true);
       desenharPainel(); rtRender(); if ($('rtModal').classList.contains('vj')) jogadores(); return;
     }
-    if (!confirm(`Interromper a viagem de ${nomesDoRegistro(v).join(', ')}? ${v.grupo ? 'O grupo inteiro fica' : 'O personagem fica'} onde está agora (${e.onde}).`)) return;
+    if (!await confirmar(`Interromper a viagem de ${nomesDoRegistro(v).join(', ')}? ${v.grupo ? 'O grupo inteiro fica' : 'O personagem fica'} onde está agora (${e.onde}).`)) return;
     v.fim = agora(); v.fimPt = pct(e.q); salvarVJ();
     toast(`${v.nome} parou em ${e.onde}.`);
     if (ficha === rtFicha) partidaNaPosicao(true);
@@ -1736,8 +1736,8 @@
     toast(feitos ? feitos + ' viagem(ns) simulada(s) criada(s).' : 'Não encontrei caminhos para simular. Desenhe mais trechos na Rede.');
     atualizarViajantes(); jogadores();
   }
-  function limparViagens(soSim) {
-    if (!soSim && !confirm('Apagar todas as viagens e posições do teste neste navegador?')) return;
+  async function limparViagens(soSim) {
+    if (!soSim && !await confirmar('Apagar todas as viagens e posições do teste neste navegador?')) return;
     VJ.viagens = soSim ? VJ.viagens.filter(v => !v.simulada) : [];
     salvarVJ(); vjSel = null; atualizarViajantes(); if (rtAba === 'viagem') desenharPainel(); jogadores();
   }
@@ -1811,9 +1811,9 @@
     const v = ultimaDe(ficha); if (!v) return;
     vjColocar = { mover: ficha, tipo: v.tipo || 'personagem', nome: v.nome, ficha, destaque: v.destaque, img: v.img }; vjSel = null; fecharModal(); barra();
   }
-  function removerAdm(ficha) {
+  async function removerAdm(ficha) {
     if (!staffOk()) return;
-    const v = ultimaDe(ficha); if (!v || !confirm(`Remover ${v.nome} do mapa?`)) return;
+    const v = ultimaDe(ficha); if (!v || !await confirmar(`Remover ${v.nome} do mapa?`)) return;
     VJ.viagens = VJ.viagens.filter(x => x.ficha !== ficha); salvarVJ(); vjSel = null; atualizarViajantes();
     if ($('rtModal').classList.contains('vj')) jogadores();
   }
@@ -2116,7 +2116,7 @@
   }
   function apagarRegra(id) { delete RT.locais[id]; salvar(); desenharPainel(); depoisDeMudarRede(); }
   function abrirRegra(id) { carregarRegra(id, true); const f = $('rtRegraForm'); if (f) f.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
-  function apagarRegraLista(id) { if (confirm('Excluir a regra de ' + nomeDe(id) + '?')) apagarRegra(id); }
+  async function apagarRegraLista(id) { if (await confirmar('Excluir a regra de ' + nomeDe(id) + '?')) apagarRegra(id); }
 
 
   // ── Aba Clima (zonas climáticas → Weather Cast) ───────────────────────────
@@ -2314,11 +2314,12 @@
   }
   // eventos naturais de -7 a +21 dias do relógio atual
   function eventosNaturais() {
-    if (RT.eventos_naturais === false || !WC()) return [];
+    const ativos = RT.eventos_ativos || {};
+    if (!WC() || !EV_NATURAIS.some(m => ativos[m.tipo])) return [];
     const est = estAtiva(), hoje = diaNum(hojeStr()), zonas = [...new Set((RT.climas || []).map(z => z.zona))], out = [];
     for (let w = Math.floor((hoje - 7) / 7); w <= Math.floor((hoje + 21) / 7); w++) {
       zonas.forEach(z => {
-        const cands = EV_NATURAIS.filter(m => m.zonas.includes(z) && m.est.includes(est));
+        const cands = EV_NATURAIS.filter(m => ativos[m.tipo] && m.zonas.includes(z) && m.est.includes(est));
         for (const m of cands) {
           const h = hashS(m.tipo + '|' + z + '|' + w);
           if ((h % 1000) / 1000 >= m.chance) continue;
@@ -2375,11 +2376,12 @@
       </details>`;
   }
   function htmlNaturais() {
-    const on = RT.eventos_naturais !== false, hj = hojeStr();
+    const at = RT.eventos_ativos || {}, on = EV_NATURAIS.some(m => at[m.tipo]), hj = hojeStr();
     const l = eventosNaturais().filter(e => e.data_fim >= hj).sort((a, b) => a.data_inicio.localeCompare(b.data_inicio));
     const fmtD = d => d.slice(8, 10) + '/' + d.slice(5, 7);
-    return `<label class="rt-check"><input type="checkbox" ${on ? 'checked' : ''} onchange="RTRotas.setNaturais(this.checked)"> Eventos naturais automáticos (por tipo de zona e estação)</label>
-      <div class="rt-dica">Uma chance por semana em cada tipo de zona desenhada, sorteada igual para todos. Estação considerada: ${esc(EST_LABEL[estAtiva()] || estAtiva())}. Modelos: ${EV_NATURAIS.map(m => m.ico + ' ' + esc(m.nome) + ' ' + Math.round(m.chance * 100) + '%').join(' · ')}.</div>
+    return `<label class="rt-lbl">Eventos naturais possíveis <small>(só os marcados podem surgir sozinhos)</small></label>
+      <div class="rt-ev-ativos">${EV_NATURAIS.map(m => `<label class="rt-ev-at${at[m.tipo] ? ' on' : ''}" title="${esc(m.zonas.join(', '))} · ${esc(m.est.map(e => EST_LABEL[e]).join(', '))}"><input type="checkbox" ${at[m.tipo] ? 'checked' : ''} onchange="RTRotas.setEvAtivo('${m.tipo}',this.checked)"><span>${m.ico} ${esc(m.nome)}<small>${Math.round(m.chance * 100)}%/semana · ${m.dur[0]}–${m.dur[1]} dias</small></span></label>`).join('')}</div>
+      <div class="rt-dica">Cada evento marcado tem uma chance por semana em cada tipo de zona onde faz sentido (passe o mouse para ver quais), sorteada igual para todos. Estação considerada: ${esc(EST_LABEL[estAtiva()] || estAtiva())}. Um evento desmarcado ainda pode ser forçado abaixo.</div>
       ${on ? (l.length ? `<ul class="rt-lista">${l.map(e => { const m = evModelo(e.tipo), agoraEv = e.data_inicio <= hj; return `<li${e.cancelado ? ' style="opacity:.5"' : ''}><span class="rt-dot" style="background:${agoraEv ? '#dc2626' : '#0ea5e9'}"></span><div class="rt-li-txt"><b>${m.ico} ${esc(m.nome)}${e.cancelado ? ' (cancelado)' : agoraEv ? ' · agora' : ''}</b>
         <small>zona ${esc(e.escopo_valor)} · ${fmtD(e.data_inicio)} a ${fmtD(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${e.temp_min != null ? ' · ' + e.temp_min + '° a ' + e.temp_max + '°' : ''}</small></div>
         <button class="rt-btn rt-btn-sm" onclick="RTRotas.cancelarNatural('${esc(e.id)}',${e.cancelado})">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></li>`; }).join('')}</ul>` : '<div class="rt-dica">Nenhum evento natural nas próximas 3 semanas para as zonas desenhadas.</div>') : ''}`;
@@ -2517,8 +2519,8 @@
     if (z.tipo === 'montanha') z.alt = Math.max(0, num($('rtUAlt').value)); else delete z.alt;
     salvar(); fecharModal(); desenharPainel(); rtRender();
   }
-  function apagarMicro(id) {
-    if (!confirm('Excluir este microclima?')) return;
+  async function apagarMicro(id) {
+    if (!await confirmar('Excluir este microclima?')) return;
     RT.microclimas = (RT.microclimas || []).filter(z => z.id !== id); if (rtVert && rtVert.id === id) rtVert = null;
     salvar(); desenharPainel();
   }
@@ -2556,8 +2558,8 @@
     }
     salvar(); fecharModal(); desenharPainel(); rtRender();
   }
-  function apagarZona(id) {
-    if (!confirm('Excluir esta zona climática?')) return;
+  async function apagarZona(id) {
+    if (!await confirmar('Excluir esta zona climática?')) return;
     RT.climas = (RT.climas || []).filter(z => z.id !== id); if (rtVert && rtVert.id === id) rtVert = null;
     salvar(); desenharPainel();
   }
@@ -2675,7 +2677,7 @@
       RT = Object.assign(vazio(), d); salvar(); desenharPainel(); toast('Rede importada: ' + RT.trechos.length + ' trechos');
     }).catch(() => toast('Arquivo inválido'));
   }
-  function limpar() { if (!confirm('Apagar toda a rede de teste deste navegador?')) return; RT = vazio(); rtOpcoes = null; rtVert = null; salvar(); desenharPainel(); }
+  async function limpar() { if (!await confirmar('Apagar toda a rede de teste deste navegador?')) return; RT = vazio(); rtOpcoes = null; rtVert = null; salvar(); desenharPainel(); }
 
   // ── Territórios e terrenos (polígonos) ───────────────────────────────────
   function desenharPoli(alvo) {
@@ -2721,13 +2723,13 @@
     depoisDeMudarRede();
   }
   function editarVertices(alvo) { rtVert = alvo && polAlvo(alvo) ? alvo : null; barra(); desenharPainel(); rtRender(); }
-  function apagarTerritorio(id) {
-    if (!confirm('Excluir o território de ' + nomeDe(id) + '?')) return;
+  async function apagarTerritorio(id) {
+    if (!await confirmar('Excluir o território de ' + nomeDe(id) + '?')) return;
     delete RT.territorios[id]; if (rtVert && rtVert.id === id) rtVert = null;
     salvar(); desenharPainel(); depoisDeMudarRede();
   }
-  function apagarTerreno(id) {
-    if (!confirm('Excluir esta área de terreno?')) return;
+  async function apagarTerreno(id) {
+    if (!await confirmar('Excluir esta área de terreno?')) return;
     RT.terrenos = (RT.terrenos || []).filter(p => p.id !== id); if (rtVert && rtVert.id === id) rtVert = null;
     salvar(); desenharPainel(); depoisDeMudarRede();
   }
@@ -2793,7 +2795,7 @@
     barra(); rtRender();
   }
   function desfazer() { if (rtDraw && rtDraw.pts.length) { rtDraw.pts.pop(); barra(); rtRender(); } }
-  function cliquePin(id) {
+  async function cliquePin(id) {
     if (!rtDraw.a) { rtDraw.a = id; barra(); rtRender(); return; }
     if (id === rtDraw.a) return;
     if (rtDraw.bFixo && id !== rtDraw.bFixo) { toast('Termine em ' + nomeDe(rtDraw.bFixo) + ' (redesenhando este trecho)'); return; }
@@ -2806,7 +2808,7 @@
       return;
     }
     const dup = RT.trechos.find(t => (t.a === d.a && t.b === id) || (t.a === id && t.b === d.a));
-    if (dup && !confirm('Já existe um trecho entre esses dois locais. Criar outro (caminho alternativo)?')) return;
+    if (dup && !await confirmar('Já existe um trecho entre esses dois locais. Criar outro (caminho alternativo)?')) return;
     const t = { id: novoId(), a: d.a, b: id, pts: d.pts, caminho: 'estrada', mao_unica: false, status: 'aberta', requisito: '', km_manual: 0, nota: '' };
     RT.trechos.push(t); salvar();
     editarTrecho(t.id, true);
@@ -2921,9 +2923,9 @@
     salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
   function moverJuncao(jid) { fecharModal(); rtMoverJ = jid && ehJunc(jid) ? jid : null; barra(); rtRender(); }
-  function apagarJuncao(jid) {
+  async function apagarJuncao(jid) {
     const ts = trechosDe(jid);
-    if (!confirm(ts.length ? `Excluir ${nomeDe(jid)} e os ${ts.length} trecho(s) ligados a ele?` : `Excluir ${nomeDe(jid)}?`)) return;
+    if (!await confirmar(ts.length ? `Excluir ${nomeDe(jid)} e os ${ts.length} trecho(s) ligados a ele?` : `Excluir ${nomeDe(jid)}?`)) return;
     RT.trechos = RT.trechos.filter(t => !ts.includes(t));
     delete RT.juncoes[jid];
     ts.forEach(t => [t.a, t.b].forEach(limparJuncao));
@@ -2991,6 +2993,23 @@
     abrirModal();
   }
   function fecharModal() { $('rtModal').classList.remove('open', 'min', 'vj'); }
+  // Confirmação no estilo do mapa (no lugar do confirm() do navegador). Devolve uma Promise<boolean>.
+  function confirmar(msg, ok) {
+    const verbo = ok || ((/^(Excluir|Apagar|Remover|Interromper|Cancelar a partida|Criar outro)/.exec(msg) || [])[1] || 'Confirmar').replace('Cancelar a partida', 'Cancelar partida');
+    const perigo = /^(Excluir|Apagar|Remover|Interromper|Cancelar)/.test(verbo);
+    const tit = /\?/.test(msg) ? msg.slice(0, msg.indexOf('?') + 1) : msg, resto = /\?/.test(msg) ? msg.slice(msg.indexOf('?') + 1).trim() : '';
+    return new Promise(res => {
+      const ant = document.getElementById('rtConf'); if (ant) ant.remove();
+      const d = document.createElement('div'); d.id = 'rtConf'; d.className = 'rt-conf';
+      d.innerHTML = `<div class="rt-conf-box" role="alertdialog" aria-modal="true"><div class="rt-conf-tit">${esc(tit)}</div>${resto ? `<div class="rt-conf-txt">${esc(resto)}</div>` : ''}
+        <div class="rt-conf-acoes"><button class="rt-btn" data-v="0">Voltar</button><button class="rt-btn ${perigo ? 'rt-btn-del rt-conf-perigo' : 'rt-btn-pri'}" data-v="1">${esc(verbo)}</button></div></div>`;
+      const fim = v => { document.removeEventListener('keydown', tecla, true); d.remove(); res(v); };
+      const tecla = e => { if (e.key === 'Escape') { e.stopPropagation(); fim(false); } else if (e.key === 'Enter') { e.preventDefault(); fim(true); } };
+      d.addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) fim(b.dataset.v === '1'); else if (e.target === d) fim(false); });
+      document.addEventListener('keydown', tecla, true);
+      document.body.appendChild(d); d.querySelector('button[data-v="1"]').focus();
+    });
+  }
   function abrirModal() { const m = $('rtModal'); m.classList.remove('min', 'vj'); m.classList.add('open'); }
   // Modal minimizado: some a camada escura e ele vira uma barrinha no rodapé; o formulário
   // continua preenchido (nada é salvo nem descartado) e o mapa pode ser usado.
@@ -3005,9 +3024,9 @@
     t.rascunho = false;
     salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
-  function apagarTrecho(id) {
+  async function apagarTrecho(id) {
     const tx = RT.trechos.find(t => t.id === id);
-    if (!confirm('Excluir o trecho ' + (tx ? nomeTrecho(tx) : '') + '?')) return;
+    if (!await confirmar('Excluir o trecho ' + (tx ? nomeTrecho(tx) : '') + '?')) return;
     RT.trechos = RT.trechos.filter(t => t.id !== id);
     if (tx) [tx.a, tx.b].forEach(limparJuncao);
     salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
@@ -3195,9 +3214,9 @@
     salvar(); fecharModal(); desenharArea();
   }
   function moverPonto(pid) { fecharModal(); rtAddPonto = { mover: pid }; barra(); rtRender(); }
-  function apagarPonto(pid) {
+  async function apagarPonto(pid) {
     const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
-    if (!confirm('Excluir o mini-local ' + q.nome + '?')) return;
+    if (!await confirmar('Excluir o mini-local ' + q.nome + '?')) return;
     RT.pontos[rtArea] = pontosDe(rtArea).filter(x => x.id !== pid);
     if (rtPontoSel === pid) rtPontoSel = null;
     salvar(); fecharModal(); desenharArea();
@@ -3398,7 +3417,7 @@
     },
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo, cancelarNatural,
-    setNaturais(v) { RT.eventos_naturais = !!v; salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes(); },
+    setEvAtivo(t, v) { RT.eventos_ativos = Object.assign({}, RT.eventos_ativos || {}, { [t]: !!v }); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes(); },
     setRepel(v) { rtRepel = !!v; desenharPainel(); },
     setClimaRota(v) { RT.clima_rota = !!v; salvar(); rtClimaCache.clear(); desenharPainel(); rtRender(); },
     setItemViagem(k, v) { RT.itens_viagem = Object.assign({}, RT.itens_viagem || {}, { [k]: /_h$/.test(k) ? (num(v) || ITENS_PADRAO[k]) : String(v).trim() }); salvar(); desenharPainel(); },
