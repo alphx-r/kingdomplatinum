@@ -307,7 +307,7 @@ function climaDoLocal(local, data, estacaoOverride){
 
   const semEventoDeTemp = !(forcado && (forcado.temp_min != null || forcado.temp_max != null));
   let limite = null, travouLimite = false;
-  if (semEventoDeTemp){
+  if (semEventoDeTemp && !faixa._semTrava){
     limite = limiteDeLatitude(local, faixa.zona);
     if (limite){
       const antesDoLimite = temp;
@@ -370,50 +370,67 @@ function dentroPoligono(p, poly){
   }
   return d;
 }
-// zonas: [{ zona, pts:[[x%,y%],...] }] · escala: { W, H, kmPorPx } (tamanho da imagem do mapa)
-// Devolve a mistura de zonas no ponto: [{ zona, peso }] (pesos somam 1), ou [] se não há zona perto.
+// zonas: [{ id, zona, nome?, ajustes?, pts:[[x%,y%],...] }] · escala: { W, H, kmPorPx } (tamanho da imagem)
+//   ajustes (opcional): { primavera:{ tempMin, tempMax, umid }, verao:{...}, ... } — valores finais
+//   da zona naquela estação (o que ficar vazio segue o tipo + pins norte/sul).
+// Devolve a mistura no ponto: [{ id, zona, nome, ajustes, peso }] (pesos somam 1), ou [] se não há zona
+// perto. .sobrepostas = outras zonas que também cobrem o ponto (vale a desenhada por último).
 function misturaDeZonas(ponto, zonas, escala, faixaKm){
   const { W = 1400, H = 674, kmPorPx = 0.25 } = escala || {};
   const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
   const B = Math.max(1, Number(faixaKm) || 30);
   const polys = (zonas || []).filter(z => z && ZONA_PERFIL[z.zona] && (z.pts || []).length >= 3)
-    .map(z => ({ zona: z.zona, km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
+    .map(z => ({ id: z.id, zona: z.zona, nome: z.nome || '', ajustes: z.ajustes || null, km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
   // dentro de mais de uma (sobreposição): vale a desenhada por último
   let casa = -1;
-  polys.forEach((z, i) => { if (dentroPoligono(P, z.km)) casa = i; });
-  const pesos = {};
+  const dentro = [];
+  polys.forEach((z, i) => { if (dentroPoligono(P, z.km)) { casa = i; dentro.push(z); } });
+  const pesos = [];
   polys.forEach((z, i) => {
     let w;
     if (i === casa) w = 1;
     else {
+      // fora dela: distância até a borda dela · coberta por uma zona desenhada depois (ex.: um
+      // oásis dentro do deserto): distância até a borda da zona de cima
+      const borda = dentro.includes(z) ? polys[casa].km : z.km;
       let d = Infinity;
-      for (let k = 0; k < z.km.length; k++) d = Math.min(d, distSegmento(P, z.km[k], z.km[(k + 1) % z.km.length]));
+      for (let k = 0; k < borda.length; k++) d = Math.min(d, distSegmento(P, borda[k], borda[(k + 1) % borda.length]));
       if (d >= B) return;
       const s = 1 - d / B; w = s * s * (3 - 2 * s); // suave na saída da faixa
     }
-    pesos[z.zona] = Math.max(pesos[z.zona] || 0, w);
+    pesos.push({ id: z.id, zona: z.zona, nome: z.nome, ajustes: z.ajustes, w });
   });
-  const tot = Object.values(pesos).reduce((a, b) => a + b, 0);
+  const tot = pesos.reduce((a, b) => a + b.w, 0);
   if (!tot) return [];
-  return Object.keys(pesos).map(zona => ({ zona, peso: pesos[zona] / tot })).sort((a, b) => b.peso - a.peso);
+  const out = pesos.map(({ w, ...z }) => Object.assign(z, { peso: w / tot })).sort((a, b) => b.peso - a.peso);
+  out.sobrepostas = dentro.slice(0, -1).map(z => z.nome || z.zona);
+  return out;
 }
 function faixaPorMistura(ponto, mistura, estacao){
   let tMin = 0, tMax = 0, umid = 0, vento = 0, grad = 0;
   const cond = {};
   let sup = null;
-  mistura.forEach(({ zona, peso }) => {
+  mistura.forEach(({ zona, peso, ajustes }) => {
     const p = perfilDoLocal({ pos_x: ponto.x, pos_y: ponto.y, zona_climatica: zona }, estacao);
+    const aj = ajustes && ajustes[estacao];
+    const ok = v => v !== '' && v != null && Number.isFinite(Number(v));
+    if (aj && ok(aj.tempMin)) p.tempMin = Number(aj.tempMin);
+    if (aj && ok(aj.tempMax)) p.tempMax = Number(aj.tempMax);
+    if (aj && ok(aj.umid)) p.umid = Number(aj.umid);
     tMin += p.tempMin * peso; tMax += p.tempMax * peso; umid += p.umid * peso; vento += p.vento * peso; grad += p.gradiente * peso;
     if (!sup) sup = p._superficie;
     const tot = Object.values(p.condPesos).reduce((a, b) => a + b, 0) || 1;
     Object.keys(p.condPesos).forEach(k => { cond[k] = (cond[k] || 0) + p.condPesos[k] / tot * 100 * peso; });
   });
   Object.keys(cond).forEach(k => { cond[k] = Math.round(cond[k] * 10) / 10; if (!cond[k]) delete cond[k]; });
+  // zona dominante com temperatura própria nesta estação: a trava de latitude não corta
+  const ajDom = mistura[0].ajustes && mistura[0].ajustes[estacao];
+  const semTrava = !!(ajDom && ['tempMin', 'tempMax'].some(k => ajDom[k] !== '' && ajDom[k] != null));
   const dom = mistura[0].zona, base = ZONA_PERFIL[dom].estacoes[estacao] || ZONA_PERFIL[dom].estacoes.primavera;
   return {
     zona: dom, bg: ZONA_PERFIL[dom].bg, condPesos: cond, gradiente: grad,
     tempMin: tMin, tempMax: tMax, umid, vento,
-    _base: { tempMin: base.tempMin, tempMax: base.tempMax }, _superficie: sup, _vizinhos: [], _mistura: mistura
+    _base: { tempMin: base.tempMin, tempMax: base.tempMax }, _superficie: sup, _vizinhos: [], _mistura: mistura, _semTrava: semTrava
   };
 }
 // Clima de um ponto qualquer do mapa (x,y em %) a partir das zonas desenhadas.

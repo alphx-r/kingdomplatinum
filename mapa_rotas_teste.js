@@ -35,7 +35,7 @@
      territorios:{ <local_id>:{ pts:[[x%,y%],...], caminho } },
      terrenos:[{ id, caminho, pts:[[x%,y%],...] }],
      juncoes:{ <id>:{ x, y, nome } },
-     climas:[{ id, zona, pts:[[x%,y%],...] }], clima_faixa_km }
+     climas:[{ id, zona, nome?, ajustes?:{ <estação>:{ tempMin, tempMax, umid } }, pts:[[x%,y%],...] }], clima_faixa_km }
 
    ZONAS CLIMÁTICAS (aba Clima): polígonos de zona do Weather Cast (Desértica, Tropical...).
    O clima de qualquer ponto vem de WeathercastCalc.climaNoPonto (weathercast_calc.js), que
@@ -721,8 +721,8 @@
     if (abaClima && rtVer_.climas) (RT.climas || []).forEach(z => {
       if ((z.pts || []).length < 3) return;
       const cor = corZona(z.zona), sel = rtVert && rtVert.tipo === 'clima' && rtVert.id === z.id;
-      h += `<polygon points="${ptsPct(z.pts)}" class="rt-clima${sel ? ' rt-sel' : ''}${rtCalor ? ' rt-clima-calor' : ''}" style="fill:${cor};stroke:${cor}"><title>${esc(z.zona)}</title></polygon>`;
-      l += lab(centroide(z.pts.map(px)), `<span class="rt-lab-ter"><i style="background:${cor}"></i>${esc(z.zona)}</span>`);
+      h += `<polygon points="${ptsPct(z.pts)}" class="rt-clima${sel ? ' rt-sel' : ''}${rtCalor ? ' rt-clima-calor' : ''}" style="fill:${cor};stroke:${cor}"><title>${esc(nomeZona(z))}</title></polygon>`;
+      l += lab(centroide(z.pts.map(px)), `<span class="rt-lab-ter"><i style="background:${cor}"></i>${esc(z.nome || z.zona)}${z.nome ? '<em>' + esc(z.zona) + '</em>' : ''}${temAjuste(z) ? ' ✎' : ''}</span>`);
     });
     if (abaClima && rtClimaPt) l += lab(px(rtClimaPt), cartaoClima(rtClimaPt), 'rt-lab-clima');
     if (rede && rtVer_.terrenos) (RT.terrenos || []).forEach(p => {
@@ -1241,6 +1241,9 @@
   const WC = () => window.WeathercastCalc || null;
   const ZONAS = () => WC() ? Object.keys(WC().ZONA_PERFIL) : [];
   const corZona = z => (WC() && WC().ZONA_PERFIL[z] ? WC().ZONA_PERFIL[z].bg[0] : '#888');
+  const nomeZona = z => z.nome ? z.nome + ' (' + z.zona + ')' : z.zona;
+  const vazioN = v => v === '' || v == null;
+  const temAjuste = z => !!(z.ajustes && Object.values(z.ajustes).some(a => a && ['tempMin', 'tempMax', 'umid'].some(k => !vazioN(a[k]))));
   const EST_LABEL = { primavera: 'Primavera', verao: 'Verão', outono: 'Outono', inverno: 'Inverno' };
   const estAtiva = () => rtEstAtiva || (WC() ? WC().estacaoPorMesFallback() : 'primavera');
   function optsClima(est) {
@@ -1303,7 +1306,7 @@
     const terr = terrEm(px(p));
     if (!hoje) return `<div class="rt-cl">${x}<div class="rt-cl-tit">Fora das zonas</div><small>${terr ? esc(nomeDe(terr)) + ' · ' : ''}Nenhuma zona climática aqui nem na faixa de transição. O Weather Cast atual usaria o bioma do local.</small></div>`;
     const f = hoje.faixa, dbg = hoje._debug;
-    const chances = Object.entries(f.condPesos).sort((a, b) => b[1] - a[1]).slice(0, 5)
+    const chances = Object.entries(f.condPesos).filter(e => e[1] >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 5)
       .map(([k, v]) => `<span>${esc((WC().CONDICOES[k] || {}).nome || k)} <b>${Math.round(v)}%</b></span>`).join('');
     const estacoes = ['primavera', 'verao', 'outono', 'inverno'].map(est => {
       const fx = WC().faixaPorMistura(pt, hoje.mistura, est);
@@ -1311,9 +1314,11 @@
     }).join('');
     return `<div class="rt-cl" onclick="event.stopPropagation()">${x}
       <div class="rt-cl-tit">${terr ? esc(nomeDe(terr)) : 'Ponto do mapa'}</div>
-      <div class="rt-cl-mix">${hoje.mistura.map(m => `<span style="--c:${corZona(m.zona)}"><i></i>${esc(m.zona)} ${Math.round(m.peso * 100)}%</span>`).join('')}</div>
+      <div class="rt-cl-mix">${hoje.mistura.map(m => `<span style="--c:${corZona(m.zona)}" title="${esc(m.zona)}"><i></i>${esc(m.nome || m.zona)} ${Math.round(m.peso * 100)}%</span>`).join('')}</div>
+      ${hoje.mistura.sobrepostas && hoje.mistura.sobrepostas.length ? `<div class="rt-cl-aviso">Este ponto também está dentro de ${esc(hoje.mistura.sobrepostas.join(', '))}; vale a zona desenhada por último.</div>` : ''}
       <div class="rt-cl-hoje"><b>${fmtT(hoje.temp)}</b><span>${esc(hoje.condicao.nome)}<small>Hoje · ${esc(EST_LABEL[hoje.estacao] || hoje.estacao)} · umidade ${hoje.umidade}% · vento ${hoje.vento} km/h</small></span></div>
       ${dbg.travouLimite ? `<div class="rt-cl-aviso">A trava de latitude limitou a temperatura (${fmtT(dbg.limite.floor)} a ${fmtT(dbg.limite.ceiling)} nesta altura do mapa).</div>` : ''}
+      ${hoje.faixa._semTrava ? `<div class="rt-cl-dica">Faixa de temperatura definida na zona ${esc(hoje.mistura[0].nome || hoje.mistura[0].zona)} (a trava de latitude não se aplica).</div>` : ''}
       ${hoje.forcado ? `<div class="rt-cl-aviso">Evento climático forçado ativo.</div>` : ''}
       <div class="rt-cl-sub">Chances de condição</div><div class="rt-cl-ch">${chances}</div>
       <div class="rt-cl-sub">Faixa por estação</div><table class="rt-cl-est"><tr>${estacoes}</tr></table>
@@ -1340,11 +1345,63 @@
         <select style="width:auto" onchange="RTRotas.setCalorEst(this.value)"><option value="ativa"${rtCalorEst === 'ativa' ? ' selected' : ''}>Estação ativa (${esc(EST_LABEL[estAtiva()] || estAtiva())})</option>${Object.keys(EST_LABEL).map(k => `<option value="${k}"${rtCalorEst === k ? ' selected' : ''}>${EST_LABEL[k]}</option>`).join('')}</select>
       </div>
       ${rtCalor ? `<div class="rt-cl-leg">${legenda}</div><div class="rt-dica">Cor = média entre a mínima e a máxima da estação, já com os pins norte/sul. A trava de latitude só vale para a temperatura do dia.</div>` : ''}
-      <label class="rt-lbl">Zonas desenhadas (${zs.length})</label>
+      <label class="rt-lbl">Zonas desenhadas (${zs.length}) <small>· onde duas se sobrepõem, vale a de baixo na lista (desenhada por último)</small></label>
       ${zs.length ? `<ul class="rt-lista">${zs.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corZona(z.zona)}"></span>
-        <div class="rt-li-txt"><select class="rt-sel-mini" onchange="RTRotas.setZona('${esc(z.id)}',this.value)">${opZ(z.zona)}</select><small>${z.pts.length} vértices${ed(z) ? ' · ajustando' : ''}</small></div>
+        <div class="rt-li-txt"><b>${esc(z.nome || z.zona)}</b><small>${z.nome ? esc(z.zona) + ' · ' : ''}${z.pts.length} vértices${temAjuste(z) ? ' · faixa própria' : ''}${ed(z) ? ' · ajustando' : ''}</small></div>
+        <button class="rt-ib" onclick="RTRotas.editarZona('${esc(z.id)}')" title="Nome, tipo e faixa de temperatura">${ic('ajustes', 14)}</button>
         <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'clima',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
         ${btnDel(`RTRotas.apagarZona('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhuma zona ainda.</div>'}`;
+  }
+
+  // Modal da zona: nome, tipo e faixa por estação (vazio = sugestão do tipo + pins norte/sul)
+  function sugestaoZona(z, est) {
+    const c = centroide(z.pts), f = WC().faixaPorMistura({ x: c[0], y: c[1] }, [{ zona: z.zona, peso: 1 }], est);
+    return { tempMin: Math.round(f.tempMin), tempMax: Math.round(f.tempMax), umid: Math.round(f.umid) };
+  }
+  function linhasZona(z) {
+    return Object.keys(EST_LABEL).map(est => {
+      const sg = sugestaoZona(z, est), a = (z.ajustes && z.ajustes[est]) || {};
+      const inp = (k, suf) => `<input type="number" step="1" data-est="${est}" data-k="${k}" value="${vazioN(a[k]) ? '' : esc(a[k])}" placeholder="${sg[k]}" title="Sugestão: ${sg[k]}${suf}">`;
+      return `<tr><th>${EST_LABEL[est]}</th><td>${inp('tempMin', '°C')}</td><td>${inp('tempMax', '°C')}</td><td>${inp('umid', '%')}</td></tr>`;
+    }).join('');
+  }
+  function editarZona(id) {
+    const z = (RT.climas || []).find(x => x.id === id); if (!z || !WC()) return;
+    const m = $('rtModal');
+    m.innerHTML = `<div class="rt-modal">
+      <div class="rt-head"><div class="rt-tit">${ic('termo', 16)}Zona climática<small class="rt-min-so">${esc(nomeZona(z))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body">
+        <label class="rt-lbl">Nome</label>
+        <input id="rtZNome" value="${esc(z.nome || '')}" placeholder="Ex.: Região de Flowrest City" maxlength="60">
+        <label class="rt-lbl">Tipo <small>(define as chances de sol, chuva, neve… e a sugestão abaixo)</small></label>
+        <select id="rtZTipo" onchange="RTRotas.trocarTipoZona('${esc(z.id)}',this.value)">${ZONAS().map(t => `<option${t === z.zona ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+        <label class="rt-lbl">Faixa por estação <small>(vazio = sugestão em cinza, já com os pins norte/sul)</small></label>
+        <table class="rt-zt"><tr><th></th><th>Mín °C</th><th>Máx °C</th><th>Umidade %</th></tr><tbody id="rtZLinhas">${linhasZona(z)}</tbody></table>
+        <div class="rt-dica">Com mínima ou máxima preenchida, a trava de latitude não corta a temperatura desta zona naquela estação. Perto das bordas, a faixa continua se misturando com as zonas vizinhas.</div>
+        <div class="rt-row rt-wrap">
+          <button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarZona('${esc(z.id)}')">Salvar</button>
+          <button class="rt-btn" onclick="RTRotas.preencherSugestao()" title="Copia a sugestão para os campos vazios, para ajustar a partir dela">Preencher com a sugestão</button>
+          <button class="rt-btn" onclick="RTRotas.limparAjustesZona()">Limpar faixa</button>
+        </div>
+      </div></div>`;
+    abrirModal();
+  }
+  function salvarZona(id) {
+    const z = (RT.climas || []).find(x => x.id === id); if (!z) return;
+    z.nome = $('rtZNome').value.trim(); if (!z.nome) delete z.nome;
+    z.zona = $('rtZTipo').value;
+    const aj = {};
+    document.querySelectorAll('#rtZLinhas input').forEach(i => {
+      const v = i.value.trim(); if (v === '' || !Number.isFinite(Number(v))) return;
+      (aj[i.dataset.est] = aj[i.dataset.est] || {})[i.dataset.k] = Number(v);
+    });
+    if (Object.keys(aj).length) z.ajustes = aj; else delete z.ajustes;
+    salvar(); fecharModal(); desenharPainel(); rtRender();
+  }
+  function lerAjustesModal() {
+    const aj = {};
+    document.querySelectorAll('#rtZLinhas input').forEach(i => { if (i.value.trim() !== '') (aj[i.dataset.est] = aj[i.dataset.est] || {})[i.dataset.k] = i.value.trim(); });
+    return aj;
   }
   function apagarZona(id) {
     if (!confirm('Excluir esta zona climática?')) return;
@@ -2094,7 +2151,10 @@
     gerarRascunho, exportar, copiar, importar, limpar, apagarRegraLista, desenharPoli, concluirPoli, editarVertices,
     apagarTerritorio, apagarTerreno, marcar, abrirRegra, minimizar, minModal,
     cliqueJunc, editarJuncao, salvarJuncao, moverJuncao, apagarJuncao,
-    consultarClima, apagarZona,
+    consultarClima, apagarZona, editarZona, salvarZona,
+    trocarTipoZona(id, v) { const z = (RT.climas || []).find(x => x.id === id); const t = $('rtZLinhas'); if (z && t) t.innerHTML = linhasZona(Object.assign({}, z, { zona: v, ajustes: lerAjustesModal() })); },
+    preencherSugestao() { document.querySelectorAll('#rtZLinhas input').forEach(i => { if (i.value === '') i.value = i.placeholder; }); },
+    limparAjustesZona() { document.querySelectorAll('#rtZLinhas input').forEach(i => { i.value = ''; }); },
     fecharClimaPt() { rtClimaPt = null; rtRender(); },
     setZonaSel(v) { rtZonaSel = v; },
     setZona(id, v) { const z = (RT.climas || []).find(x => x.id === id); if (z) { z.zona = v; salvar(); desenharPainel(); } },
