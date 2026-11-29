@@ -286,7 +286,9 @@ function climaDoLocal(local, data, estacaoOverride){
     ? `${Number(local.pos_x).toFixed(2)},${Number(local.pos_y).toFixed(2)}`
     : local.nome;
   const seedBase = `${posKey}-${fmtData(data)}`;
-  const faixa = faixaBlendadaComVizinhos(local, estacao);
+  // _faixaFn: usado só pelo protótipo de zonas climáticas desenhadas (climaNoPonto);
+  // os locais normais continuam exatamente no cálculo de sempre.
+  const faixa = typeof local._faixaFn === 'function' ? local._faixaFn(estacao) : faixaBlendadaComVizinhos(local, estacao);
 
   const forcado = overrideParaLocalData(local, data);
   const iconEscolhido = (forcado && CONDICOES[forcado.condicao])
@@ -342,6 +344,90 @@ function climaNaHora(local, data, hora){
   const noite = hora < 6 || hora >= 19;
   if (icon === 'sol' && noite) icon = 'lua';
   return { temp, chuva, icon, _base: base, _oscil: oscil };
+}
+
+
+/* ── ZONAS CLIMÁTICAS DESENHADAS (PROTÓTIPO — só o /mapa-teste usa) ──
+   Em vez de depender do bioma de cada pin e da média com os pins vizinhos,
+   o mapa ganha POLÍGONOS de zona climática (ex.: o contorno do deserto). O
+   clima de QUALQUER ponto sai da zona onde ele está; perto da borda de outra
+   zona, numa FAIXA DE TRANSIÇÃO (em km), os perfis se misturam pela distância:
+   na borda exata é meio a meio, e a influência some no fim da faixa. Misturam
+   temperatura, umidade, vento E as chances de cada condição (o deserto perto
+   da floresta tropical ganha chance de chuva; perto da zona fria, de neve).
+   Pins norte/sul, trava de latitude e eventos forçados continuam valendo.
+   Nada aqui muda climaDoLocal para os locais normais. */
+function distSegmento(p, a, b){
+  const dx = b[0]-a[0], dy = b[1]-a[1], l2 = dx*dx + dy*dy;
+  const u = l2 ? Math.max(0, Math.min(1, ((p[0]-a[0])*dx + (p[1]-a[1])*dy) / l2)) : 0;
+  return Math.hypot(p[0] - (a[0] + dx*u), p[1] - (a[1] + dy*u));
+}
+function dentroPoligono(p, poly){
+  let d = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+    const a = poly[i], b = poly[j];
+    if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0]-a[0]) * (p[1]-a[1]) / (b[1]-a[1]) + a[0]) d = !d;
+  }
+  return d;
+}
+// zonas: [{ zona, pts:[[x%,y%],...] }] · escala: { W, H, kmPorPx } (tamanho da imagem do mapa)
+// Devolve a mistura de zonas no ponto: [{ zona, peso }] (pesos somam 1), ou [] se não há zona perto.
+function misturaDeZonas(ponto, zonas, escala, faixaKm){
+  const { W = 1400, H = 674, kmPorPx = 0.25 } = escala || {};
+  const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
+  const B = Math.max(1, Number(faixaKm) || 30);
+  const polys = (zonas || []).filter(z => z && ZONA_PERFIL[z.zona] && (z.pts || []).length >= 3)
+    .map(z => ({ zona: z.zona, km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
+  // dentro de mais de uma (sobreposição): vale a desenhada por último
+  let casa = -1;
+  polys.forEach((z, i) => { if (dentroPoligono(P, z.km)) casa = i; });
+  const pesos = {};
+  polys.forEach((z, i) => {
+    let w;
+    if (i === casa) w = 1;
+    else {
+      let d = Infinity;
+      for (let k = 0; k < z.km.length; k++) d = Math.min(d, distSegmento(P, z.km[k], z.km[(k + 1) % z.km.length]));
+      if (d >= B) return;
+      const s = 1 - d / B; w = s * s * (3 - 2 * s); // suave na saída da faixa
+    }
+    pesos[z.zona] = Math.max(pesos[z.zona] || 0, w);
+  });
+  const tot = Object.values(pesos).reduce((a, b) => a + b, 0);
+  if (!tot) return [];
+  return Object.keys(pesos).map(zona => ({ zona, peso: pesos[zona] / tot })).sort((a, b) => b.peso - a.peso);
+}
+function faixaPorMistura(ponto, mistura, estacao){
+  let tMin = 0, tMax = 0, umid = 0, vento = 0, grad = 0;
+  const cond = {};
+  let sup = null;
+  mistura.forEach(({ zona, peso }) => {
+    const p = perfilDoLocal({ pos_x: ponto.x, pos_y: ponto.y, zona_climatica: zona }, estacao);
+    tMin += p.tempMin * peso; tMax += p.tempMax * peso; umid += p.umid * peso; vento += p.vento * peso; grad += p.gradiente * peso;
+    if (!sup) sup = p._superficie;
+    const tot = Object.values(p.condPesos).reduce((a, b) => a + b, 0) || 1;
+    Object.keys(p.condPesos).forEach(k => { cond[k] = (cond[k] || 0) + p.condPesos[k] / tot * 100 * peso; });
+  });
+  Object.keys(cond).forEach(k => { cond[k] = Math.round(cond[k] * 10) / 10; if (!cond[k]) delete cond[k]; });
+  const dom = mistura[0].zona, base = ZONA_PERFIL[dom].estacoes[estacao] || ZONA_PERFIL[dom].estacoes.primavera;
+  return {
+    zona: dom, bg: ZONA_PERFIL[dom].bg, condPesos: cond, gradiente: grad,
+    tempMin: tMin, tempMax: tMax, umid, vento,
+    _base: { tempMin: base.tempMin, tempMax: base.tempMax }, _superficie: sup, _vizinhos: [], _mistura: mistura
+  };
+}
+// Clima de um ponto qualquer do mapa (x,y em %) a partir das zonas desenhadas.
+// opts: { zonas, escala, faixaKm, estacao }. Sem zona por perto → null.
+function climaNoPonto(ponto, data, opts){
+  opts = opts || {};
+  const mistura = misturaDeZonas(ponto, opts.zonas, opts.escala, opts.faixaKm);
+  if (!mistura.length) return null;
+  const local = {
+    nome: 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona,
+    _faixaFn: est => faixaPorMistura(ponto, mistura, est)
+  };
+  const dia = climaDoLocal(local, data, opts.estacao);
+  return Object.assign(dia, { mistura, faixa: dia._debug.faixa, _local: local });
 }
 
 /* ── EXPLICAÇÃO (pro ADM — aba "por que essa temperatura") ──── */
@@ -416,6 +502,7 @@ global.WeathercastCalc = {
     if (['chuva','tempestade','neve'].includes(condicaoIcon)) return 45 + (h % 45);
     return Math.max(4, h % 35);
   },
+  misturaDeZonas, faixaPorMistura, climaNoPonto,
   BIOMA_TO_ZONA, CONDICOES, ZONA_PERFIL, LIMITE_LATITUDE, RAIO_INFLUENCIA_VIZINHOS,
   get LOCAIS(){ return LOCAIS; }
 };
