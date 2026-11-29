@@ -968,7 +968,7 @@
       <div class="rt-dica">A área que pertence a um local. A viagem termina ao <b>entrar</b> no território do destino e começa na <b>saída</b> do território de partida. O terreno padrão vale para tudo o que se anda dentro dele (a não ser que haja um terreno pintado por cima).</div>
       <select id="rtTerLocal" onchange="RTRotas.selTerritorio(this.value)">${opcoesLocais(rtTerSel)}</select>
       ${htmlTerForm()}
-      ${ters.length ? `<ul class="rt-lista">${ters.map(id => { const t = RT.territorios[id]; return `<li${rtTerSel === id ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${t.caminho ? esc(camDe(t.caminho).label) : 'terreno do trecho'} · ${t.pts.length} vértices · ≈ ${Math.round(kmq(id))} km²</small></div><button onclick="RTRotas.selTerritorio('${esc(id)}')" title="Editar">✏️</button></li>`; }).join('')}</ul>` : ''}
+      ${ters.length ? `<ul class="rt-lista">${ters.map(id => { const t = RT.territorios[id]; return `<li${rtTerSel === id ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${t.caminho ? esc(camDe(t.caminho).label) : 'terreno do trecho'} · ${t.pts.length} vértices · ≈ ${Math.round(kmq(id))} km²</small></div><button onclick="RTRotas.selTerritorio('${esc(id)}')" title="Editar">✏️</button><button class="rt-del" onclick="RTRotas.apagarTerritorio('${esc(id)}')" title="Excluir">🗑</button></li>`; }).join('')}</ul>` : ''}
 
       <div class="rt-sub">Terrenos pintados</div>
       <div class="rt-dica">Áreas de terreno desenhadas por cima de qualquer território (ex.: a parte nevada da Rota 4). Quando um trecho passa por cima, aquele pedaço usa este terreno. Se duas áreas se sobrepõem, vale a pintada por último.</div>
@@ -976,7 +976,7 @@
         <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'pat'})">🎨 Pintar área</button></div>
       ${(RT.terrenos || []).length ? `<ul class="rt-lista">${RT.terrenos.map(p => { const c = camDe(p.caminho), ed = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id; return `<li${ed ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${c.cor}"></span><div class="rt-li-txt"><b>${esc(c.label)}</b><small>${p.pts.length} vértices${ed ? ' · ajustando' : ''}</small></div>
         <button onclick="RTRotas.editarVertices(${ed ? 'null' : `{tipo:'pat',id:'${esc(p.id)}'}`})" title="Ajustar vértices">${ed ? '✓' : '✋'}</button>
-        <button onclick="RTRotas.apagarTerreno('${esc(p.id)}')" title="Excluir">🗑</button></li>`; }).join('')}</ul>` : ''}
+        <button class="rt-del" onclick="RTRotas.apagarTerreno('${esc(p.id)}')" title="Excluir">🗑</button></li>`; }).join('')}</ul>` : ''}
 
       <div class="rt-sub">Trechos (${lista.length})</div>
       <button class="rt-btn rt-btn-pri" onclick="RTRotas.iniciarDesenho()">➕ Desenhar trecho</button>
@@ -988,6 +988,7 @@
           <div class="rt-li-txt"><b>${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))}</b>
             <small>${fmtKm(kmTrecho(t))}${t.km_manual > 0 ? ' (manual)' : ''} · ${esc(cam.label)}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · <span style="color:#d63031">fechada</span>' : ''}${t.rascunho ? ' · <i>rascunho</i>' : ''}</small></div>
           <button onclick="RTRotas.editarTrecho('${esc(t.id)}')" title="Editar">✏️</button>
+          <button class="rt-del" onclick="RTRotas.apagarTrecho('${esc(t.id)}')" title="Excluir">🗑</button>
         </li>`;
       }).join('')}</ul>` : '<div class="rt-dica">Nenhum trecho ainda.</div>'}
 
@@ -995,7 +996,7 @@
       <div class="rt-dica">Ex.: <i>Rush Cave — labirinto: +0,5 a 3 h, requer Flash, sem pouso de Flying Táxi</i>. Tempo extra e requisito valem quando o caminho atravessa o local (pelo pin ou pelo território).</div>
       <select id="rtRegraLocal" onchange="RTRotas.carregarRegra(this.value)">${opcoesLocais('')}</select>
       <div id="rtRegraForm"></div>
-      ${regras.length ? `<ul class="rt-lista">${regras.map(id => { const g = RT.locais[id]; return `<li><span class="rt-dot" style="background:#6a4c93"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${resumoRegra(g)}</small></div><button onclick="RTRotas.carregarRegra('${esc(id)}', true)" title="Editar">✏️</button></li>`; }).join('')}</ul>` : ''}`;
+      ${regras.length ? `<ul class="rt-lista">${regras.map(id => { const g = RT.locais[id]; return `<li><span class="rt-dot" style="background:#6a4c93"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${resumoRegra(g)}</small></div><button onclick="RTRotas.carregarRegra('${esc(id)}', true)" title="Editar">✏️</button><button class="rt-del" onclick="RTRotas.apagarRegraLista('${esc(id)}')" title="Excluir">🗑</button></li>`; }).join('')}</ul>` : ''}`;
   }
   function htmlTerForm() {
     const id = rtTerSel;
@@ -1045,7 +1046,8 @@
     if (!mn && !mx && !g.requisito && !g.nota && !g.sem_pouso) delete RT.locais[id]; else RT.locais[id] = g;
     salvar(); desenharPainel(); toast('Regra salva para ' + nomeDe(id));
   }
-  function apagarRegra(id) { delete RT.locais[id]; salvar(); desenharPainel(); }
+  function apagarRegra(id) { delete RT.locais[id]; salvar(); desenharPainel(); depoisDeMudarRede(); }
+  function apagarRegraLista(id) { if (confirm('Excluir a regra de ' + nomeDe(id) + '?')) apagarRegra(id); }
 
   // ── Aba Ajustes ───────────────────────────────────────────────────────────
   function htmlAjustes() {
@@ -1276,7 +1278,8 @@
     salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
   function apagarTrecho(id) {
-    if (!confirm('Excluir este trecho?')) return;
+    const tx = RT.trechos.find(t => t.id === id);
+    if (!confirm('Excluir o trecho ' + (tx ? nomeDe(tx.a) + ' ↔ ' + nomeDe(tx.b) : '') + '?')) return;
     RT.trechos = RT.trechos.filter(t => t.id !== id); salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
   function redesenhar(id) { fecharModal(); iniciarDesenho(id); }
@@ -1399,7 +1402,7 @@
   window.RTRotas = {
     abrirPainel, trocarAba, iniciarDesenho, cancelarDesenho, desfazer, editarTrecho, fecharModal, salvarTrecho,
     apagarTrecho, redesenhar, inverterTrecho, carregarRegra, salvarRegra, apagarRegra, salvarEscala, calibrar,
-    gerarRascunho, exportar, copiar, importar, limpar, desenharPoli, concluirPoli, editarVertices,
+    gerarRascunho, exportar, copiar, importar, limpar, apagarRegraLista, desenharPoli, concluirPoli, editarVertices,
     apagarTerritorio, apagarTerreno, marcar,
     mostrar(k, v) { rtVer_[k] = !!v; rtRender(); },
     selTerritorio(id) { rtTerSel = id; if (rtVert && rtVert.tipo === 'terr' && rtVert.id !== id) rtVert = null; barra(); desenharPainel(); rtRender(); },
