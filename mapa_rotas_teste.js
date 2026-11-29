@@ -1153,7 +1153,7 @@
   function salvarVJ() { try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {} }
   const staffOk = () => { try { return !!(window.KPAdm && (KPAdm.isAdm() || KPAdm.pode())); } catch (e) { return false; } };
   function ehMeu(v) {
-    if (v.simulada) return false;
+    if (v.simulada || v.tipo === 'npc' || v.tipo === 'pokemon') return false;
     const s = sessaoPlayer();
     if (!s || !v.dono) return true;
     return (s.id != null && v.dono.id != null && String(s.id) === String(v.dono.id)) || (!!s.nome && nrmPk(s.nome) === nrmPk(v.dono.nome));
@@ -1272,20 +1272,22 @@
     const pode = podeInterromper(v), dono = v.dono && v.dono.nome ? ' · ' + esc(v.dono.nome) : '';
     const linha = e.fase === 'viajando' ? `Viajando de <b>${esc(v.origNome)}</b> para <b>${esc(v.destNome)}</b>${e.pct && e.pct < 100 ? ` <small>(ritmo ${e.pct}%)</small>` : ''}`
       : e.fase === 'descansando' ? `Descansando até <b>${fmtHora(e.ate)}</b> · a caminho de <b>${esc(v.destNome)}</b>`
-      : e.fase === 'interrompida' ? `Viagem interrompida em <b>${esc(e.onde)}</b>` : `Em <b>${esc(e.onde)}</b>`;
+      : e.fase === 'interrompida' ? `Viagem interrompida em <b>${esc(e.onde)}</b>` : `${ehMarco(v) ? VJ_TIPOS[v.tipo] + ' em' : 'Em'} <b>${esc(e.onde)}</b>`;
+    const adm = staffOk() && !ativa(e) ? `<div class="rt-row rt-wrap" style="margin:0"><button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(v.ficha)}')">Mover (adm)</button>${ehMarco(v) ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.removerAdm('${esc(v.ficha)}')">Remover</button>` : ''}</div>` : '';
     return `<div class="rt-vj-card" onclick="event.stopPropagation()">
-      <div class="rt-vj-card-h"><b>${esc(v.nome)}</b><small>${dono}${v.simulada ? ' · simulado' : ''}</small><button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
+      <div class="rt-vj-card-h"><b>${esc(v.nome)}</b><small>${ehMarco(v) ? VJ_TIPOS[v.tipo] : dono.replace(/^ · /, '')}${v.simulada ? ' · simulado' : ''}</small><button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
       <div>${linha}</div>
       ${ativa(e) ? `<div class="rt-vj-bar"><i style="width:${Math.round(e.prog * 100)}%"></i></div>
         <div class="rt-vj-sub">${esc(v.transp || '')}${v.transp ? ' · ' : ''}chegada prevista ${esc(fmtData(e.chegada))}</div>
         ${pode ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(v.ficha)}')">Interromper viagem</button>` : '<div class="rt-vj-sub">Só o próprio player ou a administração podem interromper.</div>'}` : ''}
+      ${adm}
     </div>`;
   }
   function atualizarViajantes() {
     const g = $('rtVjG'), d = $('rtVjL'); if (!g || !d) return;
     const ms = agora(); let h = '', l = '';
     const fichas = [...new Set(VJ.viagens.map(v => v.ficha))];
-    const lista = fichas.map(f => ultimaDe(f)).filter(Boolean).map(v => ({ v, e: estadoEm(v, ms), meu: ehMeu(v) })).filter(x => x.meu || vjVerOutros);
+    const lista = fichas.map(f => ultimaDe(f)).filter(Boolean).map(v => ({ v, e: estadoEm(v, ms), meu: ehMeu(v) })).filter(x => x.meu || (ehMarco(x.v) ? vjVerNpc : vjVerOutros));
     lista.sort((a, b) => a.meu - b.meu); // o próprio por cima
     lista.forEach(({ v, e, meu }) => {
       if (ativa(e) && (meu || vjSel === v.ficha)) {
@@ -1294,7 +1296,7 @@
         resto.push(px(v.destPt));
         h += `<polyline points="${ptsPx(resto)}" class="rt-vj-resto${meu ? ' meu' : ''}"/>`;
       }
-      const cls = 'rt-vj' + (meu ? ' meu' : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
+      const cls = 'rt-vj' + (meu ? ' meu' : '') + (ehMarco(v) ? ' ' + v.tipo : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
       l += `<div class="rt-lab ${cls}" style="--x:${e.q[0].toFixed(1)}px;--y:${e.q[1].toFixed(1)}px" onclick="RTRotas.verViajante('${esc(v.ficha)}')" title="${esc(v.nome)}"><span class="rt-vj-pt"></span><span class="rt-vj-nome">${esc(v.nome)}${e.fase === 'descansando' ? ' · zz' : ''}</span></div>`;
       if (vjSel === v.ficha) l += lab(e.q, cartaoViajante(v, e), 'rt-lab-vj-card');
     });
@@ -1331,7 +1333,7 @@
     const m = $('rtModal'), ms = agora();
     const fichas = [...new Set(VJ.viagens.map(v => v.ficha))].map(f => ultimaDe(f)).filter(Boolean).map(v => ({ v, e: estadoEm(v, ms), meu: ehMeu(v) }));
     const linha = ({ v, e }) => `<li onclick="RTRotas.verViajante('${esc(v.ficha)}');RTRotas.fecharModal()"><b>${esc(v.nome)}</b><span>${e.fase === 'viajando' ? 'viajando para ' + esc(v.destNome) + ' · chega ' + esc(fmtData(e.chegada)) : e.fase === 'descansando' ? 'descansando até ' + fmtHora(e.ate) : e.fase === 'interrompida' ? 'parado em ' + esc(e.onde) : 'em ' + esc(e.onde)}</span></li>`;
-    const meus = fichas.filter(x => x.meu), outros = fichas.filter(x => !x.meu);
+    const meus = fichas.filter(x => x.meu), outros = fichas.filter(x => !x.meu && !ehMarco(x.v)), marcos = fichas.filter(x => ehMarco(x.v));
     m.innerHTML = `<div class="rt-modal">
       <div class="rt-head"><div class="rt-tit">Jogadores no mapa</div><div class="rt-head-acoes"><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
       <div class="rt-body">
@@ -1339,6 +1341,9 @@
         <div class="rt-sub">Seus personagens</div>
         ${meus.length ? `<ul class="rt-vj-lista">${meus.map(linha).join('')}</ul>` : '<div class="rt-dica">Nenhum personagem seu com posição conhecida. Em Viagem, escolha o personagem e inicie uma viagem.</div>'}
         ${vjVerOutros ? `<div class="rt-sub">Outros jogadores</div>${outros.length ? `<ul class="rt-vj-lista">${outros.map(linha).join('')}</ul>` : '<div class="rt-dica">Ninguém mais no mapa.</div>'}` : ''}
+        <label class="rt-vj-toggle"><input type="checkbox" ${vjVerNpc ? 'checked' : ''} onchange="RTRotas.verNpc(this.checked)"> <span><b>Mostrar NPCs e Pokémon</b><small>Personagens importantes e Pokémon colocados pela administração.</small></span></label>
+        ${vjVerNpc && marcos.length ? `<ul class="rt-vj-lista">${marcos.map(x => linha(x).replace('<b>', `<b class="rt-vj-tag ${x.v.tipo}">${VJ_TIPOS[x.v.tipo]}</b><b>`)).join('')}</ul>` : ''}
+        ${htmlAdmJogadores()}
         <div class="rt-sub">Teste</div>
         <div class="rt-dica">Relógio do teste: <b>${esc(fmtData(ms))}</b>${vjOffset ? ` (adiantado ${fmtH(vjOffset / H_MS)})` : ''}</div>
         <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(1)">+1 h</button><button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(6)">+6 h</button><button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(24)">+1 dia</button>${vjOffset ? '<button class="rt-btn rt-btn-sm" onclick="RTRotas.relogio(0)">Voltar ao agora</button>' : ''}</div>
@@ -1379,6 +1384,74 @@
   function verOutros(v, silencioso) {
     vjVerOutros = !!v; try { localStorage.setItem(VJ_PREF, v ? '1' : '0'); } catch (e) {}
     atualizarViajantes(); if (!silencioso) jogadores();
+  }
+
+  // ── Administração: colocar personagens, NPCs e Pokémon no mapa (só staff) ──
+  // Personagem de player: vira a posição atual daquela ficha (como se ele tivesse chegado lá).
+  // NPC / Pokémon: marcadores fixos para os treinadores visitarem; mover = nova posição.
+  const VJ_TIPOS = { personagem: 'Personagem de player', npc: 'NPC', pokemon: 'Pokémon' };
+  let vjColocar = null;       // { tipo, nome, ficha, mover? } → próximo clique no mapa posiciona
+  let vjVerNpc = (() => { try { return localStorage.getItem('mapa_rotas_ver_npc') !== '0'; } catch (e) { return true; } })();
+  const ehMarco = v => v.tipo === 'npc' || v.tipo === 'pokemon';
+  function dadosAdm() {
+    const tipo = ($('rtVjTipo') || {}).value || 'npc', nome = (($('rtVjNome') || {}).value || '').trim(), ficha = ($('rtVjFicha') || {}).value || '', local = ($('rtVjLocal') || {}).value || '';
+    if (tipo === 'personagem' && !ficha) { toast('Escolha a ficha do personagem.'); return null; }
+    if (tipo !== 'personagem' && !nome) { toast('Dê um nome ao ' + VJ_TIPOS[tipo] + '.'); return null; }
+    return { tipo, nome, ficha, local };
+  }
+  function adicionarAdm(noMapa) {
+    if (!staffOk()) return toast('Só a administração pode adicionar ao mapa.');
+    const d = dadosAdm(); if (!d) return;
+    if (noMapa) { vjColocar = d; fecharModal(); barra(); return; }
+    const p = d.local && posLocal(d.local);
+    if (!p) return toast('Escolha o local ou use "Escolher no mapa".');
+    criarColocado(d, p.slice(), nomeDe(d.local));
+  }
+  function criarColocado(d, pPct, onde) {
+    const key = d.mover || (d.tipo === 'personagem' ? d.ficha : d.tipo + '-' + novoId(''));
+    if (!ehMarco(d) && emViagem(key)) return toast('Este personagem está em viagem. Interrompa a viagem antes de reposicioná-lo.');
+    let nome = d.nome, dono = { nome: 'Administração' };
+    if (d.tipo === 'personagem') {
+      const e = (rtFichas || []).find(x => x.slug === key);
+      nome = e ? e.nome : nomeFicha(key); dono = e ? { nome: e.player || '', id: e.player_id ?? null } : sessaoPlayer();
+    }
+    VJ.viagens.push({ id: novoId('v'), ficha: key, tipo: d.tipo, nome, dono, adm: true, colocado: true, partida: agora(), pecas: [], destPt: pPct, destNome: onde, origNome: onde });
+    salvarVJ(); vjColocar = null; barra();
+    if (key === rtFicha) partidaNaPosicao(true);
+    toast(`${nome} colocado em ${onde}.`);
+    atualizarViajantes(); if (rtAba === 'viagem') desenharPainel();
+  }
+  function colocarNoClique(p) {
+    if (!vjColocar || !p) return;
+    const T = terrEm(px(p)), q = px(p);
+    const perto = locais().filter(l => posLocal(l.id)).map(l => ({ l, d: Math.hypot(px(posLocal(l.id))[0] - q[0], px(posLocal(l.id))[1] - q[1]) })).sort((a, b) => a.d - b.d)[0];
+    criarColocado(vjColocar, p, T ? nomeDe(T) : perto ? 'arredores de ' + perto.l.nome : 'ponto no mapa'); jogadores();
+  }
+  function moverAdm(ficha) {
+    if (!staffOk()) return;
+    const v = ultimaDe(ficha); if (!v) return;
+    vjColocar = { mover: ficha, tipo: v.tipo || 'personagem', nome: v.nome, ficha }; vjSel = null; fecharModal(); barra();
+  }
+  function removerAdm(ficha) {
+    if (!staffOk()) return;
+    const v = ultimaDe(ficha); if (!v || !confirm(`Remover ${v.nome} do mapa?`)) return;
+    VJ.viagens = VJ.viagens.filter(x => x.ficha !== ficha); salvarVJ(); vjSel = null; atualizarViajantes();
+    if ($('rtModal').classList.contains('vj')) jogadores();
+  }
+  function verNpc(v) { vjVerNpc = !!v; try { localStorage.setItem('mapa_rotas_ver_npc', v ? '1' : '0'); } catch (e) {} atualizarViajantes(); jogadores(); }
+  function htmlAdmJogadores() {
+    if (!staffOk()) return '';
+    if (!rtFichas) carregarFichas().then(() => { if ($('rtModal').classList.contains('vj')) jogadores(); });
+    const fichas = [{ slug: FICHA_TESTE, nome: 'Personagem de teste' }].concat(rtFichas || []);
+    return `<div class="rt-sub">Adicionar ao mapa <small>(só administração)</small></div>
+      <div class="rt-vj-adm">
+        <div class="rt-row"><select id="rtVjTipo" onchange="RTRotas.admTipo(this.value)">${Object.keys(VJ_TIPOS).map(k => `<option value="${k}"${k === 'npc' ? ' selected' : ''}>${VJ_TIPOS[k]}</option>`).join('')}</select></div>
+        <div id="rtVjCampoFicha" style="display:none"><select id="rtVjFicha"><option value="">— ficha —</option>${fichas.map(e => `<option value="${esc(e.slug)}">${esc(e.nome)}${e.player ? ' · ' + esc(e.player) : ''}</option>`).join('')}</select></div>
+        <div id="rtVjCampoNome"><input id="rtVjNome" maxlength="50" placeholder="Nome (ex.: Professor Willow, Lugia)"></div>
+        <select id="rtVjLocal">${opcoesLocais('', null)}</select>
+        <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-sm rt-btn-pri" onclick="RTRotas.adicionarAdm(false)">Colocar no local</button><button class="rt-btn rt-btn-sm" onclick="RTRotas.adicionarAdm(true)">${ic('pin', 13)}Escolher no mapa</button></div>
+        <div class="rt-dica">Personagem de player: vira a posição atual da ficha. NPC e Pokémon: ficam fixos para os treinadores visitarem.</div>
+      </div>`;
   }
 
   const fmtFaixaReal = o => quase(o.real.max, o.real.min) ? fmtH(o.real.min) : fmtH(o.real.min) + ' a ' + fmtH(o.real.max);
@@ -2157,6 +2230,9 @@
     } else if (rtVert) {
       txt = 'Ajustando vértices: arraste os pontos, puxe os pontos menores para criar novos, duplo clique remove';
       bts = '<button class="rt-bar-ok" onclick="RTRotas.editarVertices(null)">Concluir</button>';
+    } else if (vjColocar) {
+      txt = `Clique no mapa para colocar <b>${esc(vjColocar.nome || nomeFicha(vjColocar.ficha))}</b>`;
+      bts = '<button onclick="RTRotas.cancelarColocar()">Cancelar</button>';
     } else if (rtAddPonto) {
       const q = rtAddPonto.mover ? pontosDe(rtArea).find(x => x.id === rtAddPonto.mover) : null;
       txt = `Clique no mapa para posicionar <b>${esc(q ? q.nome : (rtAddPonto.pre && rtAddPonto.pre.nome) || 'o novo mini-local')}</b>`;
@@ -2652,6 +2728,7 @@
       if (!e.target.isConnected) return;
       const moveu = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6;
       const naImagem = e.target.closest('#mapaCanvas') && !e.target.closest('.mapa-pin,.rt-lab-mp');
+      if (vjColocar) { if (naImagem && !moveu) colocarNoClique(pontoDoClique(e.clientX, e.clientY)); return; }
       if (rtAddPonto) { if (naImagem && !moveu) colocarPonto(pontoDoClique(e.clientX, e.clientY)); return; }
       if (rtMoverJ) {
         if (naImagem && !moveu) { const p = pontoDoClique(e.clientX, e.clientY), j = RT.juncoes[rtMoverJ]; if (p && j) { j.x = p[0]; j.y = p[1]; } rtMoverJ = null; salvar(); barra(); depoisDeMudarRede(); }
@@ -2780,6 +2857,9 @@
     },
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     escolherFicha,
+    adicionarAdm, moverAdm, removerAdm, verNpc,
+    admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; },
+    cancelarColocar() { vjColocar = null; barra(); jogadores(); },
     iniciarViagem, interromper, colocar, verViajante, jogadores, relogio, simularOutros, limparViagens, verOutros,
     partidaNaPosicao() { if (!partidaNaPosicao()) toast('Posição atual desconhecida.'); },
     _viagens: () => VJ, _estadoViagem: f => posAtual(f),
