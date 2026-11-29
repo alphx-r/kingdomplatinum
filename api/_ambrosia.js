@@ -16,6 +16,7 @@
 //   POST { action:'ambrosia_equipe_mover', nome, senha, id, dir:-1|1 }    ADM/MOD
 //   POST { action:'ambrosia_equipe_importar', nome, senha, itens:[{nome,cargo,npc?}] }   ADM/MOD, só com a equipe vazia
 //   POST { action:'ambrosia_equipe_apagar', nome, senha, id }             só ADM/chefe
+//   POST { action:'ambrosia_equipe_perfil', nome, senha, id, cor_carimbo?, player? }   cor do carimbo "Recepcionado" (ADM, ou o membro ligado ao próprio player) e player do membro (só ADM)
 //   POST { action:'ambrosia_cursos_salvar', nome, senha, cursos:{duracao_padrao,cursos:[...]} }  ADM/MOD (remover curso: só ADM/chefe)
 // Cada matrícula, inscrição ou cancelamento é UM commit (como nas fichas): o arquivo do aluno e o índice são lidos de dentro
 // do commit (`parent`), então pedidos simultâneos de alunos diferentes não se atropelam.
@@ -223,6 +224,7 @@ async function acaoStaff(action, b, res) {
   // ---- equipe da escola (a página Equipe usa esta lista; `npc` liga o membro à ficha no NPCdex) ----
   if (action === 'ambrosia_equipe_salvar') {
     const m = b.membro || {}, nome = txt(m.nome, 80), cargo = txt(m.cargo, 160), npc = txt(m.npc, 80), dinamica = txt(m.dinamica, 200);
+    const player = m.player === undefined ? undefined : txt(m.player, 60);   // player que usa este membro na Administração (só ADM mexe)
     const lista = (v, n) => [...new Set(arr(v).map(x => txt(x, 80)).filter(Boolean))].slice(0, n);
     const departamentos = lista(m.departamentos, 12), disciplinas = lista(m.disciplinas, 30);
     if (!nome) throw erro(400, 'Informe o nome do membro da equipe.');
@@ -231,11 +233,34 @@ async function acaoStaff(action, b, res) {
     await commit(async parent => {
       const l = arr(await lerJ(P.equipe, parent)), i = m.id ? l.findIndex(x => x && x.id === m.id) : -1;
       if (m.id && i < 0) throw erro(404, 'Membro não encontrado.');
-      if (i >= 0) { l[i] = { ...l[i], nome, cargo, dinamica, npc, departamentos, disciplinas, por: eu.nome, atualizado_em: agora }; id = l[i].id; }
-      else { id = nid('e'); l.push({ id, nome, cargo, dinamica, npc, departamentos, disciplinas, criado: agora, por: eu.nome }); }
+      if (i >= 0) {
+        l[i] = { ...l[i], nome, cargo, dinamica, npc, departamentos, disciplinas, por: eu.nome, atualizado_em: agora }; id = l[i].id;
+        if (eu.adm && player !== undefined) { if (player) l[i].player = player; else delete l[i].player; }
+      }
+      else { id = nid('e'); l.push({ id, nome, cargo, dinamica, npc, departamentos, disciplinas, ...(eu.adm && player ? { player } : {}), criado: agora, por: eu.nome }); }
       return [{ path: P.equipe, content: JSON.stringify(l) }];
     }, `ambrosia: equipe ${nome}`);
     return res.json({ ok: true, id });
+  }
+
+  // ---- perfil do membro: cor do carimbo "Recepcionado" e player ligado ao membro ----
+  // ADM muda a cor de qualquer membro e liga/desliga o player; o membro ligado ao próprio player (MOD) muda só a própria cor.
+  if (action === 'ambrosia_equipe_perfil') {
+    const id = txt(b.id, 40), cor = b.cor_carimbo === undefined ? undefined : txt(b.cor_carimbo, 7), player = b.player === undefined ? undefined : txt(b.player, 60);
+    if (cor !== undefined && cor !== '' && !/^#[0-9a-f]{6}$/i.test(cor)) throw erro(400, 'Cor inválida (use o formato #rrggbb).');
+    if (player !== undefined && !eu.adm) throw erro(403, 'Só ADM liga o player ao membro da equipe.');
+    const igual = (x, y) => nrm(x).replace(/\s+/g, '') === nrm(y).replace(/\s+/g, '');
+    await commit(async parent => {
+      const l = arr(await lerJ(P.equipe, parent)), i = l.findIndex(x => x && x.id === id);
+      if (i < 0) throw erro(404, 'Membro não encontrado.');
+      if (!eu.adm && !(l[i].player && igual(l[i].player, eu.nome))) throw erro(403, 'Você só muda a cor do carimbo do membro ligado ao seu player.');
+      const novo = { ...l[i], por: eu.nome, atualizado_em: agora };
+      if (cor !== undefined) { if (cor) novo.cor_carimbo = cor.toLowerCase(); else delete novo.cor_carimbo; }
+      if (player !== undefined) { if (player) novo.player = player; else delete novo.player; }
+      l[i] = novo;
+      return [{ path: P.equipe, content: JSON.stringify(l) }];
+    }, `ambrosia: perfil da equipe ${id}`);
+    return res.json({ ok: true });
   }
 
   if (action === 'ambrosia_equipe_mover') {
