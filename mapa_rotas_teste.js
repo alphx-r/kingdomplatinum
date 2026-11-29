@@ -133,6 +133,7 @@
     restaurar: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
     termo: '<path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/>',
     juncao: '<circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M5 19l5-5M19 19l-5-5"/>',
+    camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
     grupo: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.6a3.2 3.2 0 0 1 0 6.3M18 14.3c1.8.8 3 2.7 3 5.7"/>',
     misterio: '<path d="M9.2 9a3 3 0 1 1 4 2.8c-.7.3-1.2 1-1.2 1.7V15M12 18.5h.01"/>',
   };
@@ -220,6 +221,7 @@
   const corTipo = t => (typeof TIPO_CONFIG !== 'undefined' && TIPO_CONFIG[t] && TIPO_CONFIG[t].cor) || '#2563a8';
   const num = v => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : 0; };
   const semPouso = id => virtual(id) || ehJunc(id) || !!(RT.locais[id] && RT.locais[id].sem_pouso);
+  const semPousoTaxi = semPouso;
   const nomeTrecho = t => t ? (t.nome || nomeDe(t.a) + ' – ' + nomeDe(t.b)) : 'ligação ao ponto marcado';
   const temTerr = id => !!(id && !virtual(id) && RT.territorios[id] && (RT.territorios[id].pts || []).length >= 3 && loc(id));
 
@@ -649,6 +651,8 @@
   function opcoesVoo(orig, dest, reqs, virt, tid) {
     const tr = trDe(tid || 'voo'), adjPe = grafo('pe', virt);
     const okE = e => !bloqAresta(e, reqs).length, okN = id => !bloqNo(id, reqs).length;
+    // Fly com Pokémon do Time: sai de onde o grupo está e pousa onde quiser (só locais marcados "sem pouso" ficam de fora)
+    const semPouso = tr.id === 'fly' ? (id => !virtual(id) && !ehJunc(id) && !!(RT.locais[id] && RT.locais[id].sem_pouso)) : semPousoTaxi;
     const pousos = locais().map(l => l.id).filter(id => !semPouso(id));
     let ini = [], fim = [], a = orig, b = dest;
     if (semPouso(orig)) {
@@ -1237,7 +1241,8 @@
     const dp = posLocal(o.dest);
     if (!pecas.length || !dp) return toast('Não foi possível montar o trajeto desta viagem.');
     const pk = [rtPk.ride && rtTransp === 'ride' ? rtPk.ride.rotulo : '', rtPk.fly && rtTransp === 'fly' ? rtPk.fly.rotulo : '', rtPk.surf && o.cont.some(x => x.caminho === 'agua') ? 'Surf · ' + rtPk.surf.rotulo : ''].filter(Boolean);
-    const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas,
+    const ant = ultimaDe(rtFicha);
+    const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: agora(), pecas, img: (ant && ant.img) || ((rtFichas || []).find(e => e.slug === rtFicha) || {}).foto || '',
       origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
     v.chegada = v.partida + linhaTempo(v).total * H_MS;
     VJ.viagens.push(v); salvarVJ();
@@ -1272,10 +1277,11 @@
     const pode = podeInterromper(v), dono = v.dono && v.dono.nome ? ' · ' + esc(v.dono.nome) : '';
     const linha = e.fase === 'viajando' ? `Viajando de <b>${esc(v.origNome)}</b> para <b>${esc(v.destNome)}</b>${e.pct && e.pct < 100 ? ` <small>(ritmo ${e.pct}%)</small>` : ''}`
       : e.fase === 'descansando' ? `Descansando até <b>${fmtHora(e.ate)}</b> · a caminho de <b>${esc(v.destNome)}</b>`
-      : e.fase === 'interrompida' ? `Viagem interrompida em <b>${esc(e.onde)}</b>` : `${ehMarco(v) ? VJ_TIPOS[v.tipo] + ' em' : 'Em'} <b>${esc(e.onde)}</b>`;
+      : e.fase === 'interrompida' ? `Viagem interrompida em <b>${esc(e.onde)}</b>` : `${ehMarco(v) ? esc(rotuloTipo(v)) + ' em' : 'Em'} <b>${esc(e.onde)}</b>`;
     const adm = staffOk() && !ativa(e) ? `<div class="rt-row rt-wrap" style="margin:0"><button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(v.ficha)}')">Mover (adm)</button>${ehMarco(v) ? `<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.removerAdm('${esc(v.ficha)}')">Remover</button>` : ''}</div>` : '';
-    return `<div class="rt-vj-card" onclick="event.stopPropagation()">
-      <div class="rt-vj-card-h"><b>${esc(v.nome)}</b><small>${ehMarco(v) ? VJ_TIPOS[v.tipo] : dono.replace(/^ · /, '')}${v.simulada ? ' · simulado' : ''}</small><button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
+    const foto = fotoDe(v);
+    return `<div class="rt-vj-card${v.destaque ? ' ' + v.destaque : ''}" onclick="event.stopPropagation()">${foto ? `<div class="rt-vj-card-img"><img src="${esc(foto)}" alt=""></div>` : ''}
+      <div class="rt-vj-card-h"><b>${esc(v.nome)}</b><small>${ehMarco(v) ? esc(rotuloTipo(v)) : dono.replace(/^ · /, '')}${v.simulada ? ' · simulado' : ''}</small><button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
       <div>${linha}</div>
       ${ativa(e) ? `<div class="rt-vj-bar"><i style="width:${Math.round(e.prog * 100)}%"></i></div>
         <div class="rt-vj-sub">${esc(v.transp || '')}${v.transp ? ' · ' : ''}chegada prevista ${esc(fmtData(e.chegada))}</div>
@@ -1296,8 +1302,9 @@
         resto.push(px(v.destPt));
         h += `<polyline points="${ptsPx(resto)}" class="rt-vj-resto${meu ? ' meu' : ''}"/>`;
       }
-      const cls = 'rt-vj' + (meu ? ' meu' : '') + (ehMarco(v) ? ' ' + v.tipo : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
-      l += `<div class="rt-lab ${cls}" style="--x:${e.q[0].toFixed(1)}px;--y:${e.q[1].toFixed(1)}px" onclick="RTRotas.verViajante('${esc(v.ficha)}')" title="${esc(v.nome)}"><span class="rt-vj-pt"></span><span class="rt-vj-nome">${esc(v.nome)}${e.fase === 'descansando' ? ' · zz' : ''}</span></div>`;
+      const foto = fotoDe(v);
+      const cls = 'rt-vj' + (meu ? ' meu' : '') + (ehMarco(v) ? ' ' + v.tipo : '') + (v.destaque ? ' ' + v.destaque : '') + (foto ? ' foto' : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
+      l += `<div class="rt-lab ${cls}" style="--x:${e.q[0].toFixed(1)}px;--y:${e.q[1].toFixed(1)}px" onclick="RTRotas.verViajante('${esc(v.ficha)}')" title="${esc(v.nome)}"><span class="rt-vj-pt"${foto ? ` style="background-image:url('${esc(foto)}')"` : ''}></span><span class="rt-vj-nome">${v.destaque === 'lendario' ? '★ ' : v.destaque === 'mitico' ? '✦ ' : v.destaque === 'especial' ? '◆ ' : ''}${esc(v.nome)}${e.fase === 'descansando' ? ' · zz' : ''}</span></div>`;
       if (vjSel === v.ficha) l += lab(e.q, cartaoViajante(v, e), 'rt-lab-vj-card');
     });
     g.innerHTML = h; d.innerHTML = l;
@@ -1342,7 +1349,7 @@
         ${meus.length ? `<ul class="rt-vj-lista">${meus.map(linha).join('')}</ul>` : '<div class="rt-dica">Nenhum personagem seu com posição conhecida. Em Viagem, escolha o personagem e inicie uma viagem.</div>'}
         ${vjVerOutros ? `<div class="rt-sub">Outros jogadores</div>${outros.length ? `<ul class="rt-vj-lista">${outros.map(linha).join('')}</ul>` : '<div class="rt-dica">Ninguém mais no mapa.</div>'}` : ''}
         <label class="rt-vj-toggle"><input type="checkbox" ${vjVerNpc ? 'checked' : ''} onchange="RTRotas.verNpc(this.checked)"> <span><b>Mostrar NPCs e Pokémon</b><small>Personagens importantes e Pokémon colocados pela administração.</small></span></label>
-        ${vjVerNpc && marcos.length ? `<ul class="rt-vj-lista">${marcos.map(x => linha(x).replace('<b>', `<b class="rt-vj-tag ${x.v.tipo}">${VJ_TIPOS[x.v.tipo]}</b><b>`)).join('')}</ul>` : ''}
+        ${vjVerNpc && marcos.length ? `<ul class="rt-vj-lista">${marcos.map(x => linha(x).replace('<b>', `<b class="rt-vj-tag ${x.v.tipo} ${x.v.destaque || ''}">${esc(rotuloTipo(x.v))}</b><b>`)).join('')}</ul>` : ''}
         ${htmlAdmJogadores()}
         <div class="rt-sub">Teste</div>
         <div class="rt-dica">Relógio do teste: <b>${esc(fmtData(ms))}</b>${vjOffset ? ` (adiantado ${fmtH(vjOffset / H_MS)})` : ''}</div>
@@ -1393,11 +1400,30 @@
   let vjColocar = null;       // { tipo, nome, ficha, mover? } → próximo clique no mapa posiciona
   let vjVerNpc = (() => { try { return localStorage.getItem('mapa_rotas_ver_npc') !== '0'; } catch (e) { return true; } })();
   const ehMarco = v => v.tipo === 'npc' || v.tipo === 'pokemon';
+  const VJ_DESTAQUES = { '': 'Comum', lendario: 'Lendário', mitico: 'Mítico', especial: 'Especial' };
+  const rotuloTipo = v => v.tipo === 'pokemon' && v.destaque ? 'Pokémon ' + VJ_DESTAQUES[v.destaque].toLowerCase() : VJ_TIPOS[v.tipo];
+  // foto do marcador: a imagem colocada pela administração, senão a foto da ficha (índice do Fichário)
+  const fotoDe = v => v.img || (!ehMarco(v) && ((rtFichas || []).find(e => e.slug === v.ficha) || {}).foto) || '';
+  let vjImg = '';             // imagem escolhida no formulário (data URL reduzida ou link)
+  // reduz a imagem para no máx. 256 px (no site real iria para o kpfichas_db, como as fotos das fichas)
+  function lerImagemAdm(inp) {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => {
+      const k = Math.min(1, 256 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      vjImg = c.toDataURL('image/webp', 0.85); if (!vjImg.startsWith('data:image/webp')) vjImg = c.toDataURL('image/jpeg', 0.85);
+      const pv = $('rtVjPrev'); if (pv) pv.innerHTML = `<img src="${vjImg}" alt="">`;
+    }; im.src = r.result; };
+    r.readAsDataURL(f);
+  }
   function dadosAdm() {
     const tipo = ($('rtVjTipo') || {}).value || 'npc', nome = (($('rtVjNome') || {}).value || '').trim(), ficha = ($('rtVjFicha') || {}).value || '', local = ($('rtVjLocal') || {}).value || '';
+    const destaque = tipo === 'pokemon' ? (($('rtVjDest') || {}).value || '') : '', url = (($('rtVjUrl') || {}).value || '').trim();
+    const img = vjImg || (/^https?:\/\//.test(url) ? url : '');
     if (tipo === 'personagem' && !ficha) { toast('Escolha a ficha do personagem.'); return null; }
     if (tipo !== 'personagem' && !nome) { toast('Dê um nome ao ' + VJ_TIPOS[tipo] + '.'); return null; }
-    return { tipo, nome, ficha, local };
+    return { tipo, nome, ficha, local, destaque, img };
   }
   function adicionarAdm(noMapa) {
     if (!staffOk()) return toast('Só a administração pode adicionar ao mapa.');
@@ -1415,8 +1441,10 @@
       const e = (rtFichas || []).find(x => x.slug === key);
       nome = e ? e.nome : nomeFicha(key); dono = e ? { nome: e.player || '', id: e.player_id ?? null } : sessaoPlayer();
     }
-    VJ.viagens.push({ id: novoId('v'), ficha: key, tipo: d.tipo, nome, dono, adm: true, colocado: true, partida: agora(), pecas: [], destPt: pPct, destNome: onde, origNome: onde });
-    salvarVJ(); vjColocar = null; barra();
+    const ant = ultimaDe(key);
+    VJ.viagens.push({ id: novoId('v'), ficha: key, tipo: d.tipo, nome, dono, adm: true, colocado: true, partida: agora(), pecas: [], destPt: pPct, destNome: onde, origNome: onde,
+      destaque: d.destaque || (ant && ant.destaque) || '', img: d.img || (ant && ant.img) || '' });
+    salvarVJ(); vjColocar = null; vjImg = ''; barra();
     if (key === rtFicha) partidaNaPosicao(true);
     toast(`${nome} colocado em ${onde}.`);
     atualizarViajantes(); if (rtAba === 'viagem') desenharPainel();
@@ -1430,7 +1458,7 @@
   function moverAdm(ficha) {
     if (!staffOk()) return;
     const v = ultimaDe(ficha); if (!v) return;
-    vjColocar = { mover: ficha, tipo: v.tipo || 'personagem', nome: v.nome, ficha }; vjSel = null; fecharModal(); barra();
+    vjColocar = { mover: ficha, tipo: v.tipo || 'personagem', nome: v.nome, ficha, destaque: v.destaque, img: v.img }; vjSel = null; fecharModal(); barra();
   }
   function removerAdm(ficha) {
     if (!staffOk()) return;
@@ -1448,9 +1476,11 @@
         <div class="rt-row"><select id="rtVjTipo" onchange="RTRotas.admTipo(this.value)">${Object.keys(VJ_TIPOS).map(k => `<option value="${k}"${k === 'npc' ? ' selected' : ''}>${VJ_TIPOS[k]}</option>`).join('')}</select></div>
         <div id="rtVjCampoFicha" style="display:none"><select id="rtVjFicha"><option value="">— ficha —</option>${fichas.map(e => `<option value="${esc(e.slug)}">${esc(e.nome)}${e.player ? ' · ' + esc(e.player) : ''}</option>`).join('')}</select></div>
         <div id="rtVjCampoNome"><input id="rtVjNome" maxlength="50" placeholder="Nome (ex.: Professor Willow, Lugia)"></div>
+        <div id="rtVjCampoDest" style="display:none"><select id="rtVjDest">${Object.keys(VJ_DESTAQUES).map(k => `<option value="${k}">${k ? 'Destaque: ' + VJ_DESTAQUES[k] : 'Pokémon comum'}</option>`).join('')}</select></div>
+        <div class="rt-vj-img"><div id="rtVjPrev">${vjImg ? `<img src="${vjImg}" alt="">` : ic('camera', 18)}</div><div><label class="rt-btn rt-btn-sm">Enviar imagem<input type="file" accept="image/*" hidden onchange="RTRotas.lerImagemAdm(this)"></label><input id="rtVjUrl" placeholder="ou cole o link da imagem"></div></div>
         <select id="rtVjLocal">${opcoesLocais('', null)}</select>
         <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-sm rt-btn-pri" onclick="RTRotas.adicionarAdm(false)">Colocar no local</button><button class="rt-btn rt-btn-sm" onclick="RTRotas.adicionarAdm(true)">${ic('pin', 13)}Escolher no mapa</button></div>
-        <div class="rt-dica">Personagem de player: vira a posição atual da ficha. NPC e Pokémon: ficam fixos para os treinadores visitarem.</div>
+        <div class="rt-dica">Personagem de player: vira a posição atual da ficha (a imagem é opcional e substitui a foto da ficha no mapa). NPC e Pokémon: ficam fixos para os treinadores visitarem.</div>
       </div>`;
   }
 
@@ -1499,12 +1529,19 @@
       ${htmlPersonagem()}
       ${htmlStatusViagem()}
       <label class="rt-lbl">Transporte</label>
-      <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => `<button class="${rtTransp === t.id ? 'on' : ''}" onclick="RTRotas.setTransp('${t.id}')" title="${esc(t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`).join('')}
-        ${rtPk.ride ? `<button class="${rtTransp === 'ride' ? 'on' : ''}" onclick="RTRotas.setTransp('ride')" title="${esc(trDe('ride').label)} · ${rtPk.ride.vel} km/h">${ic('pata', 15)}<span>Ride</span></button>` : ''}
-        ${rtPk.fly ? `<button class="${rtTransp === 'fly' ? 'on' : ''}" onclick="RTRotas.setTransp('fly')" title="${esc(trDe('fly').label)} · ${rtPk.fly.vel} km/h">${ic('aviao', 15)}<span>Fly</span></button>` : ''}</div>
+      <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => { const on = t.id === 'montaria' ? ehPk(rtTransp) : rtTransp === t.id; return `<button class="${on ? 'on' : ''}" onclick="RTRotas.setTransp('${t.id === 'montaria' ? (rtPk.ride ? 'ride' : rtPk.fly ? 'fly' : 'montaria') : t.id}')" title="${esc(t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`; }).join('')}</div>
+      ${ehPk(rtTransp) ? htmlFuncaoPk() : ''}
       <label class="rt-lbl">O grupo possui</label>
       <div class="rt-chips rt-chips-sm">${RT_REQUISITOS.map(q => { const pk = reqPorPk(q); return pk ? `<button class="on rt-auto" title="Liberado por ${esc(pk.rotulo)} (Time)">${esc(q)} · ${esc(pk.rotulo)}</button>` : `<button class="${rtReqs.has(q) ? 'on' : ''}" onclick="RTRotas.toggleReq('${esc(q)}')">${esc(q)}</button>`; }).join('')}</div>
       <div id="rtRes">${htmlResultado()}</div>`;
+  }
+  const ehPk = id => id === 'montaria' || id === 'ride' || id === 'fly';
+  // Pokémon como transporte: escolhe a FUNÇÃO (Ride em terra, Fly em linha reta). Surf e Escalada entram sozinhos no terreno.
+  function htmlFuncaoPk() {
+    const b = (id, rot, sub, ok) => `<button class="${rtTransp === id ? 'on' : ''}${ok ? '' : ' off'}" ${ok ? `onclick="RTRotas.setTransp('${id}')"` : 'disabled'}>${rot}<small>${esc(sub)}</small></button>`;
+    if (!rtTime) return `<div class="rt-pk-func">${b('montaria', 'Montaria genérica', '40 km/h', true)}</div><div class="rt-dica">Escolha o personagem para usar os Pokémon do Time (Ride, Fly, Surf e Escalada).</div>`;
+    return `<div class="rt-pk-func">${b('ride', 'Ride', rtPk.ride ? rtPk.ride.rotulo + ' · ' + rtPk.ride.vel + ' km/h' : 'ninguém do Time', !!rtPk.ride)}${b('fly', 'Fly', rtPk.fly ? rtPk.fly.rotulo + ' · ' + rtPk.fly.vel + ' km/h' : 'ninguém do Time', !!rtPk.fly)}</div>
+      <div class="rt-dica">${rtTransp === 'fly' ? 'Fly vai em linha reta de onde o grupo está até o destino, sem depender de estrada nem de terreno.' : 'Ride segue os caminhos da rede; a velocidade muda com o terreno.'}${rtPk.surf ? ' No mar, Surf com ' + esc(rtPk.surf.rotulo) + '.' : ''}${rtPk.escalada ? ' Na montanha, Escalada com ' + esc(rtPk.escalada.rotulo) + '.' : ''}</div>`;
   }
   function viaTxt(o) {
     const m = o.nos.slice(1, -1).map(nomeDe);
@@ -2707,6 +2744,7 @@
     rtIniciado = true;
     montarPainel();
     carregarClimaCfg();
+    if (VJ.viagens.length) carregarFichas(); // fotos das fichas nos marcadores
     setInterval(() => { if (VJ.viagens.length && !document.hidden) { atualizarViajantes(); if (rtAba === 'viagem' && painelAberto() && rtFicha && emViagem(rtFicha)) { const st = document.querySelector('#rtBody .rt-vj-status'); if (st) st.outerHTML = htmlStatusViagem(); } } }, 5000);
     const wrap = $('mapaWrap'), canvas = $('mapaCanvas');
     // etiquetas e espessuras com tamanho constante na tela, qualquer que seja o zoom
@@ -2858,7 +2896,8 @@
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     escolherFicha,
     adicionarAdm, moverAdm, removerAdm, verNpc,
-    admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; },
+    admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'), d = $('rtVjCampoDest'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; if (d) d.style.display = t === 'pokemon' ? '' : 'none'; },
+    lerImagemAdm,
     cancelarColocar() { vjColocar = null; barra(); jogadores(); },
     iniciarViagem, interromper, colocar, verViajante, jogadores, relogio, simularOutros, limparViagens, verOutros,
     partidaNaPosicao() { if (!partidaNaPosicao()) toast('Posição atual desconhecida.'); },
