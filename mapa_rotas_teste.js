@@ -1094,7 +1094,8 @@
   let rtFicha = '';           // slug escolhido
   let rtTime = null;          // [{ nome, apelido, level }] do Time Principal
   let rtFichaErro = '';
-  let rtInv = null;           // inventário da ficha escolhida (só leitura, para a simulação de itens)
+  let rtInv = null;           // inventário da ficha escolhida (só leitura, para a simulação de custos)
+  let rtDin = null;           // dinheiro da ficha escolhida (só leitura)
   const nrmPk = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
   function sessaoPlayer() {
     for (const k of ['kp_ficha_sessao', 'player_session']) for (const S of [localStorage, sessionStorage]) {
@@ -1118,7 +1119,7 @@
   const FICHA_TESTE = '__teste__';
   const timeTeste = () => Object.values(RT.capacidades || {}).map(c => ({ nome: c.nome, apelido: '', level: '' }));
   async function escolherFicha(slug) {
-    rtFicha = slug; rtTime = null; rtFichaErro = ''; rtGrupo = []; rtInv = null;
+    rtFicha = slug; rtTime = null; rtFichaErro = ''; rtGrupo = []; rtInv = null; rtDin = null;
     Object.keys(rtPk).forEach(k => { rtPk[k] = null; });
     if (rtTransp === 'ride' || rtTransp === 'fly') rtTransp = 'pe';
     if (slug === FICHA_TESTE) { rtTime = timeTeste(); MODOS_PK.forEach(m => { const c = capazes(m.id); rtPk[m.id] = c[0] || null; }); partidaNaPosicao(true); desenharPainel(); rtRender(); return; }
@@ -1127,7 +1128,7 @@
     try {
       const r = await fetch('/api/ficha-salvar?slug=' + encodeURIComponent(slug)); const f = await r.json();
       rtTime = ((f && f.d && f.d.time) || []).filter(x => x && x.nome).map(x => ({ nome: x.nome, apelido: x.apelido || '', level: x.level || '' }));
-      rtInv = (f && f.d && f.d.inventario) || [];
+      rtInv = (f && f.d && f.d.inventario) || []; rtDin = (f && f.d && f.d.dinheiro) ?? '0';
       // escolhe sozinho o mais rápido de cada modo
       MODOS_PK.forEach(m => { const c = capazes(m.id); rtPk[m.id] = c[0] || null; });
       partidaNaPosicao(true);
@@ -1161,7 +1162,7 @@
     rtGrupo.push(g); desenharPainel();
     try {
       if (slug === FICHA_TESTE) g.time = timeTeste();
-      else { const r = await fetch('/api/ficha-salvar?slug=' + encodeURIComponent(slug)); const f = await r.json(); g.time = ((f && f.d && f.d.time) || []).filter(x => x && x.nome).map(x => ({ nome: x.nome })); g.inv = (f && f.d && f.d.inventario) || []; }
+      else { const r = await fetch('/api/ficha-salvar?slug=' + encodeURIComponent(slug)); const f = await r.json(); g.time = ((f && f.d && f.d.time) || []).filter(x => x && x.nome).map(x => ({ nome: x.nome })); g.inv = (f && f.d && f.d.inventario) || []; g.din = (f && f.d && f.d.dinheiro) ?? '0'; }
     } catch (e) { g.erro = true; g.time = []; }
     if (rtTransp === 'ride' && !pkEf('ride')) rtTransp = 'pe';
     if (rtTransp === 'fly' && !pkEf('fly')) rtTransp = 'pe';
@@ -1216,44 +1217,47 @@
       const e = estadoEm(v, ms), com = nomesDoRegistro(v).filter(n => n !== eu);
       const st = v.colocado ? (v.adm ? 'colocado pela administração' : 'posição definida') : e.fase === 'chegou' ? 'chegou ' + fmtData(e.chegada) : e.fase === 'interrompida' ? 'interrompida em ' + e.onde : e.fase === 'agendada' ? 'agendada' : 'em andamento';
       const det = v.colocado ? [st] : [v.transp, 'duração ' + fmtH(linhaTempo(v).total), st, com.length ? 'com ' + com.join(', ') : '',
-        v.consumo && v.consumo.length ? 'itens: ' + v.consumo.map(c => c.qtd + '× ' + c.nome).join(', ') + ' (simulado)' : ''];
+        v.consumo && v.consumo.length ? 'itens: ' + v.consumo.map(c => c.qtd + '× ' + c.nome).join(', ') + ' (simulado)' : '', v.custo ? 'Flying Táxi ' + fmtC(v.custo) + ' (simulado)' : ''];
       return `<li class="${e.fase}"><div><b>${esc(fmtData(v.partida))}</b> · ${esc(v.colocado ? v.destNome : v.origNome + ' → ' + v.destNome)}</div><small>${det.filter(Boolean).map(esc).join(' · ')}</small></li>`;
     };
     return `<details class="rt-diario"><summary>Diário de viagem <small>(${l.length})</small></summary><ol>${l.slice(0, 30).map(li).join('')}</ol></details>`;
   }
-  // ── Consumo de itens (SIMULAÇÃO: nada é descontado da ficha) ──
-  // Na versão real, a partida chamaria a ação 'consumir' de /api/ficha-salvar para cada ficha do grupo.
-  let rtRepel = false;
-  const ITENS_PADRAO = { comida: 'Comida', comida_h: 24, balsa: 'Ferry Ticket', repel: 'Repel', repel_h: 12 };
+  // ── Custos da viagem (SIMULAÇÃO: nada sai da ficha) ──
+  // Passagem de balsa (item da Bag, por travessia e por pessoa) e Flying Táxi (dinheiro C$, por pessoa).
+  // Comida e Repel ficam de fora: no RPG são narrativos. Na versão real, a partida chamaria a ação
+  // 'consumir' (passagens) e o débito de dinheiro de /api/ficha-salvar para cada ficha do grupo.
+  const ITENS_PADRAO = { balsa: 'Ferry Ticket', taxi_base: 1000, taxi_km: 20 };
   const itensCfg = () => Object.assign({}, ITENS_PADRAO, RT.itens_viagem || {});
   const nkI = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
   const qtdInv = (inv, nome) => (inv || []).reduce((s, x) => (x && nkI(x.nome) === nkI(nome) ? s + (String(x.qtd ?? '').trim() === '' ? 1 : (parseInt(String(x.qtd).replace(/\D/g, ''), 10) || 0)) : s), 0);
+  const digDin = v => parseInt(String(v ?? '').replace(/\D/g, ''), 10) || 0;
+  const fmtC = n => 'C$ ' + String(Math.max(0, Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  // preço do Flying Táxi por pessoa (base + por km voado com o táxi); 0 = não usa táxi
+  function precoTaxi(o) {
+    const km = (o.cont || []).filter(x => x.voo && x.tr === 'voo').reduce((s, x) => s + (x.km || 0), 0); if (!km) return 0;
+    const I = itensCfg(); return Math.round((num(I.taxi_base) + km * num(I.taxi_km)) / 10) * 10;
+  }
   function consumoDe(o) {
     if (!rtFicha || !o) return [];
-    const I = itensCfg(), H = o.real ? (o.real.min + o.real.max) / 2 : o.hmed, out = [];
+    const I = itensCfg(), out = [];
     const nb = new Set(o.cont.filter(x => !x.voo && x.caminho === 'agua' && catPeca(x) === 'balsa').map(x => x.passo)).size;
     if (I.balsa && nb) out.push({ nome: I.balsa, cada: nb, txt: nb + ' travessia(s) de balsa, por pessoa' });
-    const ch = num(I.comida_h) || 24, nc = Math.floor(H / ch);
-    if (I.comida && nc) out.push({ nome: I.comida, cada: nc, txt: '1 a cada ' + ch + ' h de viagem, por pessoa' });
-    const rh = num(I.repel_h) || 12;
-    if (I.repel && rtRepel) out.push({ nome: I.repel, total: Math.max(1, Math.ceil(H / rh)), txt: '1 a cada ' + rh + ' h, para o grupo (quem lidera)' });
     return out;
   }
   function htmlConsumo(o) {
     if (!rtFicha || !o || o.bloq.length) return '';
-    const itens = consumoDe(o), I = itensCfg();
-    const membros = [{ nome: nomeFicha(rtFicha), inv: rtFicha === FICHA_TESTE ? null : rtInv }].concat(rtGrupo.map(g => ({ nome: g.nome, inv: g.slug === FICHA_TESTE ? null : g.inv })));
+    const itens = consumoDe(o), preco = precoTaxi(o);
+    if (!itens.length && !preco) return '';
+    const membros = [{ nome: nomeFicha(rtFicha), inv: rtFicha === FICHA_TESTE ? null : rtInv, din: rtFicha === FICHA_TESTE ? null : rtDin }]
+      .concat(rtGrupo.map(g => ({ nome: g.nome, inv: g.slug === FICHA_TESTE ? null : g.inv, din: g.slug === FICHA_TESTE ? null : g.din })));
     let falta = false;
-    const linhas = itens.map(it => {
-      const quem = it.total ? membros.slice(0, 1) : membros, precisa = it.total || it.cada;
-      const st = quem.map(m => { if (!m.inv) return `<span class="ind">${esc(m.nome)}: ?</span>`; const t = qtdInv(m.inv, it.nome); if (t < precisa) falta = true; return `<span class="${t >= precisa ? 'tem' : 'falta'}">${t >= precisa ? '✓' : '✕'} ${esc(m.nome)} tem ${t}</span>`; }).join('');
-      return `<li><b>${precisa}× ${esc(it.nome)}</b> <small>${esc(it.txt)}</small><div class="rt-consumo-st">${st}</div></li>`;
-    }).join('');
-    return `<div class="rt-consumo"><div class="rt-sub">Itens da viagem <small>(simulação: nada sai da ficha)</small></div>
-      ${linhas ? `<ul>${linhas}</ul>` : '<div class="rt-dica">Esta viagem não gasta itens.</div>'}
-      ${I.repel ? `<label class="rt-chk"><input type="checkbox" ${rtRepel ? 'checked' : ''} onchange="RTRotas.setRepel(this.checked)"> Usar ${esc(I.repel)} no caminho</label>` : ''}
-      ${falta ? '<div class="rt-aviso">Falta item no inventário. Na versão real a viagem só sairia com os itens, descontados pela ação “consumir” da ficha no momento da partida. No teste ela sai assim mesmo.</div>' : ''}
-      ${membros.some(m => !m.inv) ? '<div class="rt-dica">“?” = ficha de teste, sem inventário.</div>' : ''}</div>`;
+    const chip = (m, tem, precisa, txt) => { if (tem == null) return `<span class="ind">${esc(m.nome)}: ?</span>`; if (tem < precisa) falta = true; return `<span class="${tem >= precisa ? 'tem' : 'falta'}">${tem >= precisa ? '✓' : '✕'} ${esc(m.nome)} tem ${txt(tem)}</span>`; };
+    const linhas = itens.map(it => `<li><b>${it.cada}× ${esc(it.nome)}</b> <small>${esc(it.txt)}</small><div class="rt-consumo-st">${membros.map(m => chip(m, m.inv ? qtdInv(m.inv, it.nome) : null, it.cada, t => t)).join('')}</div></li>`)
+      .concat(preco ? [`<li><b>${fmtC(preco)}</b> <small>Flying Táxi, por pessoa${membros.length > 1 ? ' · ' + fmtC(preco * membros.length) + ' o grupo' : ''}</small><div class="rt-consumo-st">${membros.map(m => chip(m, m.din == null ? null : digDin(m.din), preco, fmtC)).join('')}</div></li>`] : []).join('');
+    return `<div class="rt-consumo"><div class="rt-sub">Custos da viagem <small>(simulação: nada sai da ficha)</small></div>
+      <ul>${linhas}</ul>
+      ${falta ? '<div class="rt-aviso">Falta passagem ou dinheiro. Na versão real a viagem só sairia com o valor/itens, descontados da ficha de cada um no momento da partida. No teste ela sai assim mesmo.</div>' : ''}
+      ${membros.some(m => m.din == null) ? '<div class="rt-dica">“?” = ficha de teste, sem inventário nem dinheiro.</div>' : ''}</div>`;
   }
   function htmlPersonagem() {
     if (!rtFichas) { carregarFichas(); return '<label class="rt-lbl">Personagem</label><div class="rt-dica">Carregando fichas…</div>'; }
@@ -1469,7 +1473,8 @@
     if (rs.length) v.ritmoTxt = rs.join(' | ');
     if (rtGrupo.length) { v.grupo = rtGrupo.map(g => ({ slug: g.slug, nome: g.nome, dono: g.dono || null, img: g.img || '' })); if (MODOS_PK.some(m => pkEf(m.id) && pkEf(m.id).limitado)) v.transp += ' · no ritmo do mais lento'; }
     if (o.climaAv && o.climaAv.length) v.climaTxt = o.climaAv.join(' | ');
-    const cons = consumoDe(o); if (cons.length) v.consumo = cons.map(c => ({ nome: c.nome, qtd: c.total || c.cada * (1 + rtGrupo.length), txt: c.txt }));
+    const cons = consumoDe(o); if (cons.length) v.consumo = cons.map(c => ({ nome: c.nome, qtd: c.cada * (1 + rtGrupo.length), txt: c.txt }));
+    const pt = precoTaxi(o); if (pt) v.custo = pt * (1 + rtGrupo.length);
     VJ.viagens.push(v); salvarVJ();
     rtOrig = ''; rtDest = ''; rtPonto.o = null; rtPonto.d = null; rtOpcoes = null; rtMarcar = null; rtGrupo = []; rtPartidaEm = null; barra();
     vjSel = rtFicha;
@@ -2585,16 +2590,15 @@
       <div class="rt-dica">Velocidade média em km/h de cada espécie como transporte (vazio = não faz). Fica só neste navegador até a National Dex ganhar esses campos. O nome precisa ser igual ao da ficha.</div>
       ${htmlCapacidades()}
 
-      <div class="rt-sub">Itens gastos na viagem <small>(simulação)</small></div>
-      <div class="rt-dica">Nome do item como está no inventário da ficha. Vazio = não gasta. Nada é descontado agora: a viagem só mostra o que seria usado e confere se o grupo tem.</div>
+      <div class="rt-sub">Custos da viagem <small>(simulação)</small></div>
+      <div class="rt-dica">Nada é descontado agora: a viagem mostra o que seria cobrado e confere se cada um do grupo tem. Comida e Repel não entram (no RPG são narrativos).</div>
       <div class="rt-grid2">
-        <div><label class="rt-lbl">Comida</label><input value="${esc(itensCfg().comida)}" onchange="RTRotas.setItemViagem('comida',this.value)"></div>
-        <div><label class="rt-lbl">a cada (h)</label><input type="number" min="1" value="${esc(itensCfg().comida_h)}" onchange="RTRotas.setItemViagem('comida_h',this.value)"></div>
-        <div><label class="rt-lbl">Passagem de balsa</label><input value="${esc(itensCfg().balsa)}" onchange="RTRotas.setItemViagem('balsa',this.value)"></div>
-        <div><label class="rt-lbl">&nbsp;</label><div class="rt-dica" style="margin:6px 0 0">1 por travessia, por pessoa</div></div>
-        <div><label class="rt-lbl">Repelente</label><input value="${esc(itensCfg().repel)}" onchange="RTRotas.setItemViagem('repel',this.value)"></div>
-        <div><label class="rt-lbl">dura (h)</label><input type="number" min="1" value="${esc(itensCfg().repel_h)}" onchange="RTRotas.setItemViagem('repel_h',this.value)"></div>
+        <div><label class="rt-lbl">Passagem de balsa <small>(item da Bag)</small></label><input value="${esc(itensCfg().balsa)}" onchange="RTRotas.setItemViagem('balsa',this.value)"></div>
+        <div><label class="rt-lbl">&nbsp;</label><div class="rt-dica" style="margin:6px 0 0">1 por travessia, por pessoa. Vazio = não cobra.</div></div>
+        <div><label class="rt-lbl">Flying Táxi: tarifa base (C$)</label><input type="number" min="0" step="50" value="${esc(itensCfg().taxi_base)}" onchange="RTRotas.setItemViagem('taxi_base',this.value)"></div>
+        <div><label class="rt-lbl">+ por km voado (C$)</label><input type="number" min="0" step="1" value="${esc(itensCfg().taxi_km)}" onchange="RTRotas.setItemViagem('taxi_km',this.value)"></div>
       </div>
+      <div class="rt-dica">Por pessoa, debitado do dinheiro da ficha de cada um. Ex.: 100 km de táxi = ${fmtC(num(itensCfg().taxi_base) + 100 * num(itensCfg().taxi_km))}.</div>
 
       <div class="rt-sub">Ritmo de descanso</div>
       <div class="rt-dica">Diz quanto tempo o grupo anda antes de cansar e descansar. Cada bloco é <b>horas + % da velocidade</b>, separados por vírgula, contados a partir da partida e repetidos até chegar. <b>100%</b> = velocidade normal, <b>40%</b> = mais devagar, <b>0%</b> = parado.<br>
@@ -3418,9 +3422,8 @@
     setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
     agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo, cancelarNatural,
     setEvAtivo(t, v) { RT.eventos_ativos = Object.assign({}, RT.eventos_ativos || {}, { [t]: !!v }); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes(); },
-    setRepel(v) { rtRepel = !!v; desenharPainel(); },
     setClimaRota(v) { RT.clima_rota = !!v; salvar(); rtClimaCache.clear(); desenharPainel(); rtRender(); },
-    setItemViagem(k, v) { RT.itens_viagem = Object.assign({}, RT.itens_viagem || {}, { [k]: /_h$/.test(k) ? (num(v) || ITENS_PADRAO[k]) : String(v).trim() }); salvar(); desenharPainel(); },
+    setItemViagem(k, v) { RT.itens_viagem = Object.assign({}, RT.itens_viagem || {}, { [k]: /^taxi_/.test(k) ? Math.max(0, num(v)) : String(v).trim() }); salvar(); desenharPainel(); },
     escolherFicha,
     adicionarAdm, moverAdm, removerAdm, verNpc, enviarAdm,
     enviarTid(t) { if (vjEnviar) { vjEnviar.tid = t; barra(); } },
