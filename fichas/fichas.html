@@ -2718,11 +2718,92 @@ async function ocupLimpar(){
  }catch(e){tst.style.display='none';alert('Erro ao limpar as ocupações: '+(e.message||e))}
  finally{loteBusy=false}
 }
+/* ===== ADM: Mystery Gift (29/11) — ajusta o dinheiro de 13 fichas e entrega o item Note, de uma vez só =====
+   - cada linha é [nome da ficha, saldo "antes", saldo "depois"] conforme a tabela do evento
+   - aplica a DIFERENÇA (depois − antes) ao saldo atual da ficha; se o saldo atual não for o "antes", avisa na confirmação
+   - fichas que já têm o Note com este texto são puladas por inteiro (evita aplicar duas vezes)
+   - baixa um backup (JSON) com dinheiro e bag antigos antes de salvar; o motivo no histórico é "Mystery Gift 29/11" */
+const MG_NOTE='Be careful, be aware.',MG_MOTIVO='Mystery Gift 29/11';
+const MG_LISTA=[
+ ['Axl Sterling Boone',215,608],
+ ['Azrael Vasto',669,835],
+ ['Theodora Lykáon',4615,2642],
+ ['Kael Storm',6147,3986],
+ ['Rei Kisaragi',805,3476],
+ ['Lily Blair',1000,902],
+ ['Lia Blackthorn',1824,1019],
+ ['Lincoln Tu Perie',27000,34670],
+ ['Lazzari Tu Perie',42340,34670],
+ ['Maikekai Kekoa Samu Siminul',2920,3272],
+ ['Kaida Yukimura Wyvernester',3625,2313],
+ ['Ivy Blair',1000,1960],
+ ['Ezra Blake',1000,2807]
+];
+async function mysteryGift(){
+ if(loteBusy)return;
+ if(!tagAdm()||!ses?.token)return alert('Somente ADM logado pode aplicar o Mystery Gift. Entre como ADM e tente de novo.');
+ loteBusy=true;
+ try{
+  const brl=n=>fnum(String(n))+'C$';
+  toast('Lendo as fichas…',120000);
+  LST=null;const lista=(await carregaLista()).filter(x=>x&&x.slug);
+  const alvo=[],naoAch=[],ambig=[];
+  for(const [nome,antes,depois] of MG_LISTA){
+   const cand=lista.filter(x=>nk(x.nome)===nk(nome)),ativ=cand.filter(x=>!off(x));
+   const pick=ativ.length===1?ativ[0]:(!ativ.length&&cand.length===1?cand[0]:null);
+   if(!cand.length)naoAch.push(nome);else if(!pick)ambig.push(nome+' ('+cand.map(x=>x.slug).join(', ')+')');else alvo.push({nome,antes,depois,slug:pick.slug});
+  }
+  const lidas=[],falhaLer=[];
+  await Promise.all(alvo.map(async a=>{try{const r=await lerFicha(a.slug);if(r)lidas.push({a,F:r});else falhaLer.push(a.nome)}catch{falhaLer.push(a.nome)}}));
+  const plano=[],jaFeitas=[],aviso=[];
+  for(const a of MG_LISTA.map(m=>lidas.find(l=>l.a.nome===m[0])).filter(Boolean)){
+   const {a:al,F}=a,d=JSON.parse(JSON.stringify(F.d||{}));
+   const inv=d.inventario=Array.isArray(d.inventario)?d.inventario:[];
+   if(inv.some(x=>x&&nk(x.nome)==='note'&&String(x.info||'').trim()===MG_NOTE)){jaFeitas.push(al.nome);continue}
+   const atual=parseInt(String(d.dinheiro??'').replace(/\D/g,''),10)||0,delta=al.depois-al.antes;
+   let novo=atual+delta;
+   if(atual!==al.antes)aviso.push(al.nome+': saldo atual '+brl(atual)+' ≠ "antes" da tabela '+brl(al.antes));
+   if(novo<0){aviso.push(al.nome+': o saldo ficaria negativo, será zerado');novo=0}
+   d.dinheiro=fnum(String(novo));
+   inv.push({nome:'Note',qtd:1,bag:'item',info:MG_NOTE});
+   plano.push({F,d,nome:al.nome,atual,novo,delta});
+  }
+  tst.style.display='none';
+  if(!plano.length){alert('Nada a aplicar.'+(jaFeitas.length?'\n\nJá aplicado em: '+jaFeitas.join(', ')+'.':'')+(naoAch.length?'\n\nFichas não encontradas: '+naoAch.join(', ')+'.':'')+(ambig.length?'\n\nNome repetido: '+ambig.join('; ')+'.':'')+(falhaLer.length?'\n\nNão abriram: '+falhaLer.join(', ')+'.':''));return}
+  const sg=n=>(n>0?'+':n<0?'−':'±')+brl(Math.abs(n));
+  const msg=plano.map(p=>p.nome+': '+brl(p.atual)+' → '+brl(p.novo)+' ('+sg(p.delta)+')').join('\n')
+   +'\n\nTodas recebem o item Note: "'+MG_NOTE+'"'
+   +(jaFeitas.length?'\n\nPuladas (já têm o Note): '+jaFeitas.join(', ')+'.':'')
+   +(naoAch.length?'\n\nFichas não encontradas: '+naoAch.join(', ')+'.':'')
+   +(ambig.length?'\n\nNome repetido, ignoradas: '+ambig.join('; ')+'.':'')
+   +(falhaLer.length?'\n\nNão abriram: '+falhaLer.join(', ')+'.':'')
+   +(aviso.length?'\n\nATENÇÃO:\n'+aviso.join('\n'):'')
+   +'\n\nUm backup com o dinheiro e a bag atuais será baixado antes de salvar.';
+  if(!await kpAsk('Mystery Gift — '+plano.length+' ficha(s)',msg,'Aplicar'))return;
+  try{const bk=new Blob([JSON.stringify({gerado_em:new Date().toISOString(),evento:MG_MOTIVO,fichas:plano.map(p=>({slug:p.F.slug,nome:p.F.nome,dinheiro:p.F.d?.dinheiro??'',inventario:p.F.d?.inventario||[]}))},null,1)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(bk);a.download='backup-mystery-gift-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}catch{}
+  const sesLote=msId(),falhas=[];let ok=0;
+  for(let n=0;n<plano.length;n++){
+   const {F,d}=plano[n];toast('Salvando '+(n+1)+'/'+plano.length+' — '+(F.nome||F.slug),120000);
+   try{
+    const bd=JSON.parse(JSON.stringify(F.d||{}));
+    /* tipo físico e ranking são recalculados ao salvar; igualo a base para que só dinheiro e bag constem como alterados */
+    bd.tipo_fisico=tfCalc(d);bd.ranking=String(rankDe(d.pts_ranking));
+    await _sf({motivo:MG_MOTIVO,sessao:sesLote,slug:F.slug,nome:F.nome,foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d,base:F.atualizado_em,_F:{slug:F.slug,_bd:bd,d}});ok++}
+   catch(e){falhas.push((F.nome||F.slug)+': '+e.message)}
+  }
+  LST=null;
+  if(f&&f.slug&&plano.some(p=>p.F.slug===f.slug))toast('Concluído. Recarregue a ficha aberta para ver as mudanças.',6000);
+  else toast('Mystery Gift aplicado em '+ok+' ficha(s)'+(falhas.length?' — '+falhas.length+' com erro':''),5000);
+  if(falhas.length)alert('Algumas fichas não foram salvas:\n\n'+falhas.join('\n'));
+  if(document.getElementById('qi')){await carregaLista().catch(()=>0);drawL()}
+ }catch(e){tst.style.display='none';alert('Erro ao aplicar o Mystery Gift: '+(e.message||e))}
+ finally{loteBusy=false}
+}
 let DES=false;
 const off=x=>x.desativada==='true';
 const inativa=()=>!!f?.d?.desativada;
 async function vLista(id,des){modo('L');corLimpa();DES=!!des;document.title=(DES?'Fichas desativadas':'Fichário')+' | Kingdom Platinum';kpBar(DES?'Fichas desativadas':'Fichário');
- app.innerHTML=`<div class="page"><div class="card top bare"><h1>${DES?'Fichas desativadas':'Fichário'}</h1><div class="acts"><input class="in2" id="qi" type="search" name="busca-fichas" autocomplete="off" readonly onfocus="this.removeAttribute('readonly')" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Buscar por nome ou player..." oninput="drawL()">${tagAdm()?'<button type="button" class="btn2 ic" onclick="statsLote()" title="Atualizar os stats de TODAS as fichas pelo sistema" aria-label="Atualizar stats de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>':''}${tagAdm()?'<button type="button" class="btn2 ic" onclick="ocupLimpar()" title="Limpar a ocupação de TODAS as fichas" aria-label="Limpar a ocupação de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20H8.5L3.7 15.2a1.5 1.5 0 0 1 0-2.1l9-9a1.5 1.5 0 0 1 2.1 0l5.5 5.5a1.5 1.5 0 0 1 0 2.1L12 20"/><path d="M6.5 11.5l6 6"/></svg></button>':''}${canHist()?'<button type="button" class="btn2 ic" onclick="histAbrir()" title="Histórico de alterações" aria-label="Histórico de alterações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></button>':''}${DES?'<a class="btn2 ic" href="/fichas" data-r title="Fichas ativas" aria-label="Fichas ativas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></a>':'<a class="btn2 ic" href="/fichas/desativadas" data-r title="Desativadas" aria-label="Desativadas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V10a6 6 0 0 1 12 0v11"/><path d="M3 21h18"/><path d="M12 9v5"/><path d="M10 11h4"/></svg></a>'}<a class="btn2 p ic" href="/fichas/nova" data-r title="Nova ficha" aria-label="Nova ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></a></div></div><div class="grid" id="grid"><div class="em">Carregando...</div></div></div>`;
+ app.innerHTML=`<div class="page"><div class="card top bare"><h1>${DES?'Fichas desativadas':'Fichário'}</h1><div class="acts"><input class="in2" id="qi" type="search" name="busca-fichas" autocomplete="off" readonly onfocus="this.removeAttribute('readonly')" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Buscar por nome ou player..." oninput="drawL()">${tagAdm()?'<button type="button" class="btn2 ic" onclick="statsLote()" title="Atualizar os stats de TODAS as fichas pelo sistema" aria-label="Atualizar stats de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>':''}${tagAdm()?'<button type="button" class="btn2 ic" onclick="ocupLimpar()" title="Limpar a ocupação de TODAS as fichas" aria-label="Limpar a ocupação de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20H8.5L3.7 15.2a1.5 1.5 0 0 1 0-2.1l9-9a1.5 1.5 0 0 1 2.1 0l5.5 5.5a1.5 1.5 0 0 1 0 2.1L12 20"/><path d="M6.5 11.5l6 6"/></svg></button>':''}${tagAdm()?'<button type="button" class="btn2 ic" onclick="mysteryGift()" title="Mystery Gift 29/11 — ajustar o dinheiro e entregar o item Note" aria-label="Aplicar Mystery Gift"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg></button>':''}${canHist()?'<button type="button" class="btn2 ic" onclick="histAbrir()" title="Histórico de alterações" aria-label="Histórico de alterações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></button>':''}${DES?'<a class="btn2 ic" href="/fichas" data-r title="Fichas ativas" aria-label="Fichas ativas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></a>':'<a class="btn2 ic" href="/fichas/desativadas" data-r title="Desativadas" aria-label="Desativadas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V10a6 6 0 0 1 12 0v11"/><path d="M3 21h18"/><path d="M12 9v5"/><path d="M10 11h4"/></svg></a>'}<a class="btn2 p ic" href="/fichas/nova" data-r title="Nova ficha" aria-label="Nova ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></a></div></div><div class="grid" id="grid"><div class="em">Carregando...</div></div></div>`;
  try{await carregaLista()}catch{if(id===rid)grid.innerHTML='<div class="em">Erro ao carregar as fichas.</div>';return}
  if(id===rid)drawL()}
 /* ficha sem dono: sem player, criada pelo ADM (player_id 'admin') ou com o login do admin (e-mail) no lugar do player */
