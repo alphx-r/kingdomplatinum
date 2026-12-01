@@ -1486,7 +1486,7 @@
     if (ms < v.partida && v.pecas && v.pecas.length) return { fase: 'agendada', q: px(v.pecas[0].pts[0]), onde: v.origNome, chegada: v.partida + linhaTempo(v).total * H_MS, prog: 0, sai: v.partida };
     const lt = linhaTempo(v), fimMs = v.fim != null ? Math.min(v.fim, ms) : ms;
     const h = (fimMs - v.partida) / H_MS, chegada = v.partida + lt.total * H_MS;
-    if (h >= lt.total - 1e-9) return { fase: 'chegou', q: px(v.destPt), onde: v.destNome, chegada, prog: 1 };
+    if (h >= lt.total - 1e-9) return { fase: 'chegou', q: px(v.destPt), onde: !v.destId && /^Ponto/.test(v.destNome || '') ? pertoDe(v.destPt) : v.destNome, chegada, prog: 1 };
     const s = lt.seg.find(x => h < x.t1) || lt.seg[0];
     const f = h <= s.t0 ? s.f0 : s.f0 + (s.f1 - s.f0) * ((h - s.t0) / Math.max(1e-9, s.t1 - s.t0));
     const p = pontoNaLinha(v.pecas[s.i].pts, f);
@@ -1621,8 +1621,11 @@
     const st = ag ? ['Parte ' + fmtData(e.sai), 'agd'] : e.fase === 'viajando' ? ['Em viagem', 'vai'] : e.fase === 'descansando' ? ['Descansando até ' + fmtHora(e.ate), 'desc'] : e.fase === 'interrompida' ? ['Parado', 'par'] : [marco ? 'No local' : 'No local', 'ok'];
     const lt = linhaTempo(v), durTot = lt.total, falta = Math.max(0, (e.chegada - agora()) / H_MS);
     let h = `<div class="rt-vjc${v.destaque ? ' ' + v.destaque : ''}${marco ? ' ' + v.tipo : ''}" onclick="event.stopPropagation()">`;
-    if (marco && foto) h += `<div class="rt-vjc-banner"><img src="${esc(foto)}" alt=""></div>`;
-    h += `<div class="rt-vjc-h">${!marco && foto ? `<span class="rt-vjc-av" style="background-image:url('${esc(foto)}')"></span>` : ''}
+    // com foto e parado: a imagem ocupa o topo do cartão e os dados vêm abaixo (NPC/Pokémon sempre assim)
+    if (foto && (marco || !at)) {
+      h += `<div class="rt-vjc-banner${marco ? ' ' + v.tipo : ''}"><img src="${esc(foto)}" alt=""><button class="rt-vjc-x" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
+        <div class="rt-vjc-h2"><div class="rt-vjc-id"><b>${esc(rotuloMarcador(x))}</b><small>${esc(quem)}</small></div><span class="rt-vjc-st ${st[1]}">${esc(st[0])}</span></div>`;
+    } else h += `<div class="rt-vjc-h">${foto ? `<span class="rt-vjc-av" style="background-image:url('${esc(foto)}')"></span>` : ''}
       <div class="rt-vjc-id"><b>${esc(rotuloMarcador(x))}</b><small>${esc(quem)}</small><span class="rt-vjc-st ${st[1]}">${esc(st[0])}</span></div>
       <button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>`;
     // Agora
@@ -1708,7 +1711,8 @@
         h += `<polyline points="${ptsPx(resto)}" class="rt-vj-resto${meu ? ' meu' : ''}"/>`;
       }
       const g0 = xm.ficha !== v.ficha && (v.grupo || []).find(g => g.slug === xm.ficha), foto = g0 ? g0.img || ((rtFichas || []).find(f => f.slug === g0.slug) || {}).foto || '' : fotoDe(v);
-      const cls = 'rt-vj' + (meu ? ' meu' : '') + (ehMarco(v) ? ' ' + v.tipo : '') + (v.destaque ? ' ' + v.destaque : '') + (foto ? ' foto' : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
+      const naPin = !ativa(e) && locais().some(l => { const p = posLocal(l.id); return p && Math.hypot(px(p)[0] - e.q[0], px(p)[1] - e.q[1]) < 14; });
+      const cls = 'rt-vj' + (naPin ? ' napin' : '') + (meu ? ' meu' : '') + (ehMarco(v) ? ' ' + v.tipo : '') + (v.destaque ? ' ' + v.destaque : '') + (foto ? ' foto' : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
       l += `<div class="rt-lab ${cls}" style="--x:${e.q[0].toFixed(1)}px;--y:${e.q[1].toFixed(1)}px" onclick="RTRotas.verViajante('${esc(xm.ficha)}')" title="${esc(xm.fichas.map(f => nomeDoMembro(v, f)).join(', '))}"><span class="rt-vj-pt"${foto ? ` style="background-image:url('${esc(foto)}')"` : ''}></span><span class="rt-vj-nome">${v.destaque === 'lendario' ? '★ ' : v.destaque === 'mitico' ? '✦ ' : v.destaque === 'especial' ? '◆ ' : ''}${esc(rotuloMarcador(xm))}${e.fase === 'descansando' ? ' · zz' : e.fase === 'agendada' ? ' · ⏱' : ''}</span></div>`;
       if (sel) l += lab(e.q, cartaoViajante(v, e, xm), 'rt-lab-vj-card');
     });
