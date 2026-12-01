@@ -5349,7 +5349,7 @@ window.calcSituSoma = function(){
         <input type="text" id="dice-pickup-pokemon" placeholder="Nome do Pokémon..." style="display:none"/>
         <select id="dice-honey-select" onchange="honeyEscolher(this)" style="display:none"></select>
       </div>
-      <div class="ctrl-group" id="dice-hab-group" style="grid-column:1/-1" title="Sorteia o item que o Pokémon encontrou, em 1d100 — Frisk, Pickup, Ball Fetch, Compound Eyes ou Honey Gather">
+      <div class="ctrl-group" id="dice-hab-group" style="grid-column:1/-1" title="Sorteia o item que o Pokémon encontrou, em 1d100 — Frisk, Pickup, Ball Fetch, Compound Eyes ou Honey Gather. Só Pokémon do time principal podem usar.">
         <label>Habilidade</label>
         <select id="dice-pickup-hab" onchange="togglePickupMode()" style="width:100%;padding:9px 8px;border-radius:8px;border:1.5px solid var(--border);background:#fff;font-family:var(--font-body);font-size:13px;cursor:pointer">
           <option value="">—</option>
@@ -8458,7 +8458,7 @@ async function carregarFichasNovas(){
     fichasNovas = novas;
     try{ pkCaptSync(); }catch(_){}
   }catch(e){ console.warn('[fichas novas]', e); }
-  finally{ _fichasNovasCarregando = false; if(typeof atualizarHoneyStatus==='function') atualizarHoneyStatus(); if(typeof renderPersonagensDatalist==='function') renderPersonagensDatalist(); }
+  finally{ _fichasNovasCarregando = false; try{ if(typeof honeyReset==='function' && typeof _habAtual==='function' && _habAtual()) honeyReset(); }catch(_){} if(typeof atualizarHoneyStatus==='function') atualizarHoneyStatus(); if(typeof renderPersonagensDatalist==='function') renderPersonagensDatalist(); }
 }
 function fichaIntegradaDoPersonagem(nome){
   const k = normalizarNome(nome);
@@ -15918,11 +15918,15 @@ function imgDesenharDado(e,foto,sprites){
   const W=1100,PAD=40,HEAD=224,BAND=HEAD-24;
   const lote=Array.isArray(e.lote)?e.lote:[], qd=lote.length>1?lote.length:1, lados=e.lados||'?';
   const temItem=lote.some(r=>r&&r.item!==undefined);
-  const motivo=String(_pickupMotivoDisplay(e.motivo)||'').replace(/<[^>]*>/g,'').trim();
+  const motivoFull=String(_pickupMotivoDisplay(e.motivo)||'').replace(/<[^>]*>/g,'').trim();
+  // "(Nv. 50 · 25%)" (Honey Gather) vai numa linha própria, abaixo do nome
+  const _mm=motivoFull.match(/^(.*?)\s*(\(Nv\.[^)]*\))\s*$/);
+  const motivo=_mm?_mm[1]:motivoFull, motivoSub=_mm?_mm[2]:'';
   const cv=document.createElement('canvas'), c=cv.getContext('2d'); cv.width=W; cv.height=10;
   const wrap=(txt,maxW,font)=>{ c.font=font; const ws=String(txt).split(/\s+/),ls=[]; let cur=''; ws.forEach(w=>{ const t=cur?cur+' '+w:w; if(c.measureText(t).width>maxW&&cur){ls.push(cur);cur=w;} else cur=t; }); if(cur) ls.push(cur); return ls; };
   const MF='700 30px Nunito,sans-serif', mLines=wrap(motivo||'—',W-PAD*2-80,MF), LH=40;
-  const mH=mLines.length*LH+44;
+  const SUBH=motivoSub?36:0;
+  const mH=mLines.length*LH+44+SUBH;
   // altura do bloco de resultado
   // Lote com itens: agrupa itens iguais (ex.: 2x Aspear Berry vira um card "×2")
   let grupos=null; const CARD_H=104, CARD_G=14, SUM_H=44;
@@ -15966,7 +15970,9 @@ function imgDesenharDado(e,foto,sprites){
   // motivo
   if(!grupos){ imgRR(c,PAD,y,W-PAD*2,mH,18); c.fillStyle=T.surface; c.fill(); c.lineWidth=3; c.strokeStyle=T.border; c.stroke(); }
   c.font=MF; c.fillStyle=T.text; c.textAlign='center'; c.textBaseline='middle';
-  mLines.forEach((ln,i)=>c.fillText(ln,W/2,y+22+LH/2+i*LH)); y+=mH+22;
+  mLines.forEach((ln,i)=>c.fillText(ln,W/2,y+22+LH/2+i*LH));
+  if(motivoSub){ c.font='700 24px Nunito,sans-serif'; c.fillStyle=T.muted; c.fillText(motivoSub,W/2,y+22+mLines.length*LH+20); }
+  y+=mH+22;
   // resultado
   if(!grupos){ imgRR(c,PAD,y,W-PAD*2,rH,18); c.fillStyle=T.surface; c.fill(); c.lineWidth=3; c.strokeStyle=T.border; c.stroke(); }
   if(qd===1){
@@ -16043,7 +16049,7 @@ function imgDesenharDado(e,foto,sprites){
       c.font='700 40px Cinzel,serif'; c.fillStyle=T.brand; c.fillText(String(r.resultado),rx+CWD/2,ry+CH/2+2);
     });
   }
-  c.textAlign='center'; c.textBaseline='middle'; c.fillStyle=T.muted; c.font='600 18px Nunito,sans-serif'; c.fillText('Rolagem de Encontro • Kingdom Platinum',W/2,H-30);
+  c.textAlign='center'; c.textBaseline='middle'; c.fillStyle=T.muted; c.font='600 18px Nunito,sans-serif'; c.fillText('Rolagem de Dado • Kingdom Platinum',W/2,H-30);
   return cv;
 }
 async function gerarImagemDado(e){
@@ -16376,6 +16382,7 @@ function toggleJuizMode(){
       delete personagemEl.dataset.prevVal;
     }
   }
+  if(typeof togglePickupMode==='function') togglePickupMode();
 }
 
 // Liga/desliga o modo "habilidade de item" no rolador principal: substitui o
@@ -16397,10 +16404,19 @@ function honeyAtualizarInfo(msg,erro){
   el.textContent=msg||'';
   el.style.color=erro?'var(--red)':'var(--muted)';
 }
+// Habilidade escolhida no rolador. Todas (Ball Fetch, Compound Eyes, Frisk, Honey Gather, Pickup)
+// só podem ser usadas por Pokémon do TIME PRINCIPAL da ficha do personagem.
+function _habAtual(){ return document.getElementById('dice-pickup-hab')?.value||''; }
+// Juiz de Batalha não tem ficha: nas habilidades de item (exceto Honey Gather) segue digitando o Pokémon.
+function _habLivre(){ const h=_habAtual(); return !!document.getElementById('dice-juiz')?.checked && !!h && h!=='Honey Gather'; }
+function _pkTemHab(p,hab){
+  const re=new RegExp(String(hab).trim().replace(/\s+/g,'\\s*'),'i');
+  return _honeyHabs(p).some(h=>re.test(h));
+}
 function honeyReset(){
   window._honeySel=null;
   const i=document.getElementById('dice-pickup-pokemon');
-  if(document.getElementById('dice-pickup-hab')?.value==='Honey Gather'){ if(i) i.value=''; honeyCarregarLista(); }
+  if(_habAtual() && !_habLivre()){ if(i) i.value=''; honeyCarregarLista(); }
   else honeyAtualizarInfo('');
 }
 function _honeyItemSegurado(p){
@@ -16433,8 +16449,8 @@ function _honeyHabs(p){
   return out;
 }
 // Lê a ficha do player dono do personagem (sessão + vínculo exigidos).
-async function _honeyFicha(personagem){
-  if(!sessaoFichaNova()) throw new Error('Sua sessão das fichas expirou. Entre novamente para usar o Honey Gather.');
+async function _honeyFicha(personagem,hab){
+  if(!sessaoFichaNova()) throw new Error('Sua sessão das fichas expirou. Entre novamente para usar '+(hab||'a habilidade')+'.');
   const ficha=fichaIntegradaDoPersonagem(personagem);
   if(!ficha) throw new Error(personagem+' não está vinculado a uma ficha da sua conta.');
   try{
@@ -16444,11 +16460,17 @@ async function _honeyFicha(personagem){
   }catch(e){ throw new Error('Não foi possível ler a ficha agora. Tente de novo.'); }
 }
 // Confere o Pokémon escolhido (sel = {nome,nivel,grupo,idx}) direto na ficha. Devolve {ok,msg,nivel,chance}.
-async function _honeyValidar(personagem,sel){
+async function _honeyValidar(personagem,sel,hab){
+  hab=hab||'Honey Gather';
   const no=msg=>({ok:false,msg});
-  let d; try{ d=await _honeyFicha(personagem); }catch(e){ return no(e.message); }
-  const pk=(Array.isArray(d[sel.grupo])?d[sel.grupo]:[])[sel.idx];
-  if(!pk||normalizarNome(pk.nome)!==normalizarNome(sel.nome)) return no('Não encontrei '+sel.nome+' na ficha. Escolha o Pokémon de novo.');
+  // Regra geral: só Pokémon do time principal usam habilidade (conferido direto na ficha, não só na tela).
+  if(!sel||sel.grupo!=='time') return no('Só Pokémon do time principal podem usar '+hab+'.');
+  let d; try{ d=await _honeyFicha(personagem,hab); }catch(e){ return no(e.message); }
+  const pk=(Array.isArray(d.time)?d.time:[])[sel.idx];
+  if(!pk||normalizarNome(pk.nome)!==normalizarNome(sel.nome)) return no('Não encontrei '+sel.nome+' no time principal da ficha. Escolha o Pokémon de novo.');
+  // Se a ficha registra habilidades desse Pokémon, a escolhida precisa estar entre elas.
+  if(_honeyHabs(pk).length && !_pkTemHab(pk,hab)) return no(sel.nome+' não tem '+hab+' registrado na ficha.');
+  if(hab!=='Honey Gather') return {ok:true,nivel:parseInt(pk.level)||null};
   const seg=_honeyItemSegurado(pk);
   if(seg) return no(sel.nome+' está segurando '+seg+'. Pokémon com Hold Item não pode usar o Honey Gather, e o personagem não pode rolar hoje.');
   const nivel=parseInt(pk.level);
@@ -16456,46 +16478,50 @@ async function _honeyValidar(personagem,sel){
   if(await _honeyJaUsouHoje(personagem,sel.nome)) return no(sel.nome+' já usou o Honey Gather hoje (limite de 1x por dia).');
   return {ok:true,nivel,chance:_honeyChance(nivel)};
 }
-// Modal: Pokémon do time e da box da ficha (só os com Honey Gather; se nenhum for identificado, mostra todos).
-// Select com os Pokémon da ficha (time/box) — só os com Honey Gather; se a ficha não
-// registrar a habilidade de nenhum, lista todos.
+// Select com os Pokémon do TIME PRINCIPAL da ficha que têm a habilidade escolhida.
+// Se a ficha não registrar habilidade de nenhum Pokémon do time, lista todos do time (com aviso).
 let _honeyListaTok=0;
 async function honeyCarregarLista(){
   const sel=document.getElementById('dice-honey-select');
   if(!sel) return;
+  const hab=_habAtual();
   const tok=++_honeyListaTok;
   const personagem=document.getElementById('dice-personagem')?.value.trim();
   sel.innerHTML='<option value="">— Selecione o Pokémon —</option>';
   window._honeySel=null;
   const inp=document.getElementById('dice-pickup-pokemon'); if(inp) inp.value='';
-  if(!personagem){ honeyAtualizarInfo('Selecione o personagem para listar os Pokémon da ficha.'); return; }
+  if(!hab) { honeyAtualizarInfo(''); return; }
+  if(!personagem){ honeyAtualizarInfo('Selecione o personagem para listar os Pokémon do time.'); return; }
   honeyAtualizarInfo('Carregando a ficha…');
-  let d; try{ d=await _honeyFicha(personagem); }catch(e){ if(tok===_honeyListaTok) honeyAtualizarInfo(e.message,true); return; }
+  let d; try{ d=await _honeyFicha(personagem,hab); }catch(e){ if(tok===_honeyListaTok) honeyAtualizarInfo(e.message,true); return; }
   if(tok!==_honeyListaTok) return;
-  const todos=[];
-  [['time','Time'],['box','Box']].forEach(([g,rot])=>{
-    (Array.isArray(d[g])?d[g]:[]).forEach((p,idx)=>{ if(p&&p.nome) todos.push({p,grupo:g,rot,idx}); });
-  });
-  if(!todos.length){ honeyAtualizarInfo('A ficha de '+personagem+' não tem Pokémon cadastrados.',true); return; }
-  const comHG=todos.filter(x=>_honeyHabs(x.p).some(h=>/honey\s*gather/i.test(h)));
-  const lista=comHG.length?comHG:todos;
-  ['time','box'].forEach(g=>{
-    const itens=lista.filter(x=>x.grupo===g);
-    if(!itens.length) return;
-    const og=document.createElement('optgroup'); og.label=g==='time'?'Time':'Box';
-    itens.forEach(x=>{
-      const o=document.createElement('option');
-      o.value=g+':'+x.idx;
-      o.textContent=(x.p.apelido?x.p.apelido+' ('+x.p.nome+')':x.p.nome)+(x.p.level?' · Lv '+x.p.level:'');
-      og.appendChild(o);
-    });
-    sel.appendChild(og);
-  });
-  honeyAtualizarInfo(comHG.length?'':'Habilidade não identificada na ficha — mostrando todos os Pokémon.');
   window._honeyFichaCache=d;
+  const time=[];
+  (Array.isArray(d.time)?d.time:[]).forEach((p,idx)=>{ if(p&&p.nome) time.push({p,idx}); });
+  if(!time.length){ honeyAtualizarInfo('O time principal de '+personagem+' está vazio.',true); return; }
+  const comHab=time.filter(x=>_pkTemHab(x.p,hab));
+  const semRegistro=!time.some(x=>_honeyHabs(x.p).length);
+  if(!comHab.length && !semRegistro){
+    honeyAtualizarInfo('Nenhum Pokémon do time principal de '+personagem+' tem '+hab+'.',true);
+    return;
+  }
+  const lista=comHab.length?comHab:time;
+  const og=document.createElement('optgroup'); og.label='Time principal';
+  lista.forEach(x=>{
+    const o=document.createElement('option');
+    o.value='time:'+x.idx;
+    o.textContent=(x.p.apelido?x.p.apelido+' ('+x.p.nome+')':x.p.nome)+(x.p.level?' · Lv '+x.p.level:'');
+    og.appendChild(o);
+  });
+  sel.appendChild(og);
+  honeyAtualizarInfo(comHab.length?'':'Habilidade não identificada na ficha — mostrando todo o time principal.');
+  // Já deixa selecionado o primeiro Pokémon da lista (e confere na ficha).
+  sel.value=og.firstChild.value;
+  await honeyEscolher(sel);
 }
 async function honeyEscolher(selEl){
   const v=selEl.value;
+  const hab=_habAtual();
   const inp=document.getElementById('dice-pickup-pokemon');
   if(!v){ window._honeySel=null; if(inp) inp.value=''; honeyAtualizarInfo(''); return; }
   const [grupo,i]=v.split(':'); const idx=parseInt(i,10);
@@ -16505,31 +16531,39 @@ async function honeyEscolher(selEl){
   window._honeySel={nome:pk.nome,nivel:pk.level,grupo,idx};
   if(inp) inp.value=pk.nome;
   honeyAtualizarInfo('Conferindo a ficha…');
-  const r=await _honeyValidar(personagem,window._honeySel);
-  if(window._honeySel&&window._honeySel.nome===pk.nome)
-    honeyAtualizarInfo(r.ok?`${pk.nome} · Nv. ${r.nivel} · chance de encontrar Honey: ${r.chance}%`:r.msg,!r.ok);
+  const r=await _honeyValidar(personagem,window._honeySel,hab);
+  if(window._honeySel&&window._honeySel.nome===pk.nome){
+    const ok=hab==='Honey Gather'
+      ? `${pk.nome} · Nv. ${r.nivel} · chance de encontrar Honey: ${r.chance}%`
+      : `${pk.nome}${pk.level?' · Nv. '+pk.level:''} · ${hab}`;
+    honeyAtualizarInfo(r.ok?ok:r.msg,!r.ok);
+  }
 }
 function togglePickupMode(){
-  const habilidade=document.getElementById('dice-pickup-hab')?.value||'';
-  localStorage.setItem('ultima_habilidade_pickup',habilidade);
+  const habilidade=_habAtual();
   const on=!!habilidade;
+  const honey=(habilidade==='Honey Gather');
+  const livre=_habLivre(); // Juiz: sem ficha, digita o Pokémon
   const honeyExtra=document.getElementById('dice-honey-extra');
-  if(honeyExtra) honeyExtra.style.display=(habilidade==='Honey Gather')?'':'none';
+  if(honeyExtra){
+    honeyExtra.style.display=(on&&!livre)?'':'none';
+    honeyExtra.title=honey?'Honey Gather: fora de batalha, 1x por dia, só com o Pokémon sem Hold Item. Chance de 5% (Nv. 1–10), +5% a cada 10 níveis, até 50% (Nv. 91–100).':(on?'Só Pokémon do time principal podem usar habilidades.':'');
+  }
   const motivoInput=document.getElementById('dice-motivo');
   const pickupInput=document.getElementById('dice-pickup-pokemon');
   const label=document.getElementById('dice-motivo-label');
   if(motivoInput) motivoInput.style.display=on?'none':'';
   if(pickupInput){
-    const honey=(habilidade==='Honey Gather');
-    pickupInput.style.display=(on&&!honey)?'':'none';
+    pickupInput.style.display=(on&&livre)?'':'none';
     pickupInput.placeholder='Nome do Pokémon...';
-    const honeySel=document.getElementById('dice-honey-select');
-    if(honeySel) honeySel.style.display=honey?'':'none';
-    if(honey!==(window._honeyModoAnterior||false)){
+    const habSel=document.getElementById('dice-honey-select');
+    if(habSel) habSel.style.display=(on&&!livre)?'':'none';
+    const chave=on?(habilidade+(livre?'|livre':'')):'';
+    if(chave!==(window._habModoAnterior||'')){
       pickupInput.value=''; window._honeySel=null; honeyAtualizarInfo('');
-      if(honey) honeyCarregarLista();
+      if(on&&!livre) honeyCarregarLista();
     }
-    window._honeyModoAnterior=honey;
+    window._habModoAnterior=chave;
   }
   if(label) label.textContent=on?`Pokémon com ${habilidade}`:'Motivo';
   const qtdInput=document.getElementById('dice-qtd');
@@ -16550,14 +16584,12 @@ function togglePickupMode(){
   }
 }
 
-// Restaura a última habilidade escolhida (Frisk/Pickup/Ball Fetch/Compound
-// Eyes) do localStorage assim que a página carrega, sincronizando o campo
-// de texto/label/d100 com togglePickupMode().
+// A habilidade NÃO é guardada: ao abrir a página o rolador começa no estado normal (sem habilidade).
 document.addEventListener('DOMContentLoaded',()=>{
+  try{ localStorage.removeItem('ultima_habilidade_pickup'); }catch(_){}
   const habSel=document.getElementById('dice-pickup-hab');
   if(!habSel) return;
-  const salva=localStorage.getItem('ultima_habilidade_pickup')||'';
-  if(salva && Array.prototype.some.call(habSel.options,o=>o.value===salva)) habSel.value=salva;
+  habSel.value=''; // evita o navegador restaurar a seleção anterior
   togglePickupMode();
 });
 
@@ -16574,23 +16606,29 @@ async function rolarDado(){
   let pickupPokemon='';
   let honeyInfo=null;
   if(isPickup){
-    pickupPokemon=document.getElementById('dice-pickup-pokemon').value.trim();
-    if(!pickupPokemon){alert(`Informe o Pokémon que está usando ${habilidadePickup}!`);document.getElementById('dice-pickup-pokemon').focus();return;}
     lados=100;
     // Mantém o prefixo "#Pickup" pra não quebrar a detecção de rolagens
     // antigas (startsWith('#Pickup') no histórico); a habilidade real fica
     // marcada entre colchetes e some do texto só quando exibida (ver
     // _pickupMotivoDisplay).
-    if(habilidadePickup==='Honey Gather'){
-      const sel=window._honeySel;
-      if(!sel){alert('Selecione o Pokémon da ficha que está usando o Honey Gather.');return;}
-      const v=await _honeyValidar(personagem,sel);
-      if(!v.ok){honeyAtualizarInfo(v.msg,true);alert(v.msg);return;}
-      honeyInfo={nivel:v.nivel,chance:v.chance};
-      pickupPokemon=sel.nome;
-      motivo='#Pickup[Honey Gather]'+pickupPokemon+' (Nv. '+v.nivel+' · '+v.chance+'%)';
-    } else {
+    if(isJuiz && habilidadePickup!=='Honey Gather'){
+      // Juiz de Batalha não tem ficha: Pokémon digitado, sem checagem de time.
+      pickupPokemon=document.getElementById('dice-pickup-pokemon').value.trim();
+      if(!pickupPokemon){alert(`Informe o Pokémon que está usando ${habilidadePickup}!`);document.getElementById('dice-pickup-pokemon').focus();return;}
       motivo='#Pickup['+habilidadePickup+']'+pickupPokemon;
+    } else {
+      // Todas as habilidades: Pokémon escolhido no select, do time principal, reconferido na ficha.
+      const sel=window._honeySel;
+      if(!sel){alert(`Selecione o Pokémon do time principal que está usando ${habilidadePickup}.`);return;}
+      const v=await _honeyValidar(personagem,sel,habilidadePickup);
+      if(!v.ok){honeyAtualizarInfo(v.msg,true);alert(v.msg);return;}
+      pickupPokemon=sel.nome;
+      if(habilidadePickup==='Honey Gather'){
+        honeyInfo={nivel:v.nivel,chance:v.chance};
+        motivo='#Pickup[Honey Gather]'+pickupPokemon+' (Nv. '+v.nivel+' · '+v.chance+'%)';
+      } else {
+        motivo='#Pickup['+habilidadePickup+']'+pickupPokemon;
+      }
     }
   }
 
@@ -16634,8 +16672,8 @@ async function rolarDado(){
     if(savedRow) historicoDados.unshift(savedRow);
     else historicoDados.unshift({...entry,id:Date.now()});
     document.getElementById('dice-pickup-pokemon').value='';
+    honeyReset(); // limpa a seleção e recarrega a lista do time (Honey Gather confere o limite diário de novo)
     if(honeyInfo){
-      honeyReset();
       if(itemGanho){
         try{
           await kpFichaItens.adicionar(personagem,[{nome:'Honey',qtd:1}]);
