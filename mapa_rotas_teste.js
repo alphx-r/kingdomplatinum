@@ -3343,9 +3343,13 @@
       if (!outro || vistos.has(outro)) return;
       const k = km + kmTrecho(t), cs = cams.includes(t.caminho) ? cams : cams.concat(t.caminho);
       if (ehJunc(outro)) { if (vistos.size < 8) andar(outro, k, via.concat(nomeDe(outro)), cs, new Set([...vistos, outro])); return; }
-      viz.push(`<li><span class="rt-dir">${direcao(id, outro)}</span><a href="#" onclick="event.preventDefault();abrirMapaPopup('${esc(outro)}')">${esc(nomeDe(outro))}</a><small>${fmtKm(k)} · ${esc(cs.map(c => camDe(c).label).join(' + '))}${via.length ? ' · via ' + esc(via.join(', ')) : ''}${reqsT(t).length ? ' · ' + esc(reqTxt(t)) : ''}${t.status === 'fechada' ? ' · fechada' : ''}${sentido}</small></li>`);
+      viz.push({ outro, k, html: `<li><span class="rt-dir">${direcao(id, outro)}</span><a href="#" onclick="event.preventDefault();abrirMapaPopup('${esc(outro)}')">${esc(nomeDe(outro))}</a><small>${fmtKm(k)} · ${esc(cs.map(c => camDe(c).label).join(' + '))}${via.length && staffOk() ? ' · via ' + esc(via.join(', ')) : ''}${reqsT(t).length ? ' · ' + esc(reqTxt(t)) : ''}${t.status === 'fechada' ? ' · fechada' : ''}${sentido}` });
     });
     andar(id, 0, [], [], new Set([id]));
+    // um destino aparece uma vez só (o caminho mais curto); os outros viram "mais N caminho(s)"
+    const porDest = new Map();
+    viz.sort((x, y) => x.k - y.k).forEach(v => { if (porDest.has(v.outro)) porDest.get(v.outro).n++; else porDest.set(v.outro, { v, n: 0 }); });
+    viz.length = 0; porDest.forEach(({ v, n }) => viz.push(v.html + (n ? ` · mais ${n} caminho${n > 1 ? 's' : ''}` : '') + '</small></li>'));
     const g = RT.locais[id], ter = temTerr(id) ? RT.territorios[id] : null, n = pontosDe(id).length;
     const box = document.createElement('div');
     box.id = 'rtPopupBox';
