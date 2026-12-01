@@ -1653,7 +1653,7 @@
     if (at && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(fx)}')">Interromper viagem${v.grupo ? ' (grupo todo)' : ''}</button>`);
     if (ag && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(fx)}')">Cancelar partida</button>`);
     if (!at && !ag && staff) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.enviarAdm('${esc(fx)}')">${ic('rota', 13)}Enviar em viagem</button>`, `<button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(fx)}')">${ic('pin', 13)}Mover</button>`);
-    if (!at && !ag && staff && marco) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.removerAdm('${esc(fx)}')">Remover</button>`);
+    if (staff) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.removerAdm('${esc(fx)}')" title="Tira do mapa (só administração)">Remover do mapa</button>`);
     if (ac.length) h += `<div class="rt-vjc-acoes">${ac.join('')}${staff && !pode ? '' : ''}</div>`;
     if (at && !pode) h += '<div class="rt-vjc-nota">Só o próprio player ou a administração podem interromper.</div>';
     if (!at && !ag && staff) h += '<div class="rt-vjc-nota">Ações da administração.</div>';
@@ -1904,8 +1904,17 @@
   }
   async function removerAdm(ficha) {
     if (!staffOk()) return;
-    const v = ultimaDe(ficha); if (!v || !await confirmar(`Remover ${v.nome} do mapa?`)) return;
-    VJ.viagens = VJ.viagens.filter(x => x.ficha !== ficha); salvarVJ(); vjSel = null; atualizarViajantes();
+    const v = ultimaDe(ficha); if (!v) return;
+    const nome = nomeDoMembro(v, ficha), marco = ehMarco(v), anda = emViagem(ficha);
+    if (!await confirmar(`Remover ${nome} do mapa? ${marco ? 'O marcador some para todos.' : 'A posição e o diário de viagem saem do mapa; a ficha não muda. Ele volta quando for colocado de novo.'}${anda ? ' A viagem atual é cancelada.' : ''}`, 'Remover')) return;
+    // personagem que estava num grupo: sai só ele; se era o líder, o próximo do grupo assume o registro
+    VJ.viagens = VJ.viagens.filter(x => {
+      if (x.ficha !== ficha) { if (x.grupo) x.grupo = x.grupo.filter(g => g.slug !== ficha); if (x.grupo && !x.grupo.length) delete x.grupo; return true; }
+      if (!x.grupo || !x.grupo.length) return false;
+      const n = x.grupo.shift(); Object.assign(x, { ficha: n.slug, nome: n.nome, dono: n.dono || x.dono, img: n.img || '' }); if (!x.grupo.length) delete x.grupo; return true;
+    });
+    salvarVJ(); vjSel = null; atualizarViajantes(); if (ficha === rtFicha && rtAba === 'viagem') desenharPainel();
+    toast(nome + ' saiu do mapa.');
     if ($('rtModal').classList.contains('vj')) jogadores();
   }
   function verNpc(v) { vjVerNpc = !!v; try { localStorage.setItem('mapa_rotas_ver_npc', v ? '1' : '0'); } catch (e) {} atualizarViajantes(); jogadores(); }
