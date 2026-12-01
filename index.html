@@ -5347,6 +5347,7 @@ window.calcSituSoma = function(){
         <label id="dice-motivo-label">Motivo</label>
         <input type="text" id="dice-motivo" placeholder="Ex: Ataque, Fuga..." required/>
         <input type="text" id="dice-pickup-pokemon" placeholder="Nome do Pokémon..." style="display:none"/>
+        <select id="dice-honey-select" onchange="honeyEscolher(this)" style="display:none"></select>
       </div>
       <div class="ctrl-group" id="dice-hab-group" style="grid-column:1/-1" title="Sorteia o item que o Pokémon encontrou, em 1d100 — Frisk, Pickup, Ball Fetch, Compound Eyes ou Honey Gather">
         <label>Habilidade</label>
@@ -5360,7 +5361,6 @@ window.calcSituSoma = function(){
         </select>
       </div>
       <div class="ctrl-group" id="dice-honey-extra" style="grid-column:1/-1;display:none" title="Honey Gather: fora de batalha, 1x por dia, só com o Pokémon sem Hold Item. Chance de 5% (Nv. 1–10), +5% a cada 10 níveis, até 50% (Nv. 91–100).">
-        <button type="button" onclick="honeyAbrirModal()" style="padding:9px 12px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);font-family:var(--font-body);font-size:13px;font-weight:700;color:var(--text);cursor:pointer">Escolher Pokémon da ficha</button>
         <div id="dice-honey-chance" style="font-size:12px;color:var(--muted)"></div>
       </div>
     </div>
@@ -16400,8 +16400,8 @@ function honeyAtualizarInfo(msg,erro){
 function honeyReset(){
   window._honeySel=null;
   const i=document.getElementById('dice-pickup-pokemon');
-  if(i && document.getElementById('dice-pickup-hab')?.value==='Honey Gather') i.value='';
-  honeyAtualizarInfo('');
+  if(document.getElementById('dice-pickup-hab')?.value==='Honey Gather'){ if(i) i.value=''; honeyCarregarLista(); }
+  else honeyAtualizarInfo('');
 }
 function _honeyItemSegurado(p){
   // tolerante ao nome do campo na ficha (item, heldItem, held_item, item_segurado, hold...)
@@ -16457,54 +16457,57 @@ async function _honeyValidar(personagem,sel){
   return {ok:true,nivel,chance:_honeyChance(nivel)};
 }
 // Modal: Pokémon do time e da box da ficha (só os com Honey Gather; se nenhum for identificado, mostra todos).
-async function honeyAbrirModal(){
-  try{ await _honeyAbrirModal(); }
-  catch(err){ console.error('[honey]',err); alert('Não foi possível abrir a lista de Pokémon: '+(err&&err.message||err)); }
-}
-async function _honeyAbrirModal(){
-  if(document.getElementById('dice-pickup-hab')?.value!=='Honey Gather') return;
+// Select com os Pokémon da ficha (time/box) — só os com Honey Gather; se a ficha não
+// registrar a habilidade de nenhum, lista todos.
+let _honeyListaTok=0;
+async function honeyCarregarLista(){
+  const sel=document.getElementById('dice-honey-select');
+  if(!sel) return;
+  const tok=++_honeyListaTok;
   const personagem=document.getElementById('dice-personagem')?.value.trim();
-  if(!personagem){alert('Selecione o personagem!');return;}
-  let d; try{ d=await _honeyFicha(personagem); }catch(e){ alert(e.message); return; }
+  sel.innerHTML='<option value="">— Selecione o Pokémon —</option>';
+  window._honeySel=null;
+  const inp=document.getElementById('dice-pickup-pokemon'); if(inp) inp.value='';
+  if(!personagem){ honeyAtualizarInfo('Selecione o personagem para listar os Pokémon da ficha.'); return; }
+  honeyAtualizarInfo('Carregando a ficha…');
+  let d; try{ d=await _honeyFicha(personagem); }catch(e){ if(tok===_honeyListaTok) honeyAtualizarInfo(e.message,true); return; }
+  if(tok!==_honeyListaTok) return;
   const todos=[];
   [['time','Time'],['box','Box']].forEach(([g,rot])=>{
     (Array.isArray(d[g])?d[g]:[]).forEach((p,idx)=>{ if(p&&p.nome) todos.push({p,grupo:g,rot,idx}); });
   });
-  if(!todos.length){alert('A ficha de '+personagem+' não tem Pokémon cadastrados.');return;}
-  const temHG=x=>_honeyHabs(x.p).some(h=>/honey\s*gather/i.test(String(h)));
-  const comHG=todos.filter(temHG);
+  if(!todos.length){ honeyAtualizarInfo('A ficha de '+personagem+' não tem Pokémon cadastrados.',true); return; }
+  const comHG=todos.filter(x=>_honeyHabs(x.p).some(h=>/honey\s*gather/i.test(h)));
   const lista=comHG.length?comHG:todos;
-  const ov=document.createElement('div');
-  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
-  const box=document.createElement('div');
-  box.style.cssText='background:var(--surface);color:var(--text);border-radius:12px;padding:18px;max-width:380px;width:100%;max-height:80vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.35)';
-  box.innerHTML='<div style="font-family:var(--font-title);font-size:18px;font-weight:700;margin-bottom:4px">Honey Gather</div>'+
-    '<div style="font-size:12px;color:var(--muted);margin-bottom:12px">'+(comHG.length?'Pokémon de '+_rolEsc(personagem)+' com a habilidade':'Pokémon de '+_rolEsc(personagem)+' (habilidade não identificada na ficha)')+'</div>';
-  lista.forEach(x=>{
-    const pk=x.p;
-    const b=document.createElement('button');
-    b.type='button';
-    b.style.cssText='display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;margin-bottom:8px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-family:var(--font-body);font-size:14px;font-weight:700;cursor:pointer';
-    const rotulo=(pk.apelido?pk.apelido+' ('+pk.nome+')':pk.nome)+(pk.level?' · Lv '+pk.level:'');
-    b.innerHTML='<span style="flex:1">'+_rolEsc(rotulo)+'</span><span style="font-size:11px;color:var(--muted);font-weight:600">'+x.rot+'</span>';
-    b.onclick=async()=>{
-      ov.remove();
-      window._honeySel={nome:pk.nome,nivel:pk.level,grupo:x.grupo,idx:x.idx};
-      const inp=document.getElementById('dice-pickup-pokemon'); if(inp) inp.value=pk.nome;
-      honeyAtualizarInfo('Conferindo a ficha…');
-      const v=await _honeyValidar(personagem,window._honeySel);
-      honeyAtualizarInfo(v.ok?`${pk.nome} · Nv. ${v.nivel} · chance de encontrar Honey: ${v.chance}%`:v.msg,!v.ok);
-    };
-    box.appendChild(b);
+  ['time','box'].forEach(g=>{
+    const itens=lista.filter(x=>x.grupo===g);
+    if(!itens.length) return;
+    const og=document.createElement('optgroup'); og.label=g==='time'?'Time':'Box';
+    itens.forEach(x=>{
+      const o=document.createElement('option');
+      o.value=g+':'+x.idx;
+      o.textContent=(x.p.apelido?x.p.apelido+' ('+x.p.nome+')':x.p.nome)+(x.p.level?' · Lv '+x.p.level:'');
+      og.appendChild(o);
+    });
+    sel.appendChild(og);
   });
-  const c=document.createElement('button');
-  c.type='button'; c.textContent='Cancelar';
-  c.style.cssText='width:100%;padding:9px;border-radius:8px;border:none;background:transparent;color:var(--muted);font-weight:700;cursor:pointer';
-  c.onclick=()=>ov.remove();
-  box.appendChild(c);
-  ov.appendChild(box);
-  ov.addEventListener('click',ev=>{ if(ev.target===ov) ov.remove(); });
-  document.body.appendChild(ov);
+  honeyAtualizarInfo(comHG.length?'':'Habilidade não identificada na ficha — mostrando todos os Pokémon.');
+  window._honeyFichaCache=d;
+}
+async function honeyEscolher(selEl){
+  const v=selEl.value;
+  const inp=document.getElementById('dice-pickup-pokemon');
+  if(!v){ window._honeySel=null; if(inp) inp.value=''; honeyAtualizarInfo(''); return; }
+  const [grupo,i]=v.split(':'); const idx=parseInt(i,10);
+  const personagem=document.getElementById('dice-personagem')?.value.trim();
+  const pk=((window._honeyFichaCache||{})[grupo]||[])[idx];
+  if(!pk){ honeyAtualizarInfo('Não encontrei o Pokémon na ficha. Recarregue a lista.',true); return; }
+  window._honeySel={nome:pk.nome,nivel:pk.level,grupo,idx};
+  if(inp) inp.value=pk.nome;
+  honeyAtualizarInfo('Conferindo a ficha…');
+  const r=await _honeyValidar(personagem,window._honeySel);
+  if(window._honeySel&&window._honeySel.nome===pk.nome)
+    honeyAtualizarInfo(r.ok?`${pk.nome} · Nv. ${r.nivel} · chance de encontrar Honey: ${r.chance}%`:r.msg,!r.ok);
 }
 function togglePickupMode(){
   const habilidade=document.getElementById('dice-pickup-hab')?.value||'';
@@ -16517,12 +16520,15 @@ function togglePickupMode(){
   const label=document.getElementById('dice-motivo-label');
   if(motivoInput) motivoInput.style.display=on?'none':'';
   if(pickupInput){
-    pickupInput.style.display=on?'':'none';
     const honey=(habilidade==='Honey Gather');
-    pickupInput.readOnly=honey;
-    pickupInput.placeholder=honey?'Escolha o Pokémon da ficha':'Nome do Pokémon...';
-    pickupInput.onclick=honey?honeyAbrirModal:null;
-    if(honey!==(window._honeyModoAnterior||false)){ pickupInput.value=''; window._honeySel=null; honeyAtualizarInfo(''); }
+    pickupInput.style.display=(on&&!honey)?'':'none';
+    pickupInput.placeholder='Nome do Pokémon...';
+    const honeySel=document.getElementById('dice-honey-select');
+    if(honeySel) honeySel.style.display=honey?'':'none';
+    if(honey!==(window._honeyModoAnterior||false)){
+      pickupInput.value=''; window._honeySel=null; honeyAtualizarInfo('');
+      if(honey) honeyCarregarLista();
+    }
     window._honeyModoAnterior=honey;
   }
   if(label) label.textContent=on?`Pokémon com ${habilidade}`:'Motivo';
@@ -16577,7 +16583,7 @@ async function rolarDado(){
     // _pickupMotivoDisplay).
     if(habilidadePickup==='Honey Gather'){
       const sel=window._honeySel;
-      if(!sel){alert('Escolha o Pokémon da ficha que está usando o Honey Gather.');return;}
+      if(!sel){alert('Selecione o Pokémon da ficha que está usando o Honey Gather.');return;}
       const v=await _honeyValidar(personagem,sel);
       if(!v.ok){honeyAtualizarInfo(v.msg,true);alert(v.msg);return;}
       honeyInfo={nivel:v.nivel,chance:v.chance};
@@ -16629,8 +16635,7 @@ async function rolarDado(){
     else historicoDados.unshift({...entry,id:Date.now()});
     document.getElementById('dice-pickup-pokemon').value='';
     if(honeyInfo){
-      window._honeySel=null;
-      honeyAtualizarInfo('');
+      honeyReset();
       if(itemGanho){
         try{
           await kpFichaItens.adicionar(personagem,[{nome:'Honey',qtd:1}]);
