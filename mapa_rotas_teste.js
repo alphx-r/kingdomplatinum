@@ -82,7 +82,7 @@
   // "fixo" = feito num meio próprio, seja qual for o transporte (ex.: balsa).
   const RT_CAMINHOS = {
     estrada:  { label: 'Estrada',            cor: '#d9a520', mult: { pe: 1,   acrobike: 1,   machbike: 1,    montaria: 1 } },
-    ciclovia: { label: 'Ciclovia',           cor: '#27ae60', mult: { pe: 1,   acrobike: 1.1, machbike: 1.25, montaria: 1 } },
+    ciclovia: { label: 'Ciclovia',           cor: '#27ae60', mult: { pe: null, acrobike: 1.1, machbike: 1.25, montaria: null } }, // só bicicletas
     trilha:   { label: 'Trilha',             cor: '#a0522d', mult: { pe: 0.9, acrobike: 0.9, machbike: 0.5,  montaria: 0.9 } },
     montanha: { label: 'Montanha / escalada', cor: '#6d6d6d', mult: { pe: 0.5, acrobike: null, machbike: null, montaria: 0.6 } },
     caverna:  { label: 'Caverna',            cor: '#6a4c93', mult: { pe: 0.8, acrobike: 0.6, machbike: 0.4,  montaria: 0.7 } },
@@ -1623,8 +1623,9 @@
     let h = `<div class="rt-vjc${v.destaque ? ' ' + v.destaque : ''}${marco ? ' ' + v.tipo : ''}" onclick="event.stopPropagation()">`;
     // com foto e parado: a imagem ocupa o topo do cartão e os dados vêm abaixo (NPC/Pokémon sempre assim)
     if (foto && (marco || !at)) {
-      h += `<div class="rt-vjc-banner${marco ? ' ' + v.tipo : ''}"><img src="${esc(foto)}" alt=""><button class="rt-vjc-x" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>
-        <div class="rt-vjc-h2"><div class="rt-vjc-id"><b>${esc(rotuloMarcador(x))}</b><small>${esc(quem)}</small></div><span class="rt-vjc-st ${st[1]}">${esc(st[0])}</span></div>`;
+      // nome e situação sobre a parte de baixo da foto, num degradê escuro
+      h += `<div class="rt-vjc-banner${marco ? ' ' + v.tipo : ''}"><img src="${esc(foto)}" alt=""><button class="rt-vjc-x" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button>
+        <div class="rt-vjc-sobre"><div class="rt-vjc-id"><b>${esc(rotuloMarcador(x))}</b><small>${esc(quem)}</small></div><span class="rt-vjc-st ${st[1]}">${esc(st[0])}</span></div></div>`;
     } else h += `<div class="rt-vjc-h">${foto ? `<span class="rt-vjc-av" style="background-image:url('${esc(foto)}')"></span>` : ''}
       <div class="rt-vjc-id"><b>${esc(rotuloMarcador(x))}</b><small>${esc(quem)}</small><span class="rt-vjc-st ${st[1]}">${esc(st[0])}</span></div>
       <button class="rt-ib" onclick="RTRotas.verViajante(null)" title="Fechar">${ic('x', 13)}</button></div>`;
@@ -2024,7 +2025,7 @@
       }).join('') + '</div>';
     } else {
       h += `<div class="rt-erro">Sem caminho possível de ${esc(nomeDe(rtOrig))} até ${esc(nomeDe(rtDest))} com este transporte e o que o grupo possui.</div>
-        <div class="rt-dica">Se faltam ligações, desenhe os trechos na aba Rede.</div>`;
+        <div class="rt-dica">${!['acrobike', 'machbike'].includes(rtTransp) && RT.trechos.some(t => t.caminho === 'ciclovia') ? 'Ciclovias são só para bicicletas: se o caminho passa por uma, tente Acro Bike ou Mach Bike. ' : ''}Se faltam ligações, desenhe os trechos na aba Rede.</div>`;
     }
     if (r.bloq.length) h += `<div class="rt-sub rt-sub-bloq">Indisponíveis para o grupo</div><div class="rt-opcoes">` + r.bloq.map(o => cartaoOpcao(o, ' rt-op-off', [])).join('') + '</div>';
     const sel = opcaoSelecionada();
