@@ -69,12 +69,13 @@
     return RT_TRANSPORTES.find(t => t.id === id) || RT_TRANSPORTES[0];
   }
   // Pokémon escolhido por modo (só do Time Principal): { nome, apelido, rotulo, vel }
-  const rtPk = { ride: null, surf: null, fly: null, escalada: null };
+  const rtPk = { ride: null, surf: null, fly: null, escalada: null, mergulho: null };
   const MODOS_PK = [
     { id: 'ride', label: 'Ride', dica: 'em terra, no lugar da montaria' },
     { id: 'surf', label: 'Surf', dica: 'no mar, no lugar da balsa; libera trechos que pedem Surf' },
     { id: 'fly', label: 'Fly', dica: 'voo em linha reta entre locais com pouso' },
     { id: 'escalada', label: 'Escalada', dica: 'em montanha; libera trechos que pedem Escalada' },
+    { id: 'mergulho', label: 'Dive', dica: 'debaixo d’água; libera trechos que pedem Mergulho e ignora o tempo na superfície' },
   ];
 
   // Tipos de caminho/terreno: multiplicador de velocidade por transporte (null = proibido).
@@ -94,6 +95,22 @@
   const CAM_VOO = { label: 'Voo', cor: '#e8a020' };
 
   const RT_REQUISITOS = ['Flash', 'Surf', 'Strength', 'Rock Smash', 'Escalada', 'Mergulho'];
+  // Requisitos de um TRECHO são alternativas: basta o grupo ter um ("Surf ou Mergulho ou Balsa").
+  // "Balsa" = o trecho aceita a balsa (paga a passagem); antes era um texto só, ainda aceito.
+  const RT_REQ_TRECHO = RT_REQUISITOS.concat(['Balsa']);
+  const reqsT = t => !t ? [] : Array.isArray(t.requisito) ? t.requisito.filter(Boolean) : t.requisito ? [t.requisito] : [];
+  const reqTxt = t => reqsT(t).join(' ou ');
+  const reqOk = (t, reqs) => { const l = reqsT(t); return !l.length || l.some(q => q === 'Balsa' || reqs.has(q)); };
+  // como o grupo atravessa um pedaço de mar deste trecho: o mais rápido que ele pode usar
+  function modoAgua(t) {
+    const L = reqsT(t), livre = !L.length, op = [];
+    if ((livre || L.includes('Surf')) && pkEf('surf')) op.push({ m: 'surf', vel: pkEf('surf').vel, pk: pkEf('surf') });
+    if ((livre || L.includes('Mergulho')) && pkEf('mergulho')) op.push({ m: 'mergulho', vel: pkEf('mergulho').vel, pk: pkEf('mergulho') });
+    if (livre || L.includes('Balsa')) op.push({ m: 'balsa', vel: RT_CAMINHOS.agua.fixo.vel });
+    if (!op.length) { const q = L.find(q => rtReqs.has(q)); op.push({ m: q === 'Mergulho' ? 'mergulho' : q === 'Surf' ? 'surf' : 'balsa', vel: RT_CAMINHOS.agua.fixo.vel, manual: !!q }); }
+    return op.sort((a, b) => b.vel - a.vel)[0];
+  }
+  const MODO_AGUA_TXT = { surf: 'Surf', mergulho: 'Dive', balsa: 'Balsa' };
   const RT_HORAS_DIA = 8;      // horas de deslocamento por dia de viagem (para o "≈ N dias")
   const RT_MAX_OPCOES = 4;     // opções possíveis mostradas
   const RT_MAX_BLOQ = 3;       // opções indisponíveis mostradas
@@ -303,8 +320,10 @@
     const terr = Object.keys(RT.territorios || {}).filter(temTerr).map(id => {
       const p = RT.territorios[id].pts.map(px); return { id, px: p, area: areaPx(p) };
     });
-    const pat = (RT.terrenos || []).filter(p => (p.pts || []).length >= 3).map(p => ({ id: p.id, caminho: p.caminho, px: p.pts.map(px) }));
-    geoCache = { k, terr, pat, todos: terr.map(t => t.px).concat(pat.map(p => p.px)), pecas: new Map() };
+    const pat = (RT.terrenos || []).filter(p => (p.pts || []).length >= 3 && p.caminho !== '_voo').map(p => ({ id: p.id, caminho: p.caminho, px: p.pts.map(px) }));
+    // áreas onde ninguém voa nem pousa (terreno marcado "bloqueia voo" ou área só de bloqueio aéreo)
+    const semVoo = (RT.terrenos || []).filter(p => (p.pts || []).length >= 3 && (p.bloqueia_voo || p.caminho === '_voo')).map(p => ({ id: p.id, nome: p.nome || '', px: p.pts.map(px) }));
+    geoCache = { k, terr, pat, semVoo, todos: terr.map(t => t.px).concat(pat.map(p => p.px)), pecas: new Map() };
     return geoCache;
   }
   // território que contém o ponto (o menor, se houver sobreposição)
@@ -353,10 +372,10 @@
     G.pecas.set(t.id, ps);
     return ps;
   }
-  function velPeca(x, tr) {
+  function velPeca(x, tr, t) {
     if (x.voo) return tr.vel;
     const cam = camDe(x.caminho);
-    if (cam.fixo) return x.caminho === 'agua' && pkEf('surf') ? pkEf('surf').vel : cam.fixo.vel;
+    if (cam.fixo) return x.caminho === 'agua' ? modoAgua(t).vel : cam.fixo.vel;
     const m = cam.mult[tr.base || tr.id];
     let v = m == null ? null : tr.vel * m;
     // Pokémon de escalada leva o grupo montanha acima (qualquer que seja o transporte em terra)
@@ -440,7 +459,7 @@
     const add = e => { (adj[e.de] = adj[e.de] || []).push(e); };
     const mk = (de, para, chave, trecho, pecas) => {
       let horas = 0;
-      for (const x of pecas) { const v = velPeca(x, tr); if (v == null) return null; horas += x.km / v; }
+      for (const x of pecas) { const v = velPeca(x, tr, trecho); if (v == null) return null; horas += x.km / v; }
       const cruza = [...new Set(pecas.map(x => x.terr).filter(x => x && x !== de && x !== para))];
       return { de, para, chave, trecho, pecas, km: pecas.reduce((s, x) => s + x.km, 0), horas, cruza, tr: tr.id };
     };
@@ -462,7 +481,7 @@
   function bloqAresta(e, reqs) {
     const r = [], t = e.trecho;
     if (t && t.status === 'fechada') r.push(nomeTrecho(t) + ' está fechado');
-    if (t && t.requisito && !reqs.has(t.requisito)) r.push(nomeTrecho(t) + ' requer ' + t.requisito);
+    if (t && !reqOk(t, reqs)) r.push(nomeTrecho(t) + ' requer ' + reqTxt(t));
     (e.cruza || []).forEach(id => { const m = reqLocal(id, reqs); if (m) r.push(m); });
     return r;
   }
@@ -534,7 +553,7 @@
     const { orig, dest } = ctx;
     const pecas = [];
     passos.forEach((p, i) => {
-      if (p.voo) { const a = px(posLocal(p.de)), b = px(posLocal(p.ate)); pecas.push({ voo: true, a, b, pts: [a, b], px: Math.hypot(b[0] - a[0], b[1] - a[1]), km: p.km, terr: null, caminho: 'voo', passo: i, tr: p.tr || 'voo' }); }
+      if (p.voo) { const a = px(posLocal(p.de)), b = px(posLocal(p.ate)), pts = p.ptsVoo || [a, b]; pecas.push({ voo: true, a, b, pts, desvio: !!p.ptsVoo && p.ptsVoo.length > 2, px: Math.hypot(b[0] - a[0], b[1] - a[1]), km: p.km, terr: null, caminho: 'voo', passo: i, tr: p.tr || 'voo' }); }
       else p.pecas.forEach(x => pecas.push(Object.assign({}, x, { passo: i, tr: p.tr })));
     });
     // chegada: ao ENTRAR no território do destino · partida: ao SAIR do território de origem
@@ -543,7 +562,7 @@
     if (temTerr(orig)) { for (let i = 0; i < fim; i++) if (pecas[i].terr === orig) kOrig = i; ini = kOrig + 1; }
     const cont = pecas.slice(ini, fim);
     let km = 0, horas = 0;
-    cont.forEach(x => { const v = velPeca(x, trDe(x.tr)); x.vel = v; x.horas = v ? x.km / v : 0; km += x.km; horas += x.horas; });
+    cont.forEach(x => { const t = passos[x.passo] && passos[x.passo].trecho, v = velPeca(x, trDe(x.tr), t); if (x.caminho === 'agua' && !x.voo) x.modo = modoAgua(t).m; x.vel = v; x.horas = v ? x.km / v : 0; km += x.km; horas += x.horas; });
     // clima do dia da partida em cada pedaço: deixa mais lento ou fecha (Fly/Surf/balsa/terra)
     const cl = climaNaRota(cont, passos);
     horas += cl.extraH;
@@ -585,7 +604,8 @@
     usados.forEach(p => {
       const t = p.trecho; if (!t) return;
       if (t.status === 'fechada') { const m = nomeTrecho(t) + ' está fechado'; if (!bloq.includes(m)) bloq.push(m); }
-      if (t.requisito) { reqUsados.add(t.requisito); if (!reqs.has(t.requisito)) { const m = nomeTrecho(t) + ' requer ' + t.requisito; if (!bloq.includes(m)) bloq.push(m); } }
+      const rl = reqsT(t);
+      if (rl.length) { const ok = reqOk(t, reqs); rl.filter(q => q !== 'Balsa' && (!ok || reqs.has(q))).forEach(q => reqUsados.add(q)); if (!ok) { const m = nomeTrecho(t) + ' requer ' + reqTxt(t); if (!bloq.includes(m)) bloq.push(m); } }
     });
     inter.forEach(id => { const g = RT.locais[id]; if (g && g.requisito) { reqUsados.add(g.requisito); const m = reqLocal(id, reqs); if (m && !bloq.includes(m)) bloq.push(m); } });
     const temMar = cont.some(x => x.caminho === 'agua'), temTerra = cont.some(x => !x.voo && x.caminho !== 'agua');
@@ -655,7 +675,8 @@
     const tr = trDe(tid || 'voo'), adjPe = grafo('pe', virt);
     const okE = e => !bloqAresta(e, reqs).length, okN = id => !bloqNo(id, reqs).length;
     // Fly com Pokémon do Time: sai de onde o grupo está e pousa onde quiser (só locais marcados "sem pouso" ficam de fora)
-    const semPouso = tr.id === 'fly' ? (id => !virtual(id) && !ehJunc(id) && !!(RT.locais[id] && RT.locais[id].sem_pouso)) : semPousoTaxi;
+    // "sem pouso" é regra do Flying Táxi; com o próprio Pokémon o grupo pousa onde quiser, menos em área perigosa
+    const semPouso = tr.id === 'fly' ? (() => false) : semPousoTaxi;
     const pousos = locais().map(l => l.id).filter(id => !semPouso(id));
     let ini = [], fim = [], a = orig, b = dest;
     if (semPouso(orig)) {
@@ -671,12 +692,70 @@
       fim = caminhoAte(prev, dest, b).reverse().map(p => Object.assign({}, p, { de: p.ate, ate: p.de, pecas: inverterPecas(p.pecas) }));
     }
     const passos = ini.slice();
-    if (a !== b) { const km = kmLinhaReta(a, b); passos.push({ de: a, ate: b, voo: true, km, horas: km / tr.vel, tr: tr.id, chave: 'voo:' + a + '>' + b }); }
+    let desvioTxt = '';
+    if (a !== b) {
+      const rv = rotaVoo(px(posLocal(a)), px(posLocal(b)), tr.id === 'fly' ? 'fly' : 'taxi', dataPartida());
+      if (rv.erro) return { ok: [], bloq: [], erro: rv.erro };
+      const km = compPx(rv.pts.map(pct)) * RT.km_por_px;
+      if (rv.motivo) desvioTxt = `Desvio de +${fmtKm(Math.max(0, km - kmLinhaReta(a, b)))} para contornar ${rv.motivo}`;
+      passos.push({ de: a, ate: b, voo: true, km, horas: km / tr.vel, tr: tr.id, chave: 'voo:' + a + '>' + b, ptsVoo: rv.pts });
+    }
     passos.push(...fim);
     const o = opcao(passos, reqs, { orig, dest }, {
-      avisoVoo: [semPouso(orig) ? `${nomeDe(orig)} não tem pouso: a pé até ${nomeDe(a)}` : '', semPouso(dest) ? `${nomeDe(dest)} não tem pouso: voo até ${nomeDe(b)} e o resto a pé` : ''].filter(Boolean),
+      avisoVoo: [semPouso(orig) ? `${nomeDe(orig)} não tem pouso: a pé até ${nomeDe(a)}` : '', semPouso(dest) ? `${nomeDe(dest)} não tem pouso: voo até ${nomeDe(b)} e o resto a pé` : '', desvioTxt].filter(Boolean),
     });
     return o.bloq.length ? { ok: [], bloq: [o] } : { ok: [o], bloq: [] };
+  }
+
+  // ── Rota aérea: linha reta, contornando áreas perigosas e o mau tempo do dia ──
+  // Bloqueia: terrenos marcados "bloqueia voo" e, no dia da partida, condições/eventos que fecham este voo.
+  // Se a linha reta passa, voa reto; senão procura o contorno mais curto numa grade (A*) e alisa o traçado.
+  function perigoVoo(q, data, cat) {
+    for (const a of geo().semVoo) if (dentro(q, a.px)) return { tipo: 'area', nome: a.nome || 'uma área perigosa' };
+    const c = climaRota(q, data); if (!c) return null;
+    if (c.ev && c.ev.fecha_trechos) return { tipo: 'clima', nome: 'o evento ' + nomeEvento(c.ev) };
+    const tab = (c.ev && c.ev.efeito) || CLIMA_VIAGEM[c.icon];
+    return tab && cat in tab && tab[cat] == null ? { tipo: 'clima', nome: (c.ev && c.ev.efeito ? nomeEvento(c.ev) : c.nome).toLowerCase() } : null;
+  }
+  const txtPerigo = (r, staff) => r.tipo === 'area' ? (staff ? r.nome : 'uma área perigosa') : (staff ? r.nome : 'o mau tempo');
+  function rotaVoo(a, b, cat, data) {
+    const { W, H } = imgTam(), cel = Math.max(W, H) / 140, staff = staffOk();
+    const cache = new Map(), perigo = q => { const k = Math.round(q[0] / (cel / 2)) + ',' + Math.round(q[1] / (cel / 2)); if (!cache.has(k)) cache.set(k, perigoVoo(q, data, cat)); return cache.get(k); };
+    const livre = (p, q, ignIni) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.ceil(d / (cel / 2))); for (let k = 1; k <= n; k++) { const r = perigo(lerp(p, q, k / n)); if (r && !(ignIni && dentroIni(lerp(p, q, k / n)))) return r; } return null; };
+    const ini = perigo(a), dentroIni = q => ini && Math.hypot(q[0] - a[0], q[1] - a[1]) < cel * 6 && perigo(q); // decolando de dentro de uma área ruim: deixa sair
+    const fim = perigo(b);
+    if (fim) return { erro: `Não dá para pousar no destino: ${txtPerigo(fim, staff)} cobre o local de chegada${fim.tipo === 'clima' ? ' neste dia' : ''}.` };
+    const reto = livre(a, b, true);
+    if (!reto) return { pts: [a, b] };
+    // A* numa grade de ~140 colunas
+    const cols = Math.ceil(W / cel), rows = Math.ceil(H / cel), id = (i, j) => j * cols + i, cen = (i, j) => [(i + 0.5) * cel, (j + 0.5) * cel];
+    const ci = q => [Math.min(cols - 1, Math.max(0, Math.floor(q[0] / cel))), Math.min(rows - 1, Math.max(0, Math.floor(q[1] / cel)))];
+    const [si, sj] = ci(a), [gi, gj] = ci(b), g = new Map([[id(si, sj), 0]]), de = new Map(), feito = new Set();
+    const heap = [[Math.hypot(gi - si, gj - sj), si, sj]];
+    const push = e => { heap.push(e); let k = heap.length - 1; while (k) { const m = (k - 1) >> 1; if (heap[m][0] <= heap[k][0]) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } };
+    const pop = () => { const top = heap[0], ult = heap.pop(); if (heap.length) { heap[0] = ult; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+    let achou = false, passos = 0;
+    while (heap.length && passos++ < 40000) {
+      const [, i, j] = pop(), k = id(i, j); if (feito.has(k)) continue; feito.add(k);
+      if (i === gi && j === gj) { achou = true; break; }
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= cols || nj >= rows) continue;
+        const nk = id(ni, nj); if (feito.has(nk)) continue;
+        const c = cen(ni, nj); if (perigo(c) && !dentroIni(c) && !(ni === gi && nj === gj)) continue;
+        const ng = g.get(k) + (di && dj ? Math.SQRT2 : 1);
+        if (ng < (g.get(nk) ?? Infinity)) { g.set(nk, ng); de.set(nk, k); push([ng + Math.hypot(gi - ni, gj - nj), ni, nj]); }
+      }
+    }
+    if (!achou) return { erro: `Não há como voar até lá: ${txtPerigo(reto, staff)} fecha o caminho${reto.tipo === 'clima' ? ' neste dia' : ''} e não dá para contornar.` };
+    const cam = []; for (let k = id(gi, gj); k != null; k = de.get(k)) cam.unshift(cen(k % cols, Math.floor(k / cols)));
+    cam[0] = a; cam[cam.length - 1] = b;
+    // alisa: liga cada ponto ao mais distante que dá para alcançar em linha reta
+    const out = [a]; let i = 0;
+    while (i < cam.length - 1) { let j = cam.length - 1; while (j > i + 1 && livre(cam[i], cam[j], true)) j--; out.push(cam[j]); i = j; }
+    // tudo o que a linha reta atravessaria (para explicar o desvio)
+    const nomes = new Set(), d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(d / (cel / 2)));
+    for (let k = 1; k <= n; k++) { const r = perigo(lerp(a, b, k / n)); if (r) nomes.add(txtPerigo(r, staff)); }
+    return { pts: out, motivo: [...nomes].join(' e ') || txtPerigo(reto, staff) };
   }
 
   // ── Clima na rota (protótipo) ──
@@ -691,9 +770,10 @@
     chuva:      { terra: 0.85, fly: 0.85, taxi: 0.9, surf: 0.9, balsa: 0.95 },
     cinzas:     { terra: 0.7, fly: null, taxi: null, surf: 0.8, balsa: 0.8 },
   };
-  const CAT_LABEL = { terra: 'por terra', fly: 'Fly', taxi: 'Flying Táxi', surf: 'Surf', balsa: 'a balsa' };
+  const CAT_LABEL = { terra: 'por terra', fly: 'Fly', taxi: 'Flying Táxi', surf: 'Surf', mergulho: 'Dive', balsa: 'a balsa' };
+  Object.values(CLIMA_VIAGEM).forEach(r => { r.mergulho = 1; }); // debaixo d'água o tempo não atrapalha
   const rtClimaCache = new Map();
-  function catPeca(x) { if (x.voo) return x.tr === 'fly' ? 'fly' : 'taxi'; if (x.caminho === 'agua') return pkEf('surf') && x.tr !== 'fly' ? 'surf' : 'balsa'; return 'terra'; }
+  function catPeca(x) { if (x.voo) return x.tr === 'fly' ? 'fly' : 'taxi'; if (x.caminho === 'agua') return x.modo || (pkEf('surf') ? 'surf' : 'balsa'); return 'terra'; }
   const dataPartida = () => new Date(rtPartidaEm && rtPartidaEm > agora() ? rtPartidaEm : agora());
   function climaRota(q, data) {
     if (!WC() || !(RT.climas || []).length || RT.clima_rota === false) return null;
@@ -721,10 +801,10 @@
       let pior = null;
       for (let k = 0; k < n; k++) {
         const q = pontoNaLinha(ptsP, (k + 0.5) / n).q, c = climaRota(q, data); if (!c) continue;
-        if (c.ev && c.ev.fecha_trechos) { pior = { fecha: true, c, q }; break; }
+        if (c.ev && c.ev.fecha_trechos) { if (x.voo) continue; pior = { fecha: true, c, q }; break; }
         const tab = (c.ev && c.ev.efeito) || CLIMA_VIAGEM[c.icon]; if (!tab || !(cat in tab)) continue;
         const f = tab[cat];
-        if (f == null) { if (!pior || pior.f != null) pior = { f: null, c, q }; continue; }
+        if (f == null) { if (!x.voo && (!pior || pior.f != null)) pior = { f: null, c, q }; continue; }
         if (!pior || (pior.f != null && f < pior.f)) pior = { f, c, q };
       }
       if (!pior) return;
@@ -823,8 +903,9 @@
     if (abaClima && rtClimaPt) l += lab(px(rtClimaPt.p), cartaoClima(rtClimaPt), 'rt-lab-clima');
     if (rede && rtVer_.terrenos) (RT.terrenos || []).forEach(p => {
       if ((p.pts || []).length < 3) return;
-      const cam = camDe(p.caminho);
-      h += `<polygon points="${ptsPct(p.pts)}" class="rt-pat${rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id ? ' rt-sel' : ''}" style="fill:url(#rt-h-${esc(p.caminho)});stroke:${cam.cor}"><title>${esc(cam.label)}</title></polygon>`;
+      const sv = p.caminho === '_voo', cam = sv ? { label: 'Bloqueio de voo', cor: '#dc2626' } : camDe(p.caminho), sel = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id ? ' rt-sel' : '';
+      h += `<polygon points="${ptsPct(p.pts)}" class="rt-pat${sel}" style="fill:${sv ? 'rgba(220,38,38,.14)' : `url(#rt-h-${esc(p.caminho)})`};stroke:${cam.cor}"><title>${esc(p.nome || cam.label)}${!sv && p.bloqueia_voo ? ' · bloqueia voo' : ''}</title></polygon>`;
+      if (sv || p.bloqueia_voo) h += `<polygon points="${ptsPct(p.pts)}" class="rt-semvoo"/>`;
     });
     if (rede && rtVer_.trechos) {
       for (const t of RT.trechos) {
@@ -833,7 +914,7 @@
         const dash = fechada ? 'rt-d-fechada' : (t.caminho === 'agua' ? 'rt-d-agua' : (t.rascunho ? 'rt-d-rasc' : ''));
         const edit = !rtDraw && !rtVert;
         h += `<g class="rt-trecho${edit ? ' rt-clicavel' : ''}" data-id="${esc(t.id)}">` +
-          `<title>${t.nome ? esc(t.nome) + ' · ' : ''}${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${t.requisito ? ' · requer ' + esc(t.requisito) : ''}${fechada ? ' · FECHADA' : ''}</title>` +
+          `<title>${t.nome ? esc(t.nome) + ' · ' : ''}${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${reqsT(t).length ? ' · requer ' + esc(reqTxt(t)) : ''}${fechada ? ' · FECHADA' : ''}</title>` +
           `<polyline points="${pts}" class="rt-hit"/><polyline points="${pts}" class="rt-casing"/>` +
           `<polyline points="${pts}" class="rt-linha ${dash}" stroke="${fechada ? '#e5484d' : cam.cor}"/>` +
           (t.mao_unica ? seta(l2.map(px), fechada ? '#e5484d' : cam.cor) : '') + `</g>`;
@@ -1140,8 +1221,8 @@
     return (rtTime || []).map((x, i) => { const c = capDe(x.nome), v = c ? num(c[modo]) : 0; return v > 0 ? { i, nome: x.nome, apelido: x.apelido, rotulo: x.apelido && nrmPk(x.apelido) !== nrmPk(x.nome) ? x.apelido + ' (' + x.nome + ')' : x.nome, vel: v, ritmo: c.ritmo || '' } : null; })
       .filter(Boolean).sort((a, b) => b.vel - a.vel);
   }
-  function reqPorPk(q) { return q === 'Surf' ? pkEf('surf') : q === 'Escalada' ? pkEf('escalada') : null; }
-  function reqsEf() { const s = new Set(rtReqs); if (pkEf('surf')) s.add('Surf'); if (pkEf('escalada')) s.add('Escalada'); return s; }
+  function reqPorPk(q) { return q === 'Surf' ? pkEf('surf') : q === 'Escalada' ? pkEf('escalada') : q === 'Mergulho' ? pkEf('mergulho') : null; }
+  function reqsEf() { const s = new Set(rtReqs); if (pkEf('surf')) s.add('Surf'); if (pkEf('escalada')) s.add('Escalada'); if (pkEf('mergulho')) s.add('Mergulho'); return s; }
   // ── Viagem em grupo: outros personagens partem junto com o escolhido, num só registro ──
   // Cada um usa o próprio Pokémon; o grupo anda na velocidade do MAIS LENTO de cada função.
   let rtGrupo = [];           // [{ slug, nome, time:[{nome}], erro? }]
@@ -1297,16 +1378,16 @@
   }
   // de onde veio o ritmo deste pedaço (para mostrar ao player)
   function origemRitmo(x) {
-    const pk = x.voo ? rtPk.fly : x.caminho === 'agua' ? rtPk.surf : x.tr === 'ride' ? rtPk.ride : null;
+    const pk = x.voo ? rtPk.fly : x.caminho === 'agua' ? (x.modo === 'mergulho' ? rtPk.mergulho : x.modo === 'surf' ? rtPk.surf : null) : x.tr === 'ride' ? rtPk.ride : null;
     if (pk && pk.ritmo) return 'próprio de ' + pk.rotulo;
-    return (x.voo || x.caminho === 'agua' || x.tr === 'ride' || x.tr === 'montaria') ? 'Pokémon (geral)' : 'a pé e bicicletas';
+    return (x.voo || (x.caminho === 'agua' && x.modo !== 'balsa') || x.tr === 'ride' || x.tr === 'montaria') ? 'Pokémon (geral)' : 'a pé e bicicletas';
   }
   const fmtRitmo = r => r.map(b => `${String(b.h).replace('.', ',')} h ${b.pct === 0 ? 'parado' : b.pct + '%'}`).join(' → ');
   // ritmo de cada pedaço: transporte público (balsa, Flying Táxi) não cansa
   function ritmoDaPeca(x) {
     const R = RT.ritmos || {};
     if (x.voo) return x.tr === 'fly' ? lerRitmo((rtPk.fly && rtPk.fly.ritmo) || R.pokemon) : null;
-    if (x.caminho === 'agua') return rtPk.surf ? lerRitmo(rtPk.surf.ritmo || R.pokemon) : null;
+    if (x.caminho === 'agua') { const pk = x.modo === 'mergulho' ? rtPk.mergulho : x.modo === 'surf' ? rtPk.surf : null; return pk ? lerRitmo(pk.ritmo || R.pokemon) : null; }
     if (x.tr === 'ride') return lerRitmo((rtPk.ride && rtPk.ride.ritmo) || R.pokemon);
     if (x.tr === 'montaria') return lerRitmo(R.pokemon);
     return lerRitmo(R.pessoa);
@@ -1464,7 +1545,7 @@
     const pecas = o.cont.filter(x => x.horas > 0 && x.pts && x.pts.length > 1).map(x => ({ pts: x.pts.map(q => pct(q)), horas: x.horas * fator, ritmo: ritmoDaPeca(x), cam: x.voo ? 'voo' : x.caminho }));
     const dp = posLocal(o.dest);
     if (!pecas.length || !dp) return toast('Não foi possível montar o trajeto desta viagem.');
-    const pk = [rtPk.surf && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'agua') ? 'Surf · ' + rtPk.surf.rotulo : '', rtPk.escalada && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'montanha') ? 'Escalada · ' + rtPk.escalada.rotulo : ''].filter(Boolean);
+    const pk = [o.cont.some(x => x.modo === 'surf') && rtPk.surf ? 'Surf · ' + rtPk.surf.rotulo : '', o.cont.some(x => x.modo === 'mergulho') && rtPk.mergulho ? 'Dive · ' + rtPk.mergulho.rotulo : '', rtPk.escalada && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'montanha') ? 'Escalada · ' + rtPk.escalada.rotulo : ''].filter(Boolean);
     const ant = ultimaDe(rtFicha);
     const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: sai, pecas, img: (ant && ant.img) || ((rtFichas || []).find(e => e.slug === rtFicha) || {}).foto || '',
       origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), destId: loc(o.dest) ? o.dest : null, transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
@@ -1964,16 +2045,17 @@
       xs.forEach(x => {
         const u = partes[partes.length - 1];
         if (u && u.caminho === x.caminho && u.terr === x.terr) { u.km += x.km; u.horas += x.horas; }
-        else partes.push({ caminho: x.caminho, terr: x.terr, km: x.km, horas: x.horas, vel: x.vel, voo: x.voo, mult: x.voo ? 1 : (camDe(x.caminho).fixo ? null : camDe(x.caminho).mult[x.tr]) });
+        else partes.push({ caminho: x.caminho, modo: x.modo, terr: x.terr, km: x.km, horas: x.horas, vel: x.vel, voo: x.voo, mult: x.voo ? 1 : (camDe(x.caminho).fixo ? null : camDe(x.caminho).mult[x.tr]) });
       });
-      const meioTr = p.voo ? trDe(p.tr || 'voo').label : trDe(p.tr).label + (xs.some(x => x.caminho === 'agua') && rtPk.surf ? ' · Surf · ' + rtPk.surf.rotulo : '') + (xs.some(x => x.caminho === 'montanha') && rtPk.escalada ? ' · Escalada · ' + rtPk.escalada.rotulo : '');
+      const xa = xs.find(x => x.caminho === 'agua' && x.modo), pka = xa && (xa.modo === 'surf' ? pkEf('surf') : xa.modo === 'mergulho' ? pkEf('mergulho') : null);
+      const meioTr = p.voo ? trDe(p.tr || 'voo').label : trDe(p.tr).label + (xa ? ' · ' + MODO_AGUA_TXT[xa.modo] + (pka ? ' · ' + pka.rotulo : '') : '') + (xs.some(x => x.caminho === 'montanha') && rtPk.escalada ? ' · Escalada · ' + rtPk.escalada.rotulo : '');
       itens += `<li>
         <div class="rt-p-tit">${esc(nomeDe(p.de))} → ${esc(nomeDe(p.ate))}${p.trecho && p.trecho.nome ? ` <small>· ${esc(p.trecho.nome)}</small>` : ''}</div>
         <div class="rt-p-det">${fmtKm(km)}${p.voo ? ' em linha reta' : ''} · ${esc(meioTr)} · <b>${fmtH(h)}</b>${notaIni || notaFim ? ` <i>(${esc([notaIni, notaFim].filter(Boolean).join(', '))})</i>` : ''}
-          ${p.trecho && p.trecho.requisito ? `<span class="rt-req${reqsEf().has(p.trecho.requisito) ? ' rt-req-ok' : ''}">requer ${esc(p.trecho.requisito)}</span>` : ''}
+          ${p.trecho && reqsT(p.trecho).length ? `<span class="rt-req${reqOk(p.trecho, reqsEf()) ? ' rt-req-ok' : ''}">requer ${esc(reqTxt(p.trecho))}</span>` : ''}
           ${p.trecho && p.trecho.status === 'fechada' ? '<span class="rt-req">fechado</span>' : ''}</div>
         ${partes.filter(x => x.km >= 0.05).map(x => {
-          const cam = x.voo ? CAM_VOO : camDe(x.caminho);
+          const cam = x.voo ? CAM_VOO : x.caminho === 'agua' && x.modo && x.modo !== 'balsa' ? Object.assign({}, camDe('agua'), { label: 'Marítimo (' + MODO_AGUA_TXT[x.modo] + ')' }) : camDe(x.caminho);
           return `<div class="rt-parte"><span class="rt-cam" style="background:${cam.cor}">${esc(cam.label)}</span> ${fmtKm(x.km)}${x.terr ? ' em ' + esc(nomeDe(x.terr)) : ''} · ${Math.round(x.vel || 0)} km/h${x.mult != null && x.mult !== 1 ? ` (×${String(x.mult).replace('.', ',')})` : ''} · ${fmtH(x.horas)}</div>`;
         }).join('')}
         ${p.trecho && p.trecho.nota ? `<div class="rt-p-nota">${esc(p.trecho.nota)}</div>` : ''}
@@ -2042,7 +2124,7 @@
           const cam = camDe(t.caminho);
           return `<li><span class="rt-dot" style="background:${t.status === 'fechada' ? '#e5484d' : cam.cor}"></span>
             <div class="rt-li-txt"><b>${t.nome ? esc(t.nome) : `${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))}`}</b>
-              <small>${t.nome ? `${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ` : ''}${fmtKm(kmTrecho(t))}${t.km_manual > 0 ? ' (manual)' : ''} · ${esc(cam.label)}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · <span class="rt-vermelho">fechada</span>' : ''}${t.rascunho ? ' · <i>rascunho</i>' : ''}</small></div>
+              <small>${t.nome ? `${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ` : ''}${fmtKm(kmTrecho(t))}${t.km_manual > 0 ? ' (manual)' : ''} · ${esc(cam.label)}${reqsT(t).length ? ' · ' + esc(reqTxt(t)) : ''}${t.status === 'fechada' ? ' · <span class="rt-vermelho">fechada</span>' : ''}${t.rascunho ? ' · <i>rascunho</i>' : ''}</small></div>
             ${btnEd(`RTRotas.editarTrecho('${esc(t.id)}')`)}${btnDel(`RTRotas.apagarTrecho('${esc(t.id)}')`)}</li>`;
         }).join('')}</ul>` : '<div class="rt-vazio">Nenhum trecho ainda.</div>'}`)}
       ${juncs.length ? sec('juncoes', 'Entroncamentos', juncs.length, `
@@ -2055,9 +2137,12 @@
         ${ters.length ? `<ul class="rt-lista">${ters.map(id => { const t = RT.territorios[id]; return `<li${rtTerSel === id ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${t.caminho ? esc(camDe(t.caminho).label) : 'terreno do trecho'} · ≈ ${Math.round(kmq(id))} km²</small></div>${btnEd(`RTRotas.selTerritorio('${esc(id)}')`)}${btnDel(`RTRotas.apagarTerritorio('${esc(id)}')`)}</li>`; }).join('')}</ul>` : ''}`)}
       ${sec('terrenos', 'Terrenos pintados', (RT.terrenos || []).length, `
         <div class="rt-dica">Áreas de terreno por cima de qualquer território (ex.: a parte nevada da Rota 4). O pedaço do trecho que passa por cima usa este terreno; se duas áreas se sobrepõem, vale a pintada por último.</div>
-        <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).filter(k => k !== 'agua').map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
+        <div class="rt-dica">Bloqueio de voo: marque ✈︎ numa área (ex.: picos altos demais) para que ninguém sobrevoe nem pouse ali; o Fly e o Flying Táxi contornam pela borda. “Só bloqueio de voo” não muda o chão.</div>
+        <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).filter(k => k !== 'agua').map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}<option value="_voo"${rtPatCam === '_voo' ? ' selected' : ''}>Só bloqueio de voo (não muda o chão)</option></select>
           <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'pat'})">${ic('mais', 15)}Pintar área</button></div>
-        ${(RT.terrenos || []).length ? `<ul class="rt-lista">${RT.terrenos.map(p => { const c = camDe(p.caminho), ed = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id; return `<li${ed ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${c.cor}"></span><div class="rt-li-txt"><b>${esc(c.label)}</b><small>${p.pts.length} vértices${ed ? ' · ajustando' : ''}</small></div>
+        ${(RT.terrenos || []).length ? `<ul class="rt-lista">${RT.terrenos.map(p => { const sv = p.caminho === '_voo', c = sv ? { label: 'Bloqueio de voo', cor: '#dc2626' } : camDe(p.caminho), bv = sv || p.bloqueia_voo, ed = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id; return `<li${ed ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${c.cor}"></span><div class="rt-li-txt"><b>${esc(p.nome || c.label)}</b><small>${p.nome ? esc(c.label) + ' · ' : ''}${p.pts.length} vértices${bv ? ' · <span class="rt-vermelho">bloqueia voo</span>' : ''}${ed ? ' · ajustando' : ''}</small></div>
+          <button class="rt-ib" onclick="RTRotas.nomeTerreno('${esc(p.id)}')" title="Dar nome (aparece para a administração no desvio)">${ic('ajustes', 14)}</button>
+          ${sv ? '' : `<button class="rt-ib${p.bloqueia_voo ? ' on rt-ib-voo' : ''}" onclick="RTRotas.vooTerreno('${esc(p.id)}')" title="${p.bloqueia_voo ? 'Bloqueia voo: clique para liberar' : 'Bloquear voo nesta área'}">✈︎</button>`}
           <button class="rt-ib${ed ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed ? 'null' : `{tipo:'pat',id:'${esc(p.id)}'}`})" title="${ed ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed ? 'alvo' : 'lapis', 14)}</button>
           ${btnDel(`RTRotas.apagarTerreno('${esc(p.id)}')`)}</li>`; }).join('')}</ul>` : ''}`)}
       ${sec('minilocais', 'Mini-locais', nPontos, `
@@ -2294,7 +2379,7 @@
   // Sorteados por TIPO de zona e estação, uma chance por semana; o mesmo sorteio para todo mundo (semente fixa).
   // A administração cancela um evento ou força um modelo. efeito = velocidade que sobra (como CLIMA_VIAGEM).
   const EV_NATURAIS = [
-    { tipo: 'furacao', nome: 'Furacão', ico: '🌀', condicao: 'tempestade', fecha: true, chance: 0.08, dur: [2, 4], est: ['verao', 'outono'],
+    { tipo: 'furacao', nome: 'Furacão', ico: '🌀', condicao: 'tempestade', chance: 0.08, dur: [2, 4], est: ['verao', 'outono'],
       zonas: ['Oceânica', 'Tropical', 'Monções', 'Equatorial', 'Subtropical úmida'], efeito: { terra: null, fly: null, taxi: null, surf: null, balsa: null } },
     { tipo: 'areia', nome: 'Tempestade de areia', ico: '🏜️', condicao: 'vento', chance: 0.12, dur: [1, 2], est: ['primavera', 'verao', 'outono'],
       zonas: ['Desértica', 'Semiárida', 'Desértica fria', 'Savana'], efeito: { terra: 0.5, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
@@ -2878,7 +2963,7 @@
     if (!ts.length) { delete RT.juncoes[jid]; return; }
     if (ts.length !== 2) return;
     const [x, y] = ts;
-    const iguais = ['caminho', 'status', 'requisito', 'mao_unica'].every(k => (x[k] || '') === (y[k] || ''));
+    const iguais = ['caminho', 'status', 'mao_unica'].every(k => (x[k] || '') === (y[k] || '')) && reqTxt(x) === reqTxt(y);
     if (!iguais || x.a === x.b || y.a === y.b) return;
     const inv = t => Object.assign({}, t, { a: t.b, b: t.a, pts: (t.pts || []).slice().reverse() });
     // A termina no entroncamento e B começa nele (mão única só junta se o sentido continuar)
@@ -2979,9 +3064,10 @@
         <div class="rt-grid2">
           <div><label class="rt-lbl">Situação</label>
             <select id="rtMdStatus"><option value="aberta"${t.status !== 'fechada' ? ' selected' : ''}>Aberta</option><option value="fechada"${t.status === 'fechada' ? ' selected' : ''}>Fechada (evento)</option></select></div>
-          <div><label class="rt-lbl">Requisito</label>
-            <select id="rtMdReq"><option value="">Nenhum</option>${RT_REQUISITOS.map(q => `<option${t.requisito === q ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select></div>
         </div>
+        <label class="rt-lbl">Requisitos <small>(basta o grupo ter um; nenhum marcado = livre)</small></label>
+        <div class="rt-reqs-ed" id="rtMdReq">${RT_REQ_TRECHO.map(q => `<label class="rt-ev-at${reqsT(t).includes(q) ? ' on' : ''}"><input type="checkbox" value="${esc(q)}" ${reqsT(t).includes(q) ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on',this.checked)"><span>${esc(q === 'Balsa' ? 'Balsa (passagem)' : q)}</span></label>`).join('')}</div>
+        <div class="rt-dica">No mar: com nenhum marcado, vale Surf, Dive ou balsa (o mais rápido que o grupo tiver). Marcando, só valem os marcados.</div>
         <label class="rt-check"><input type="checkbox" id="rtMdMao" ${t.mao_unica ? 'checked' : ''} onchange="document.getElementById('rtMdSeta').textContent=this.checked?'→':'↔'"> Mão única (só de ${esc(nomeDe(t.a))} para ${esc(nomeDe(t.b))})</label>
         <label class="rt-lbl">Km manual <small>(vazio ou 0 = usar o traçado)</small></label>
         <input id="rtMdKm" type="number" step="0.1" min="0" value="${t.km_manual > 0 ? t.km_manual : ''}" placeholder="${fmtKm(kmMedido(t))}">
@@ -3014,6 +3100,18 @@
       document.body.appendChild(d); d.querySelector('button[data-v="1"]').focus();
     });
   }
+  function pedirTexto(tit, val, ph) {
+    return new Promise(res => {
+      const ant = document.getElementById('rtConf'); if (ant) ant.remove();
+      const d = document.createElement('div'); d.id = 'rtConf'; d.className = 'rt-conf';
+      d.innerHTML = `<div class="rt-conf-box" role="dialog" aria-modal="true"><div class="rt-conf-tit">${esc(tit)}</div><input class="rt-conf-in" value="${esc(val || '')}" placeholder="${esc(ph || '')}">
+        <div class="rt-conf-acoes"><button class="rt-btn" data-v="0">Voltar</button><button class="rt-btn rt-btn-pri" data-v="1">Salvar</button></div></div>`;
+      const inp = d.querySelector('input'), fim = v => { d.remove(); res(v ? inp.value : null); };
+      d.addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) fim(b.dataset.v === '1'); else if (e.target === d) fim(false); });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') fim(true); else if (e.key === 'Escape') { e.stopPropagation(); fim(false); } });
+      document.body.appendChild(d); inp.focus(); inp.select();
+    });
+  }
   function abrirModal() { const m = $('rtModal'); m.classList.remove('min', 'vj'); m.classList.add('open'); }
   // Modal minimizado: some a camada escura e ele vira uma barrinha no rodapé; o formulário
   // continua preenchido (nada é salvo nem descartado) e o mapa pode ser usado.
@@ -3023,7 +3121,7 @@
   function salvarTrecho(id) {
     const t = RT.trechos.find(x => x.id === id); if (!t) return;
     t.nome = $('rtMdNome').value.trim(); if (!t.nome) delete t.nome;
-    t.caminho = $('rtMdCam').value; t.status = $('rtMdStatus').value; t.requisito = $('rtMdReq').value;
+    t.caminho = $('rtMdCam').value; t.status = $('rtMdStatus').value; t.requisito = [...document.querySelectorAll('#rtMdReq input:checked')].map(i => i.value);
     t.mao_unica = $('rtMdMao').checked; t.km_manual = Math.max(0, num($('rtMdKm').value)); t.nota = $('rtMdNota').value.trim();
     t.rascunho = false;
     salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
@@ -3240,7 +3338,7 @@
       if (!outro || vistos.has(outro)) return;
       const k = km + kmTrecho(t), cs = cams.includes(t.caminho) ? cams : cams.concat(t.caminho);
       if (ehJunc(outro)) { if (vistos.size < 8) andar(outro, k, via.concat(nomeDe(outro)), cs, new Set([...vistos, outro])); return; }
-      viz.push(`<li><span class="rt-dir">${direcao(id, outro)}</span><a href="#" onclick="event.preventDefault();abrirMapaPopup('${esc(outro)}')">${esc(nomeDe(outro))}</a><small>${fmtKm(k)} · ${esc(cs.map(c => camDe(c).label).join(' + '))}${via.length ? ' · via ' + esc(via.join(', ')) : ''}${t.requisito ? ' · ' + esc(t.requisito) : ''}${t.status === 'fechada' ? ' · fechada' : ''}${sentido}</small></li>`);
+      viz.push(`<li><span class="rt-dir">${direcao(id, outro)}</span><a href="#" onclick="event.preventDefault();abrirMapaPopup('${esc(outro)}')">${esc(nomeDe(outro))}</a><small>${fmtKm(k)} · ${esc(cs.map(c => camDe(c).label).join(' + '))}${via.length ? ' · via ' + esc(via.join(', ')) : ''}${reqsT(t).length ? ' · ' + esc(reqTxt(t)) : ''}${t.status === 'fechada' ? ' · fechada' : ''}${sentido}</small></li>`);
     });
     andar(id, 0, [], [], new Set([id]));
     const g = RT.locais[id], ter = temTerr(id) ? RT.territorios[id] : null, n = pontosDe(id).length;
@@ -3394,6 +3492,8 @@
     setMicroSel(v) { rtMicroSel = v; },
     setTrava(v) { RT.clima_trava = v; salvar(); desenharPainel(); },
     setMicroEntrada(v) { const n = num(v); if (n > 0) { RT.micro_entrada_km = n; salvar(); desenharPainel(); } },
+    vooTerreno(id) { const t = (RT.terrenos || []).find(x => x.id === id); if (!t) return; t.bloqueia_voo = !t.bloqueia_voo; salvar(); desenharPainel(); rtRender(); },
+    async nomeTerreno(id) { const t = (RT.terrenos || []).find(x => x.id === id); if (!t) return; const n = await pedirTexto('Nome da área', t.nome || '', 'Ex.: Pico de Kaia'); if (n == null) return; t.nome = n.trim(); salvar(); desenharPainel(); rtRender(); },
     setMicroTerrenos(v) { RT.micro_terrenos = !!v; salvar(); desenharPainel(); },
     trocarTipoZona(id, v) { const z = (RT.climas || []).find(x => x.id === id); const t = $('rtZLinhas'); if (z && t) t.innerHTML = linhasZona(Object.assign({}, z, { zona: v, ajustes: lerAjustesModal() })); },
     preencherSugestao() { document.querySelectorAll('#rtZLinhas input').forEach(i => { if (i.value === '') i.value = i.placeholder; }); },
