@@ -674,7 +674,7 @@ function detail(t){
   else if(S.tab==='class')body=`<div class="card">${classTable(t)}</div>`;
   else if(S.tab==='eq')body=equipes(t,false);
   else body=t.formato==='gincana'?gincanaView(t,ed):t.formato==='pontos'?pontosView(t,ed):t.formato==='rr'?rrGames(t,ed):t.formato==='liga'&&t.fase!=='playoffs'?ligaView(t,ed):bracket(t,ed);
-  const info=[fmtLabel(t),t.formato==='rr'||t.formato==='liga'?(p=>'V '+(p.v>0?'+':'')+p.v+' · E '+(p.e>0?'+':'')+p.e+' · D '+(p.d>0?'+':'')+p.d)(ptsR(t)):'',eqm?t.nEquipes+' equipes':'',aguarda?'Equipes sorteadas':stLabel(t),t.md>1?'Melhor de '+t.md:'',periodo(t),t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).join(' · ');
+  const info=[fmtLabel(t),t.formato==='rr'||t.formato==='liga'?(p=>'V '+(p.v>0?'+':'')+p.v+' · E '+(p.e>0?'+':'')+p.e+' · D '+(p.d>0?'+':'')+p.d)(ptsR(t)):'',eqm?t.nEquipes+' equipes':'',t.amigo?'Amigo secreto':'',aguarda?'Equipes sorteadas':stLabel(t),t.md>1?'Melhor de '+t.md:'',periodo(t),t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).join(' · ');
   const g1=[ed&&t.status==='rascunho'?'<button class="btn p" onclick="publicar()">Publicar evento</button>':'',
     ed&&(t.formato==='rr'||t.formato==='liga')?'<button class="btn" onclick="editarPtsRR()">Pontos da partida</button>':'',
     ed&&t.formato==='liga'&&t.status==='andamento'&&t.fase!=='playoffs'?'<button class="btn a" onclick="encerrarLiga()">Encerrar liga e iniciar playoffs</button>':'',
@@ -692,11 +692,11 @@ function detail(t){
   return`${aviso}${fichaBar(t)}<div class="hd">${shr}<button class="bkl" onclick="voltar()">← Todos os torneios</button>
     <h1>${esc(t.nome)}</h1><p class="sub" style="margin-bottom:0">${esc(info)}</p>${t.desc?`<p class="msg" style="white-space:pre-wrap;margin-top:8px">${esc(t.desc)}</p>`:''}
     ${g1||g2?`<div class="adm"><div class="adm-g">${g1}</div><div class="adm-g r">${g2}</div></div>`:''}</div>
-    ${ehInsc(t)||livre?'':`<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${S.tab===k?'on':''}" onclick="S.tab='${k}';render()">${l}</button>`).join('')}</div>`}${champ}${body}`;
+    ${amigoCard(t,ed)}${ehInsc(t)||livre?'':`<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${S.tab===k?'on':''}" onclick="S.tab='${k}';render()">${l}</button>`).join('')}</div>`}${champ}${body}`;
 }
 function parts(t,ed){
   const crit=t.formato==='sorteio'?t.seed:t.seedEq;
-  const open=ehInsc(t),ids=new Set(t.part.map(p=>p.id));
+  const open=ehInsc(t)&&!t.amigoSorteio,ids=new Set(t.part.map(p=>p.id));
   const q=S.q.toLowerCase(),av2=S.chars.filter(c=>!ids.has(c.id)&&(c.nome+' '+c.player).toLowerCase().includes(q));
   const inscritos=t.part.map(p=>`<div class="pi ${open&&ed?'x':''}">${av(p)}${who(p)}${open&&ed?`<button title="Remover" onclick="sairTorneio('${esc(p.id)}')">×</button>`:''}</div>`).join('')||'<p class="msg">Ninguém inscrito ainda.</p>';
   let add='';
@@ -712,6 +712,7 @@ function parts(t,ed){
 function selfCard(t){
   if(!ehInsc(t))return'';
   const wrap=h=>`<div class="card" style="margin-top:14px"><h3>Inscrição</h3>${h}</div>`;
+  if(t.amigoSorteio)return wrap('<p class="msg" style="margin:0">As inscrições foram encerradas com o sorteio do amigo secreto.</p>');
   if(!t.aberta)return wrap('<p class="msg" style="margin:0">As inscrições deste torneio estão fechadas.</p>');
   const me=S.me;
   if(me&&!S.ses?.token)return wrap('<p class="msg" style="margin:0 0 10px">Sua sessão expirou. Entre no site novamente para se inscrever.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Entrar no site</a>');
@@ -744,11 +745,46 @@ function fichaBar(t){
   }
   let btns='';
   if(multi)btns+=`<button type="button" class="btn tr" onclick="trocarFicha()">${a?'Trocar ficha':'Escolher ficha'}</button>`;
-  if(ehInsc(t)&&t.aberta&&a)btns+=ja?`<button type="button" class="btn d" onclick="sairTorneio('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="add('${esc(a.id)}')">Inscrever</button>`;
+  if(ehInsc(t)&&t.aberta&&!t.amigoSorteio&&a)btns+=ja?`<button type="button" class="btn d" onclick="sairTorneio('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="add('${esc(a.id)}')">Inscrever</button>`;
   const info=ehInsc(t)&&t.aberta?`${esc(S.me.nome)}, você pode inscrever até ${lim} personagem(ns) (${usados}/${lim} usado${usados===1?'':'s'})${cheio?'. Torneio cheio.':'.'}`:'';
   return`<div class="card lh"><div class="lhf">${a?lav(a):'<span class="lav">?</span>'}<div style="min-width:0"><div class="lhn">${a?esc(a.nome):'Nenhuma ficha escolhida'}</div><div class="lhu">${a?esc(a.player||S.me.nome||''):'Escolha com qual personagem você vai participar'}</div></div></div>
     ${btns?`<div class="lhx">${btns}</div>`:''}<div class="lhs"><span>${lbl}</span><b>${esc(val)}</b></div>${info?`<div class="lhm">${info}</div>`:''}</div>`;
 }
+/* ───── Amigo secreto: o servidor sorteia e guarda cifrado; cada ficha só recebe o próprio par ───── */
+function amigoCard(t,ed){
+  if(!t.amigo)return'';
+  const sort=t.amigoSorteio,ids=new Set(t.part.map(p=>p.id));
+  const meus=(S.me&&S.ses?.token&&!S.preview)?minhasF().filter(c=>ids.has(c.id)):[];
+  let h='';
+  if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${sort.n} participantes. O resultado fica cifrado no servidor: nem a organização o vê aqui.</p>`
+    :`<p class="msg" style="margin:0 0 10px">Ainda não sorteado. O sorteio é definitivo: depois dele ninguém entra nem sai, então sorteie com a lista final.</p>
+    <div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`;
+  else if(!sort)h+='<p class="msg" style="margin:0">O sorteio do amigo secreto ainda não foi feito.</p>';
+  if(sort&&meus.length)h+=meus.map(c=>{
+    const r=S.amigoRev&&S.amigoRev[t.id+':'+c.id],ok=r&&r.at===sort.at;
+    return`<div class="row" style="margin-top:12px;gap:12px;align-items:center;justify-content:space-between"><div class="row" style="flex-wrap:nowrap">${lav(c)}<div><div class="lhn" style="font-size:16px">${esc(c.nome)}</div><div class="lhu">${ok?'Você tirou:':'Sua ficha inscrita'}</div></div></div>
+      ${ok?`<div class="fdesc" style="display:flex;align-items:center;gap:12px;margin:0;flex:1;min-width:200px">${av(r.amigo)}<div><b style="font:800 17px var(--font-title);color:var(--brand)">${esc(r.amigo.nome)}</b>${r.amigo.player?`<div class="lhu">${esc(r.amigo.player)}</div>`:''}</div></div><button class="btn" onclick="escondeAmigo('${esc(c.id)}')">Esconder</button>`
+      :`<button class="btn p" onclick="verAmigo('${esc(c.id)}')">Revelar meu amigo secreto</button>`}</div>`}).join('');
+  else if(sort&&!ed)h+='<p class="msg" style="margin:0">Sorteio realizado. Só quem está inscrito e logado vê o próprio par.</p>';
+  return`<div class="card" style="margin-bottom:14px"><h3>Amigo secreto</h3>${h}</div>`;
+}
+async function sortearAmigo(){
+  if(!podeEditar(S.cur))return;
+  if(!S.online)return toast('Servidor indisponível. Tente de novo mais tarde.');
+  const t=S.cur;
+  if(t.amigoSorteio)return;
+  if(!confirm('Sortear o amigo secreto entre os '+t.part.length+' inscritos? É definitivo: ninguém mais entra nem sai, e o resultado fica secreto (nem você verá).'))return;
+  try{await fila;const j=await admPost({action:'torneio_amigo_sortear',torneio:t.id});setCur(j.torneio);toList(S.cur);S.amigoRev={};toast('Amigo secreto sorteado!')}catch(e){toast(e.message)}
+  render();
+}
+async function verAmigo(slug){
+  const ses=sesF();
+  if(!ses?.token)return toast('Sua sessão expirou. Entre no site novamente.');
+  try{const j=await apiPost({action:'torneio_amigo_ver',token:ses.token,slug,torneio:S.cur.id});(S.amigoRev=S.amigoRev||{})[S.cur.id+':'+slug]={amigo:j.amigo,at:j.at}}catch(e){toast(e.message)}
+  render();
+}
+function escondeAmigo(slug){if(S.amigoRev)delete S.amigoRev[S.cur.id+':'+slug];render()}
+
 function trocarFicha(){
   const L=minhasF(),a=fichaAtiva(),ids=new Set((S.cur?.part||[]).map(p=>p.id)),d=$('#dlg');
   d.className='qm';
@@ -816,7 +852,8 @@ function novoForm(){
     </div></div>
   <div class="nf-sec"><div class="nf-t">Inscrições</div>
     <div class="nf-opt"><label class="chk"><input type="checkbox" id="na" checked> Players podem se inscrever sozinhos</label>
-    <label class="chk"><input type="checkbox" id="nr"> Criar como rascunho (só organizadores veem; publique depois)</label></div></div>
+    <label class="chk"><input type="checkbox" id="nr"> Criar como rascunho (só organizadores veem; publique depois)</label>
+    <label class="chk"><input type="checkbox" id="nam"> Amigo secreto (sorteio secreto entre os inscritos)</label></div></div>
   <div class="nf-act"><button class="btn" onclick="S.criando=false;render()">Cancelar</button><button class="btn p" onclick="criar()">Criar evento</button></div></div>`;
 }
 const FDESC={single:'Perdeu, está fora. Chave com byes automáticos até a final.',rr:'Cada um enfrenta todos. Vitória, empate e derrota valem pontos que você define (padrão 3 · 1 · 0).',liga:'Partidas lançadas ao longo da temporada somam pontos; no fim, os melhores disputam semifinal e final.',pontos:'Rodadas com pontuação lançada pelo organizador. Vence quem somar mais.',gincana:'Várias provas, cada uma com sua pontuação (por colocação ou livre). Vence quem somar mais.',nenhuma:'Apenas sorteia as equipes, sem competição.'};
@@ -856,6 +893,7 @@ async function criar(){
   }
   aplicaTipo(t,S.eqp,S.fmt,ne,S.eqp?$('#nsq').value:null);
   if($('#nr').checked)t.status='rascunho';
+  if($('#nam')?.checked)t.amigo=true;
   try{await persist(t,{novo:true})}catch(e){return toast(e.message)}
   S.cur=t;S.criando=false;S.tab='part';location.hash=t.id;render();
 }
@@ -1249,6 +1287,7 @@ async function recarregar(){
 addEventListener('scroll',()=>{const h=$('#pmh');if(!h)return;if(scrollY>90)h.classList.add('sm');else if(scrollY<15)h.classList.remove('sm')},{passive:true});
 async function add(id){
   const c=S.chars.find(x=>x.id===id);if(!c)return;
+  if(S.cur.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
   if(!podeEditar(S.cur))return playerOp('torneio_inscrever',id);
   let rk=0;
   try{const j=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(id)).then(r=>r.ok?r.json():null);if(j?.d)rk=numPts(j.d.pts_ranking)}catch{}
@@ -1261,8 +1300,9 @@ async function playerOp(action,slug){
   try{const j=await apiPost({action,token:ses.token,slug,torneio:S.cur.id,por:S.me?.nome});setCur(j.torneio);toList(S.cur);toast(action==='torneio_inscrever'?'Inscrição realizada!':'Inscrição cancelada.')}catch(e){toast(e.message)}
   render();
 }
-function avulso(){const v=$('#mn').value.trim();if(!v)return;mut(t=>{t.part.push({id:'x'+Date.now().toString(36),nome:v,foto:'',cor:'',ranking:0,player:''})})}
+function avulso(){const v=$('#mn').value.trim();if(!v||S.cur.amigoSorteio)return;mut(t=>{t.part.push({id:'x'+Date.now().toString(36),nome:v,foto:'',cor:'',ranking:0,player:''})})}
 function sairTorneio(id){
+  if(S.cur.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para sair.');
   if(!podeEditar(S.cur))return playerOp('torneio_sair',id);
   mut(t=>{if(!ehInsc(t))return false;t.part=t.part.filter(x=>x.id!==id)});
 }
