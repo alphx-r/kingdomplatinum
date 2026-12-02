@@ -20344,7 +20344,40 @@ function atualizarItensEvento(){
 }
 setInterval(function(){ try{ atualizarItensEvento(); }catch(_){} }, 2000);   // pega o personagem restaurado/trocado sem evento de change
 
+// Trava: enquanto uma rolagem está em andamento (várias chamadas assíncronas ao banco), ignora novos cliques.
+let _rolandoEvento = false;
 async function rolarDadoEvento(){
+  if(_rolandoEvento) return;
+  _rolandoEvento = true;
+  const btn = document.getElementById('evento-dado-roll-btn');
+  const _antes = btn ? btn.disabled : false;
+  if(btn) btn.disabled = true;
+  try{ await _rolarDadoEventoImpl(); }
+  finally{ _rolandoEvento = false; if(btn) btn.disabled = _antes; }
+}
+// Eventos com itens de rolagem (Escavação): cada personagem tem UMA rolagem base por lista (mês).
+// Rolagens extras só vêm do uso de Camping Gear / Explorer Kit (que consomem o item da ficha).
+async function _jaRolouBaseNoMes(ev, personagem){
+  const k = normalizarNome(personagem || '');
+  if(!k) return false;
+  let rows = null;
+  try{
+    const res = await fetch(`${SUPA_URL}/rest/v1/historico_dados?evento_slug=eq.${encodeURIComponent(ev.slug)}&criado_em=gte.${encodeURIComponent(_inicioDoMes().toISOString())}&lote=not.is.null&select=personagem,lote,criado_em`, {
+      headers:{ 'apikey':SUPA_KEY, 'Authorization':`Bearer ${SUPA_KEY}`, 'Range-Unit':'items', 'Range':'0-9999' }
+    });
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    rows = await res.json();
+    if(!Array.isArray(rows)) throw new Error('resposta inválida');
+  }catch(e){
+    console.warn('[rolagem única] não consegui ler o histórico do banco; usando o da tela:', e);
+    rows = eventoHistorico || [];
+  }
+  return rows.some(function(r){
+    return r && normalizarNome(r.personagem || '') === k && _noMesAtual(r.criado_em)
+      && Array.isArray(r.lote) && r.lote.some(function(x){ return x && !x.fonte; });   // rolagem sem item = rolagem base
+  });
+}
+async function _rolarDadoEventoImpl(){
   const ev = eventoAtual;
   if(!ev){ alert('Evento não carregado.'); return; }
 
@@ -20390,6 +20423,10 @@ async function rolarDadoEvento(){
   if(poolAtiva){
     const marcados = Array.from(document.querySelectorAll('#evento-itens-uso input[type=checkbox]:checked')).map(function(i){ return i.dataset.item; });
     let validos = _eventoItensRolagemCfg(ev).map(function(c){ return c.nome; }).filter(function(n){ return marcados.includes(n); });
+    if(!validos.length && _eventoItensRolagemCfg(ev).length && await _jaRolouBaseNoMes(ev, personagem)){
+      alert(`${personagem} já fez a rolagem desta lista. Para rolar de novo, use Camping Gear ou Explorer Kit.`);
+      return;
+    }
     if(validos.length){
       const fichaItens = fichaIntegradaDoPersonagem(personagem);
       if(!fichaItens){ alert('Este personagem não está vinculado a uma ficha da sua conta.'); return; }
