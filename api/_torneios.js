@@ -25,7 +25,7 @@ const DIR = 'data/torneios/';
 const IDX = DIR + 'index.json';
 const ID = /^[a-z0-9]{1,60}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
-const FORMATOS = ['single', 'rr', 'pontos', 'sorteio', 'liga', 'gincana'];
+const FORMATOS = ['single', 'rr', 'pontos', 'sorteio', 'liga', 'gincana', 'amigo'];
 const STATUS = ['rascunho', 'inscricao', 'andamento', 'fim'];
 const AMIGO = 'data/amigo/';   // sorteio do amigo secreto, cifrado (nunca em texto puro)
 
@@ -73,14 +73,16 @@ const cleanRod = (r, i) => {
 const mesmosPart = (a, b) => { const x = (a || []).map(p => p.id).sort(), y = (b || []).map(p => p.id).sort(); return x.length === y.length && x.every((v, i) => v === y[i]); };
 // cur = versão atual gravada (ou null); podeMods = só o ADM altera a lista de moderadores do torneio
 function limpar(t, id, at, cur, podeMods, criadorNovo) {
-  const formato = FORMATOS.includes(t.formato) ? t.formato : 'single';
+  let formato = FORMATOS.includes(t.formato) ? t.formato : 'single';
+  if (cur && cur.formato === 'amigo') formato = 'amigo';            // amigo secreto: tipo definido na criação, não muda
+  else if (cur && formato === 'amigo') formato = cur.formato;       // e um evento existente não vira amigo secreto
   const arr = Array.isArray(t.m) ? t.m : [];
   const m = formato === 'rr'
     ? arr.slice(0, 4000).map(cm)
     : formato === 'single' || formato === 'liga'
       ? arr.slice(0, 10).map(r => (Array.isArray(r) ? r : []).slice(0, 128).map(cm))
       : [];
-  const nEq = I(t.nEquipes, 0, 64, 0);
+  const nEq = formato === 'amigo' ? 0 : I(t.nEquipes, 0, 64, 0);
   const o = {
     id, nome: S(t.nome, 80).trim() || id, formato,
     status: STATUS.includes(t.status) ? t.status : 'inscricao',
@@ -108,9 +110,8 @@ function limpar(t, id, at, cur, podeMods, criadorNovo) {
   if (criador != null) o.criador = S(criador, 40);
   const mods = podeMods && Array.isArray(t.mods) ? t.mods : (cur && cur.mods) || [];
   if (mods.length) o.mods = mods.slice(0, 50).map(x => S(x, 40));
-  // amigo secreto: só é definido ao CRIAR o evento; `amigoSorteio` vem sempre da versão gravada (o navegador não forja)
-  if (cur ? cur.amigo === true : t.amigo === true) o.amigo = true;
-  if (o.amigo && cur && cur.amigoSorteio) o.amigoSorteio = cur.amigoSorteio;
+  // amigo secreto: `amigoSorteio` vem sempre da versão gravada (o navegador não forja)
+  if (formato === 'amigo' && cur && cur.amigoSorteio) { o.amigoSorteio = cur.amigoSorteio; o.aberta = false; if (o.status === 'inscricao' || o.status === 'rascunho') o.status = 'andamento'; }   // sorteado: não reabre
   return o;
 }
 function resumo(t) {
@@ -329,12 +330,13 @@ async function sortearAmigo(b, res, sbRpc) {
     if (!t) throw err(404, 'Torneio não encontrado.');
     if (!org.adm && String(t.criador) !== org.pid && !(t.mods || []).map(String).includes(org.pid))
       throw err(403, 'Você não tem permissão para editar este torneio.');
-    if (!t.amigo) throw err(409, 'Este evento não tem amigo secreto ligado.');
+    if (t.formato !== 'amigo') throw err(409, 'Este evento não é um amigo secreto.');
     if (t.amigoSorteio) throw err(409, 'O sorteio já foi feito e não pode ser refeito.');
+    if (t.status !== 'inscricao') throw err(409, 'Publique o evento e deixe-o em inscrição para sortear.');
     if (t.part.length < 2) throw err(409, 'Precisa de pelo menos 2 participantes para sortear.');
     const at = Date.now();
     const par = pares(t.part);
-    t.amigoSorteio = { at, n: t.part.length }; t.at = at;
+    t.amigoSorteio = { at, n: t.part.length }; t.status = 'andamento'; t.aberta = false; t.at = at;   // sorteio feito: inscrições encerradas
     saida = t;
     return [
       { path: AMIGO + id + '.json', content: cifra({ at, ids: t.part.map(p => p.id).sort(), par }) },
@@ -349,7 +351,7 @@ async function verAmigo(b, res, sbRpc) {
   const id = String(b.torneio);
   const t = parse(await readFile(DIR + id + '.json'));
   if (!t || t.status === 'rascunho') throw err(404, 'Torneio não encontrado.');
-  if (!t.amigo || !t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto ainda não foi feito.');
+  if (t.formato !== 'amigo' || !t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto ainda não foi feito.');
   const s = decifra(await readFile(AMIGO + id + '.json'));
   if (!s || !s.par || !Array.isArray(s.ids)) throw err(409, 'Sorteio indisponível. A organização precisa sortear de novo.');
   const ids = t.part.map(p => p.id).sort();
