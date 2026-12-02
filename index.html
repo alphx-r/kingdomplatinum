@@ -5775,7 +5775,7 @@ document.addEventListener('change',e=>{
     <div id="loot-modal-box" onclick="event.stopPropagation()">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1.5px solid var(--border);flex-shrink:0">
         <div style="display:flex;align-items:center;gap:10px">
-          <span style="font-size:18px" id="loot-modal-icon">🎁</span>
+          <span id="loot-modal-icon" style="display:inline-flex;width:22px;height:22px;flex-shrink:0" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" xmlns="http://www.w3.org/2000/svg"><path d="M3 8.5 12 5l9 3.5v9L12 21l-9-3.5Z" fill="#111" stroke="#111" stroke-width="1.2" stroke-linejoin="round"/><path d="M3 8.5 12 12l9-3.5M12 12v9" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="1.1" stroke-linejoin="round"/></svg></span>
           <div style="display:flex;align-items:center;gap:6px">
             <span id="loot-modal-titulo" style="font-family:var(--font-title);font-size:15px;font-weight:700;color:var(--brand);letter-spacing:.6px;text-transform:uppercase">Pool de Itens</span>
           </div>
@@ -13073,10 +13073,10 @@ function _lootCardHtml(nome, diceLabel, raridade, nota, esgotado, sabor, dourado
   const _estCard = esgotado ? ' style="opacity:.45"'
     : (dourado ? ' style="border:2px solid #e0a800;border-radius:12px;padding:6px 2px;background:linear-gradient(180deg,#fffbea,#fff3c4);box-shadow:0 0 0 3px rgba(224,168,0,.22),0 0 14px rgba(224,168,0,.5)" title="Berry extra"' : '');
   return '<div class="loot-item-card"'+_estCard+'>'
+    +'<span class="loot-dice-badge">'+diceLabel+'</span>'
     +'<img class="loot-item-sprite-img" data-item="'+nomeAttr+'" src="'+src+'" '
       +'style="width:24px;height:24px;object-fit:contain" '
       +'onerror="_lootItemImgError(this,\''+nomeJs+'\')"/>'
-    +'<span class="loot-dice-badge">'+diceLabel+'</span>'
     +'<span class="loot-item-name" title="'+nomeAttr+'">'+nome+'</span>'
     +notaHtml
     +'<span style="display:flex;flex-wrap:wrap;gap:3px;justify-content:center">'+_saborBadgeHtml(sabor)+raridadeBadge+'</span>'
@@ -13226,7 +13226,7 @@ document.addEventListener('click', function(e){
   if(!card) return;
   const img = card.querySelector('img[data-item]');
   if(img) lootToggleDesc(card, img.getAttribute('data-item'));
-});
+}, true);  // captura: o #loot-modal-box usa stopPropagation e impedia o clique de chegar aqui
 
 function abrirLootModal(poolIdx){
   const overlay = document.getElementById('loot-modal-overlay');
@@ -19599,7 +19599,7 @@ async function iniciarPaginaEvento(slug){
       const poolParaColheita = _eventoPoolAtiva(ev);
       const _qcfg = _eventoQtdCfg(ev);
       const qtdIn = document.getElementById('evento-qtd-roll');
-      if(qtdWrap) qtdWrap.style.display = _qcfg.mostrar ? '' : 'none';
+      if(qtdWrap) qtdWrap.style.display = (_qcfg.mostrar && !_eventoItensRolagemCfg(ev).length) ? '' : 'none';
       if(qtdIn){
         qtdIn.max = _qcfg.max;
         qtdIn.value = _qcfg.valor;
@@ -20042,6 +20042,7 @@ function _dadoCardBodyHtml(o){
       <span style="font-size:12px;font-weight:800;letter-spacing:.3px;text-transform:uppercase;color:${cor}">🎁 ${nome}</span>
       ${(function(){ const inf=_berryInfoPorNome(nome)||{}; const sb=o.sabor||inf.sabor, rk=_raridadeItem(nome, o.raridade||inf.raridade); return _saborBadgeHtml(sb)+(rk?'<span class="loot-raridade-badge" style="background:'+RARIDADE_COR[rk]+';margin-top:0">'+RARIDADE_LABEL[rk]+'</span>':''); })()}
       ${o.subDe ? `<span style="font-size:10px;color:var(--muted);font-style:italic">(${String(o.subDe).replace(/</g,'&lt;')} esgotou)</span>` : ''}
+      ${o.fonte ? `<span style="font-size:10px;color:var(--muted);font-style:italic">(${String(o.fonte).replace(/</g,'&lt;')}${o.lista?' '+o.lista:''})</span>` : ''}
     </div>`;
   } else if(o.temPool){
     itemHtml = `<div style="padding:0 14px 10px;font-size:11px;color:var(--muted);font-style:italic">Nenhum item para o resultado ${res}.</div>`;
@@ -20298,8 +20299,8 @@ document.addEventListener('visibilitychange', function(){ if(!document.hidden) _
 // ao rolar com a caixa marcada, o item é descontado da ficha (consumirItensNovo) e vira +1 dado.
 const EVENTO_ITENS_ROLAGEM = {
   escavacao: [
-    {nome:'Camping Gear', icone:'🏕️', dica:'+1 rolagem durante o evento Escavação'},
-    {nome:'Explorer Kit', icone:'🧰', dica:'+1 rolagem na última lista antes da atual da Escavação'}
+    {nome:'Camping Gear', dica:'Rolagem do item durante o evento Escavação'},
+    {nome:'Explorer Kit', dica:'Rolagem na última lista antes da atual da Escavação'}
   ]
 };
 function _eventoItensRolagemCfg(ev){ return (ev && EVENTO_ITENS_ROLAGEM[ev.slug]) || []; }
@@ -20325,7 +20326,7 @@ function atualizarItensEvento(){
   wrap.style.display = 'flex';
   wrap.innerHTML = itens.map(function(c){
     return '<label class="evt-item-uso" title="'+c.dica+'"><input type="checkbox" data-item="'+c.nome+'"'+(marcados.has(c.nome)?' checked':'')+'/>'
-      + '<span>'+c.icone+' '+c.nome+'</span><small>+1 rolagem'+(c.nome==='Explorer Kit'&&rotuloLista?' · lista anterior '+rotuloLista:'')+' · '+c.qtd+' na ficha</small></label>';
+      + '<span>'+c.nome+'</span><small>1 rolagem'+(c.nome==='Explorer Kit'&&rotuloLista?' · lista anterior '+rotuloLista:'')+' · '+c.qtd+' na ficha</small></label>';
   }).join('');
 }
 setInterval(function(){ try{ atualizarItensEvento(); }catch(_){} }, 2000);   // pega o personagem restaurado/trocado sem evento de change
@@ -20367,14 +20368,15 @@ async function rolarDadoEvento(){
       qtd = Math.min(qtd + 1, QTD_ROLL_MAX_ABS);
       bonusCriador = true;
     }
+    // Eventos com itens de rolagem (Escavação): sem item é uma rolagem só, sem escolher quantidade
+    if(_eventoItensRolagemCfg(ev).length){ qtd = 1; bonusCriador = false; }
   }
 
-  // Camping Gear / Explorer Kit marcados: conferem a ficha, descontam o item e somam +1 dado cada
+  // Camping Gear / Explorer Kit marcados: conferem a ficha, descontam o item e rolam só o dado de cada item (sem o dado base)
   const itensUsados = [];
   if(poolAtiva){
     const marcados = Array.from(document.querySelectorAll('#evento-itens-uso input[type=checkbox]:checked')).map(function(i){ return i.dataset.item; });
     let validos = _eventoItensRolagemCfg(ev).map(function(c){ return c.nome; }).filter(function(n){ return marcados.includes(n); });
-    validos = validos.slice(0, Math.max(0, QTD_ROLL_MAX_ABS - qtd));   // respeita o teto de dados por rolagem
     if(validos.length){
       const fichaItens = fichaIntegradaDoPersonagem(personagem);
       if(!fichaItens){ alert('Este personagem não está vinculado a uma ficha da sua conta.'); return; }
@@ -20384,7 +20386,7 @@ async function rolarDadoEvento(){
       if(validos.includes('Explorer Kit') && !_eventoListaAnterior(ev)){ alert('Não há uma lista anterior à atual para o Explorer Kit. O item não foi consumido.'); return; }
       if(!await consumirItensNovo(fichaItens, validos)) return;   // não rola se não conseguiu descontar
       itensUsados.push(...validos);
-      qtd += validos.length;
+      qtd = validos.length;   // usar o item = rolar só o dado dele (o dado base não é rolado)
       document.querySelectorAll('#evento-itens-uso input[type=checkbox]').forEach(function(c){ c.checked = false; });
     }
   }
@@ -20413,7 +20415,7 @@ async function rolarDadoEvento(){
   }
   // os dados vindos de itens ficam no fim do lote; o do bônus de Criador vem logo antes deles
   if(bonusCriador && rolagens.length > itensUsados.length + 1) rolagens[rolagens.length-1-itensUsados.length].extra = true;   // aparece como "(extra)"
-  itensUsados.forEach(function(n,k){ rolagens[rolagens.length-itensUsados.length+k].extra = n; });                     // aparece como "(extra · Camping Gear)"
+  itensUsados.forEach(function(n,k){ if(rolagens[k]) rolagens[k].fonte = n; });                                          // aparece como "(Camping Gear)"
   const itensGanhos = rolagens.map(r=>r.item).filter(Boolean);
   const soma = rolagens.reduce((s,r)=>s+r.resultado,0);
 
@@ -20751,7 +20753,7 @@ function renderHistoricoEvento(){
           </div>
           <span style="display:flex;align-items:center;gap:8px"><span style="font-size:11px;color:var(--muted)">${e.hora||''} · ${e.data||''}</span>${_btnExtraRoll(e)}${_btnDelRoll(e)}${_btnShareRoll(e)}</span>
         </div>
-        ${_dadoCardBodyHtml({personagem:e.personagem, lados:max, motivo:e.motivo, resultado:r.resultado, item:r.item, raridade:r.raridade, sabor:r.sabor, subDe:r.subDe, temPool:true})}
+        ${_dadoCardBodyHtml({personagem:e.personagem, lados:max, motivo:e.motivo, resultado:r.resultado, item:r.item, raridade:r.raridade, sabor:r.sabor, subDe:r.subDe, fonte:r.fonte, lista:r.lista, temPool:true})}
       </div>`;
       }
       return `<div class="hist-entry">
@@ -20766,7 +20768,7 @@ function renderHistoricoEvento(){
         <div class="loot-items-grid" style="padding:0 14px 10px">
           ${lote.map(function(r, _i){
             const _bx = _btnDelBerry(e, _i);
-            if(r.item){ const _an = !!r.anulada; const _h = _lootCardHtml(r.item, String(r.resultado), r.raridade, _an?'anulada':(r.extra?(r.extra===true?'extra':'extra · '+r.extra+(r.lista?' '+r.lista:'')):(r.bonus3?'berry extra':null)), _an, r.sabor, !!r.bonus3 && !_an); return _bx ? _h.replace(/<\/div>$/, _bx+'</div>') : _h; }
+            if(r.item){ const _an = !!r.anulada; const _h = _lootCardHtml(r.item, String(r.resultado), r.raridade, _an?'anulada':(r.fonte?(r.fonte+(r.lista?' '+r.lista:'')):r.extra?(r.extra===true?'extra':'extra · '+r.extra+(r.lista?' '+r.lista:'')):(r.bonus3?'berry extra':null)), _an, r.sabor, !!r.bonus3 && !_an); return _bx ? _h.replace(/<\/div>$/, _bx+'</div>') : _h; }
             return '<div class="loot-item-card"><span class="loot-dice-badge" style="background:#9aa5b1">'+r.resultado+'</span><span class="loot-item-name" style="color:var(--muted);font-style:italic">Nada</span>'+_bx+'</div>';
           }).join('')}
         </div>
