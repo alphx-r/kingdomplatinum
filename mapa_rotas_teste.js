@@ -89,7 +89,13 @@
     neve:     { label: 'Neve',               cor: '#7fb3d5', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.8 } },
     pantano:  { label: 'Pântano',            cor: '#556b2f', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.7 } },
     floresta: { label: 'Floresta densa',     cor: '#2e7d32', mult: { pe: 0.7, acrobike: 0.5, machbike: null, montaria: 0.7 } },
-    agua:     { label: 'Marítimo (balsa)',   cor: '#1e88e5', fixo: { vel: 25, label: 'Balsa', ico: '⛴️' } },
+    deserto:  { label: 'Deserto / areia',    cor: '#e0b060', mult: { pe: 0.6, acrobike: 0.4, machbike: 0.5,  montaria: 0.7 } },
+    campo:    { label: 'Planície / campo',   cor: '#9ccc65', mult: { pe: 1,   acrobike: 0.85, machbike: 0.9, montaria: 1.1 } },
+    praia:    { label: 'Praia / litoral',    cor: '#f2d98c', mult: { pe: 0.8, acrobike: 0.6, machbike: 0.6,  montaria: 0.8 } },
+    metropole:{ label: 'Metrópole (trânsito)', cor: '#8e9aaf', mult: { pe: 0.9, acrobike: 0.8, machbike: 0.7, montaria: 0.6 } },
+    cidade:   { label: 'Cidade / vila',      cor: '#c08457', mult: { pe: 1,   acrobike: 0.9, machbike: 0.85, montaria: 0.9 } },
+    vulcanico:{ label: 'Vulcânico / rochoso', cor: '#b23a2a', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.6 } },
+    agua:     { label: 'Água (mar, oceano, lago)', cor: '#1e88e5', fixo: { vel: 25, label: 'Balsa', ico: '⛴️' } },
   };
   const camDe = k => RT_CAMINHOS[k] || RT_CAMINHOS.estrada;
   const CAM_VOO = { label: 'Voo', cor: '#e8a020' };
@@ -111,6 +117,9 @@
     return op.sort((a, b) => b.vel - a.vel)[0];
   }
   const MODO_AGUA_TXT = { surf: 'Surf', mergulho: 'Dive', balsa: 'Balsa' };
+  // pedaço de água pintada (mar/lago) dentro de um trecho de terra: Surf, Dive ou balsa, sem depender dos requisitos do trecho
+  const T_AGUA_LIVRE = { requisito: [] };
+  const modoPeca = (x, t) => modoAgua(x && x.aguaAuto ? T_AGUA_LIVRE : t);
   const RT_HORAS_DIA = 8;      // horas de deslocamento por dia de viagem (para o "≈ N dias")
   const RT_MAX_OPCOES = 4;     // opções possíveis mostradas
   const RT_MAX_BLOQ = 3;       // opções indisponíveis mostradas
@@ -356,7 +365,7 @@
         const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
         const ult = out[out.length - 1];
         if (ult && ult.terr === terr && ult.caminho === caminho) { ult.b = p1; ult.px += len; ult.pts.push(p1); }
-        else out.push({ a: p0, b: p1, px: len, terr, caminho, pts: [p0, p1] });
+        else out.push({ a: p0, b: p1, px: len, terr, caminho, pts: [p0, p1], aguaAuto: !agua && caminho === 'agua' });
       }
     }
     out.forEach(x => { x.km = x.px * RT.km_por_px * (fator || 1); });
@@ -375,7 +384,7 @@
   function velPeca(x, tr, t) {
     if (x.voo) return tr.vel;
     const cam = camDe(x.caminho);
-    if (cam.fixo) return x.caminho === 'agua' ? modoAgua(t).vel : cam.fixo.vel;
+    if (cam.fixo) return x.caminho === 'agua' ? modoPeca(x, t).vel : cam.fixo.vel;
     const m = cam.mult[tr.base || tr.id];
     let v = m == null ? null : tr.vel * m;
     // Pokémon de escalada leva o grupo montanha acima (qualquer que seja o transporte em terra)
@@ -562,7 +571,7 @@
     if (temTerr(orig)) { for (let i = 0; i < fim; i++) if (pecas[i].terr === orig) kOrig = i; ini = kOrig + 1; }
     const cont = pecas.slice(ini, fim);
     let km = 0, horas = 0;
-    cont.forEach(x => { const t = passos[x.passo] && passos[x.passo].trecho, v = velPeca(x, trDe(x.tr), t); if (x.caminho === 'agua' && !x.voo) x.modo = modoAgua(t).m; x.vel = v; x.horas = v ? x.km / v : 0; km += x.km; horas += x.horas; });
+    cont.forEach(x => { const t = passos[x.passo] && passos[x.passo].trecho, v = velPeca(x, trDe(x.tr), t); if (x.caminho === 'agua' && !x.voo) x.modo = modoPeca(x, t).m; x.vel = v; x.horas = v ? x.km / v : 0; km += x.km; horas += x.horas; });
     // clima do dia da partida em cada pedaço: deixa mais lento ou fecha (Fly/Surf/balsa/terra)
     const cl = climaNaRota(cont, passos);
     horas += cl.extraH;
@@ -1652,8 +1661,8 @@
     const ac = [];
     if (at && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(fx)}')">Interromper viagem${v.grupo ? ' (grupo todo)' : ''}</button>`);
     if (ag && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(fx)}')">Cancelar partida</button>`);
-    if (!at && !ag && staff) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.enviarAdm('${esc(fx)}')">${ic('rota', 13)}Enviar em viagem</button>`, `<button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(fx)}')">${ic('pin', 13)}Mover</button>`);
-    if (staff) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.removerAdm('${esc(fx)}')" title="Tira do mapa (só administração)">Remover do mapa</button>`);
+    if (!at && !ag && staff) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.enviarAdm('${esc(fx)}')" title="Enviar em viagem">${ic('rota', 13)}Enviar</button>`, `<button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(fx)}')">${ic('pin', 13)}Mover</button>`);
+    if (staff) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.removerAdm('${esc(fx)}')" title="Tira do mapa (só administração)">${ic('lixo', 13)}Remover</button>`);
     if (ac.length) h += `<div class="rt-vjc-acoes">${ac.join('')}${staff && !pode ? '' : ''}</div>`;
     if (at && !pode) h += '<div class="rt-vjc-nota">Só o próprio player ou a administração podem interromper.</div>';
     if (!at && !ag && staff) h += '<div class="rt-vjc-nota">Ações da administração.</div>';
@@ -2152,7 +2161,7 @@
       ${sec('terrenos', 'Terrenos pintados', (RT.terrenos || []).length, `
         <div class="rt-dica">Áreas de terreno por cima de qualquer território (ex.: a parte nevada da Rota 4). O pedaço do trecho que passa por cima usa este terreno; se duas áreas se sobrepõem, vale a pintada por último.</div>
         <div class="rt-dica">Bloqueio de voo: marque ✈︎ numa área (ex.: picos altos demais) para que ninguém sobrevoe nem pouse ali; o Fly e o Flying Táxi contornam pela borda. “Só bloqueio de voo” não muda o chão.</div>
-        <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).filter(k => k !== 'agua').map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}<option value="_voo"${rtPatCam === '_voo' ? ' selected' : ''}>Só bloqueio de voo (não muda o chão)</option></select>
+        <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}<option value="_voo"${rtPatCam === '_voo' ? ' selected' : ''}>Só bloqueio de voo (não muda o chão)</option></select>
           <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'pat'})">${ic('mais', 15)}Pintar área</button></div>
         ${(RT.terrenos || []).length ? `<ul class="rt-lista">${RT.terrenos.map(p => { const sv = p.caminho === '_voo', c = sv ? { label: 'Bloqueio de voo', cor: '#dc2626' } : camDe(p.caminho), bv = sv || p.bloqueia_voo, ed = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id; return `<li${ed ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${c.cor}"></span><div class="rt-li-txt"><b>${esc(p.nome || c.label)}</b><small>${p.nome ? esc(c.label) + ' · ' : ''}${p.pts.length} vértices${bv ? ' · <span class="rt-vermelho">bloqueia voo</span>' : ''}${ed ? ' · ajustando' : ''}</small></div>
           <button class="rt-ib" onclick="RTRotas.nomeTerreno('${esc(p.id)}')" title="Dar nome (aparece para a administração no desvio)">${ic('ajustes', 14)}</button>
@@ -2176,7 +2185,7 @@
     const t = RT.territorios[id], tem = temTerr(id), ed = rtVert && rtVert.tipo === 'terr' && rtVert.id === id;
     return `<div class="rt-terform">
       ${tem ? `<label class="rt-lbl">Terreno padrão do território</label>
-        <select onchange="RTRotas.setTerCam('${esc(id)}',this.value)"><option value="">— usar o tipo de cada trecho —</option>${Object.keys(RT_CAMINHOS).filter(k => k !== 'agua').map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
+        <select onchange="RTRotas.setTerCam('${esc(id)}',this.value)"><option value="">— usar o tipo de cada trecho —</option>${Object.keys(RT_CAMINHOS).map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
         <div class="rt-row rt-wrap">
           <button class="rt-btn${ed ? ' rt-btn-on' : ''}" onclick="RTRotas.editarVertices(${ed ? 'null' : `{tipo:'terr',id:'${esc(id)}'}`})">${ic(ed ? 'alvo' : 'lapis', 14)}${ed ? 'Concluir ajuste' : 'Ajustar vértices'}</button>
           <button class="rt-btn" onclick="RTRotas.desenharPoli({tipo:'terr',id:'${esc(id)}'})">Redesenhar</button>
@@ -3058,13 +3067,75 @@
   }
 
 
+  // ── Card ao passar o mouse num pin de local: fotos da ficha (passando sozinhas), nome e clima ──
+  // Clima só para a administração ou quando um personagem do próprio player está no lugar
+  // (a visão do clima de qualquer lugar continua exclusiva do Weather Cast).
+  function fotosLocal(id) {
+    const F = typeof _mapaFichas !== 'undefined' ? (_mapaFichas[id] || {}) : {};
+    const l = [F.imagem].concat((F.galeria || '').split(/[\n,]/)).map(s => (s || '').trim()).filter(Boolean);
+    return [...new Set(l)];
+  }
+  function meuAqui(id) {
+    const L = loc(id); if (!L) return false;
+    const P = px([L.x, L.y]);
+    return VJ.viagens.some(v => {
+      if (!ehMeu(v) || ultimaDe(v.ficha) !== v) return false;
+      const e = estadoEm(v, agora()); if (!e || !e.q) return false;
+      return terrEm(e.q) === id || Math.hypot(e.q[0] - P[0], e.q[1] - P[1]) < 25;
+    });
+  }
+  let cardPin = null;
+  function fecharCardPin() { if (!cardPin) return; clearInterval(cardPin.timer); cardPin.el.remove(); cardPin = null; }
+  function abrirCardPin(pin) {
+    const id = pin.dataset.id, L = loc(id); if (!L) return;
+    if (cardPin && cardPin.id === id) return;
+    fecharCardPin();
+    const fotos = fotosLocal(id), F = typeof _mapaFichas !== 'undefined' ? (_mapaFichas[id] || {}) : {};
+    const verClima = staffOk() || meuAqui(id);
+    const c = verClima ? climaResumo([L.x, L.y], new Date(agora()), refDe(id)) : null;
+    const T = temTerr(id) ? RT.territorios[id] : null;
+    const el = document.createElement('div');
+    el.className = 'rt-pincard';
+    el.innerHTML = (fotos.length ? `<div class="rt-pincard-fotos">${fotos.map((f, i) => `<img src="${esc(f)}" alt=""${i ? '' : ' class="on"'} onerror="this.remove()">`).join('')}${fotos.length > 1 ? `<div class="rt-pincard-dots">${fotos.map((f, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : ''}</div>` : '')
+      + `<div class="rt-pincard-txt"><b>${esc(L.nome || nomeDe(id))}</b>${F.resumo ? `<small>${esc(String(F.resumo).slice(0, 90))}${String(F.resumo).length > 90 ? '…' : ''}</small>` : ''}`
+      + (T && T.caminho ? `<span class="rt-pincard-ter"><span class="rt-dot" style="background:${camDe(T.caminho).cor}"></span>${esc(camDe(T.caminho).label)}</span>` : '')
+      + (c ? `<div class="rt-pincard-clima"><span>${COND_ICO[c.cond.icon] || '🌡️'}</span><b>${fmtT(c.temp)}</b><small>${esc(c.cond.nome)}${c.ev ? ' · ⚠️ ' + esc(nomeEvento(c.ev)) : ''}</small></div>`
+        : verClima ? '' : '<div class="rt-pincard-clima nada"><small>Clima no Weather Cast</small></div>')
+      + '<em>Clique para abrir</em></div>';
+    document.body.appendChild(el);
+    const r = pin.getBoundingClientRect(), w = el.offsetWidth, hh = el.offsetHeight;
+    let x = r.left + r.width / 2 - w / 2, y = r.top - hh - 10;
+    if (y < 8) y = r.bottom + 10;
+    x = Math.max(8, Math.min(innerWidth - w - 8, x));
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    cardPin = { id, el, i: 0, timer: null };
+    if (fotos.length > 1) cardPin.timer = setInterval(() => {
+      const imgs = el.querySelectorAll('.rt-pincard-fotos img'), ds = el.querySelectorAll('.rt-pincard-dots i'); if (!imgs.length) return;
+      cardPin.i = (cardPin.i + 1) % imgs.length;
+      imgs.forEach((im, k) => im.classList.toggle('on', k === cardPin.i)); ds.forEach((d, k) => d.classList.toggle('on', k === cardPin.i));
+    }, 2200);
+  }
+  function iniciarCardPins() {
+    if (!window.matchMedia || !matchMedia('(hover: hover)').matches) return; // celular: só o clique
+    document.addEventListener('mouseover', e => {
+      const pin = e.target.closest && e.target.closest('.mapa-pin');
+      if (!pin || pin.classList.contains('draggable') || rtDraw || rtArea) return;
+      abrirCardPin(pin);
+    });
+    document.addEventListener('mouseout', e => {
+      const pin = e.target.closest && e.target.closest('.mapa-pin');
+      if (pin && !(e.relatedTarget && pin.contains(e.relatedTarget))) fecharCardPin();
+    });
+    document.addEventListener('click', e => { if (e.target.closest && e.target.closest('.mapa-pin')) fecharCardPin(); }, true);
+    document.addEventListener('wheel', fecharCardPin, { passive: true });
+  }
   // ── Modal do trecho ───────────────────────────────────────────────────────
   function editarTrecho(id, novo) {
     const t = RT.trechos.find(x => x.id === id); if (!t) return;
     const m = $('rtModal');
     const ps = pecasTrecho(t).filter(x => x.km >= 0.05);
     const composicao = ps.length > 1 || (ps[0] && (ps[0].terr || ps[0].caminho !== t.caminho))
-      ? `<div class="rt-dica"><b>Composição pelo mapa:</b> ${ps.map(x => `<span class="rt-cam" style="background:${camDe(x.caminho).cor}">${esc(camDe(x.caminho).label)}</span> ${fmtKm(x.km)}${x.terr ? ' em ' + esc(nomeDe(x.terr)) : ''}`).join(' · ')}</div>` : '';
+      ? `<div class="rt-dica rt-comp"><b>Composição pelo mapa</b><ul>${ps.map(x => `<li><span class="rt-dot" style="background:${camDe(x.caminho).cor}"></span><span>${esc(camDe(x.caminho).label)}${x.aguaAuto ? ' <small>(Surf, Dive ou balsa)</small>' : ''}${x.terr ? ' <small>em ' + esc(nomeDe(x.terr)) + '</small>' : ''}</span><b>${fmtKm(x.km)}</b></li>`).join('')}</ul></div>` : '';
     m.innerHTML = `<div class="rt-modal">
       <div class="rt-head"><div class="rt-tit">${novo ? 'Novo trecho' : 'Trecho'}<small class="rt-min-so">${esc(nomeTrecho(t))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
       <div class="rt-body">
@@ -3081,7 +3152,7 @@
         </div>
         <label class="rt-lbl">Requisitos <small>(basta o grupo ter um; nenhum marcado = livre)</small></label>
         <div class="rt-reqs-ed" id="rtMdReq">${RT_REQ_TRECHO.map(q => `<label class="rt-ev-at${reqsT(t).includes(q) ? ' on' : ''}"><input type="checkbox" value="${esc(q)}" ${reqsT(t).includes(q) ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on',this.checked)"><span>${esc(q === 'Balsa' ? 'Balsa (passagem)' : q)}</span></label>`).join('')}</div>
-        <div class="rt-dica">No mar: com nenhum marcado, vale Surf, Dive ou balsa (o mais rápido que o grupo tiver). Marcando, só valem os marcados.</div>
+        <div class="rt-dica">Trecho do tipo Água: com nenhum marcado, vale Surf, Dive ou balsa (o mais rápido que o grupo tiver); marcando, só valem os marcados. Em trechos de terra, a parte que passa por água pintada no mapa (mar, lago) vira travessia automaticamente, com Surf, Dive ou balsa.</div>
         <label class="rt-check"><input type="checkbox" id="rtMdMao" ${t.mao_unica ? 'checked' : ''} onchange="document.getElementById('rtMdSeta').textContent=this.checked?'→':'↔'"> Mão única (só de ${esc(nomeDe(t.a))} para ${esc(nomeDe(t.b))})</label>
         <label class="rt-lbl">Km manual <small>(vazio ou 0 = usar o traçado)</small></label>
         <input id="rtMdKm" type="number" step="0.1" min="0" value="${t.km_manual > 0 ? t.km_manual : ''}" placeholder="${fmtKm(kmMedido(t))}">
@@ -3364,7 +3435,7 @@
     box.id = 'rtPopupBox';
     box.className = 'mapa-ficha-section';
     box.innerHTML = `<button class="rt-area-btn" onclick="RTRotas.entrarArea('${esc(id)}')">${ic('lupa', 16)}<span><b>Ver área</b><small>${n ? n + ' mini-local(is)' : 'mini-locais e detalhes do lugar'}</small></span>${ic('seta', 16)}</button>
-      ${ter || g ? `<div class="rt-pop-tags">${ter ? `<span>Território${ter.caminho ? ' · ' + esc(camDe(ter.caminho).label) : ''}</span>` : ''}${g ? `<span>${resumoRegra(g)}</span>` : ''}</div>` : ''}
+      ${(ter && ter.caminho) || g ? `<div class="rt-pop-info">${ter && ter.caminho ? `<div><span class="rt-dot" style="background:${camDe(ter.caminho).cor}"></span><small>Terreno</small><b>${esc(camDe(ter.caminho).label)}</b></div>` : ''}${g ? `<div><span class="rt-dot" style="background:#7c3aed"></span><small>Acesso</small><b>${resumoRegra(g)}</b></div>` : ''}</div>` : ''}
       ${viz.length ? `<div class="rt-pop-tit">Conexões</div><ul class="rt-pop-lista">${viz.join('')}</ul>` : ''}`;
     ancora.parentElement.insertBefore(box, ancora);
   }
@@ -3446,6 +3517,7 @@
       const g = e.target.closest && e.target.closest('.rt-trecho.rt-clicavel');
       if (g && !moveu) editarTrecho(g.dataset.id);
     });
+    iniciarCardPins();
     wrap.addEventListener('mousemove', e => {
       if (!rtDraw || (rtDraw.modo === 'trecho' && !rtDraw.a)) return;
       const noMapa = e.target.closest && e.target.closest('#mapaCanvas');
