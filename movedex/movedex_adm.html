@@ -369,6 +369,12 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
 .badge-pt{background:#e8f0fb;color:var(--brand-mid)}
 .badge-pend{background:#f5f5f5;color:var(--muted)}
 .badge-appr{background:var(--green-light);color:var(--green-dark)}
+.badge-adap{background:var(--accent-light,#fdf3dc);color:#9a5b00}
+.badge-rpg{background:var(--purple-light);color:var(--purple)}
+.badge-jogo{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px var(--border)}
+.alt-row{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1.5px solid var(--border);border-radius:8px;background:var(--surface2);cursor:pointer;font-size:12.5px;color:var(--text)}
+.alt-row input{margin-top:2px;width:16px;height:16px;accent-color:var(--accent-dark,#c98510);flex:none}
+.alt-row small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
 .chev{color:var(--muted);font-size:11px;transition:transform .2s;flex-shrink:0}
 .entry-del{background:none;border:1.5px solid transparent;color:var(--muted);cursor:pointer;width:28px;height:28px;border-radius:7px;font-size:13px;line-height:1;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all .15s;padding:0}
 .entry-del:hover{background:var(--red-light);border-color:#f0c0c0;color:var(--red)}
@@ -958,6 +964,9 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
       <button class="fbtn on" id="mv-f-all" onclick="setMvFilter('all')">Todos</button>
       <button class="fbtn" id="mv-f-pend" onclick="setMvFilter('pend')">Pendentes</button>
       <button class="fbtn" id="mv-f-appr" onclick="setMvFilter('appr')">Aprovados</button>
+      <button class="fbtn" id="mv-t-jogo" onclick="setMvTipo('jogo')" title="Só os moves iguais ao jogo (sem Adaptado nem Original)">Do jogo</button>
+      <button class="fbtn" id="mv-t-adap" onclick="setMvTipo('adap')" title="Só os moves que existem no jogo mas foram adaptados pelo RPG">Adaptados</button>
+      <button class="fbtn" id="mv-t-orig" onclick="setMvTipo('orig')" title="Só os moves originais: exclusivos do RPG, não existem no jogo">Originais</button>
       <span style="font-size:10px;color:var(--muted);margin-left:4px;font-family:var(--font-title);letter-spacing:.3px">A→Z</span>
       <button class="btn btn-outline btn-sm" onclick="importMovesFromPokeapi()" title="Busca todos os movimentos na PokeAPI e adiciona à lista (sem sobrescrever traduções já feitas). Fica pendente até commitar o moves.json" style="margin-left:auto">📥 Importar da PokeAPI</button>
       <button class="btn btn-outline btn-sm" id="mv-tmsync-btn" onclick="syncTmsFromItems()" title="Lê os itens TM do items.json e marca/renumera is_tm / tm_number dos moves, sem desmarcar nenhum (pendente até commitar; usa o nome do item: TM001: Take Down)">🔄 Sincronizar TMs (items.json)</button>
@@ -1032,6 +1041,8 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
         <div class="field-lbl pt" style="margin-bottom:4px">Descrição</div>
         <textarea class="field-pt" id="nmv-desc" rows="5" placeholder="Descrição do efeito…" style="width:100%"></textarea>
       </div>
+      <label class="alt-row" style="margin-bottom:8px"><input type="checkbox" id="nmv-adaptada" onchange="if(this.checked)document.getElementById('nmv-original').checked=false"><span>Move adaptado<small>Existe no jogo, mas o RPG mudou o efeito.</small></span></label>
+      <label class="alt-row" style="margin-bottom:12px"><input type="checkbox" id="nmv-original" checked onchange="if(this.checked)document.getElementById('nmv-adaptada').checked=false"><span>Move original (exclusivo do RPG)<small>Não existe no jogo, foi criado pelo RPG. Nenhum marcado = igual ao jogo.</small></span></label>
       <div class="modal-foot" style="padding:0;margin-top:8px">
         <button class="btn btn-cancel" onclick="closeModal('new-move-modal')">Cancelar</button>
         <button class="btn btn-warning" onclick="saveNewMove(false)">💾 Adicionar como rascunho</button>
@@ -1437,6 +1448,15 @@ function setMvFilter(f) {
   ['all','pend','appr'].forEach(x => document.getElementById('mv-f-' + x)?.classList.toggle('on', x === f));
   applyMvFilter();
 }
+// Tipo do move: 'orig' = original (exclusivo do RPG) · 'adap' = adaptado (existe no jogo, RPG mudou) · 'jogo' = igual ao jogo.
+let mvTipo = 'all';   // all | jogo | adap | orig  (clicar de novo no botão ativo limpa o filtro)
+function mvTipoDe(db) { db = db || {}; return db.original ? 'orig' : db.adaptada ? 'adap' : 'jogo'; }
+const MV_TIPO_BADGE = { jogo: ['Do jogo', 'badge-jogo'], adap: ['Adaptado', 'badge-adap'], orig: ['Original', 'badge-rpg'] };
+function setMvTipo(t) {
+  mvTipo = mvTipo === t ? 'all' : t;
+  ['jogo', 'adap', 'orig'].forEach(k => document.getElementById('mv-t-' + k)?.classList.toggle('on', mvTipo === k));
+  applyMvFilter();
+}
 function filterMv() { applyMvFilter(); }
 function applyMvFilter() {
   const q = document.getElementById('mv-search').value.toLowerCase();
@@ -1445,7 +1465,8 @@ function applyMvFilter() {
     const db = S.mv.dbMap[item.name] || {};
     const appr = !!db.approved;
     const fOk = mvFilter === 'all' || (mvFilter === 'appr' && appr) || (mvFilter === 'pend' && !appr);
-    return nm && fOk;
+    const tOk = mvTipo === 'all' || mvTipoDe(db) === mvTipo;
+    return nm && fOk && tOk;
   });
   renderMvList();
 }
@@ -1479,6 +1500,7 @@ function renderMvList() {
         ${catClass?`<span class="badge cat-pill ${catClass}">${catLabel}</span>`:''}
         ${db.contest_style?`<span class="badge" style="background:#eee;color:#555">${cap(db.contest_style)}</span>`:''}
         <span class="badge mv-status ${appr?'badge-appr':hasDesc?'badge-pt':'badge-pend'}">${appr?'✓ Aprovado':hasDesc?'Rascunho':'Pendente'}</span>
+        <span class="badge ${MV_TIPO_BADGE[mvTipoDe(db)][1]}" id="mv-tipo-${item.name}">${MV_TIPO_BADGE[mvTipoDe(db)][0]}</span>
         <button type="button" class="entry-del" title="Excluir este movimento" aria-label="Excluir ${kpAttr(cap(item.name))}" onclick="event.stopPropagation();deleteMove('${item.name}')">🗑️</button>
         <span class="chev">▼</span>
       </div>
@@ -1491,6 +1513,9 @@ function renderMvList() {
             <div style="font-size:10.5px;color:var(--muted);margin-top:4px">Ao salvar, espaços viram hífen (ex.: “Take Down” → take-down). Pokémon que já têm este move no moveset continuam com o nome antigo.</div>
           </div>
         </div>
+
+        <label class="alt-row" style="margin-bottom:8px"><input type="checkbox" id="mv-adap-${item.name}" ${mvTipoDe(db)==='adap'?'checked':''} onchange="if(this.checked)document.getElementById('mv-orig-${item.name}').checked=false"><span>Move adaptado<small>Existe no jogo, mas o RPG mudou o efeito.</small></span></label>
+        <label class="alt-row" style="margin-bottom:12px"><input type="checkbox" id="mv-orig-${item.name}" ${mvTipoDe(db)==='orig'?'checked':''} onchange="if(this.checked)document.getElementById('mv-adap-${item.name}').checked=false"><span>Move original (exclusivo do RPG)<small>Não existe no jogo, foi criado pelo RPG. Nenhum marcado = igual ao jogo. Vale ao salvar.</small></span></label>
 
         <div class="mv-section-lbl">⚙️ Atributos</div>
         <div class="mv-meta-grid">
@@ -1580,6 +1605,11 @@ async function saveMv(name, approve) {
   const tmNumRaw = document.getElementById(`mv-tmnum-${name}`)?.value;
   const tm_number = is_tm && tmNumRaw !== '' && tmNumRaw !== undefined ? parseInt(tmNumRaw) : null;
   if (is_tm && !tm_number) { toast('Informe o número da TM.', 'err'); return; }
+  const adapEl = document.getElementById(`mv-adap-${name}`), origEl = document.getElementById(`mv-orig-${name}`);
+  const tipoAtual = mvTipoDe(S.mv.dbMap[name]);
+  const orig = origEl ? origEl.checked : tipoAtual === 'orig';
+  const adap = !orig && (adapEl ? adapEl.checked : tipoAtual === 'adap');
+  const tipo = orig ? 'orig' : adap ? 'adap' : 'jogo';
   // nome editável: se mudou, a chave do move muda (some o antigo, entra o novo)
   let newName = name;
   const nmEl = document.getElementById(`mv-name-${name}`);
@@ -1595,7 +1625,7 @@ async function saveMv(name, approve) {
       mvDelete(name);
       S.mv.dbMap[newName] = prev;
     }
-    const row = { name: newName, descricao: desc, type, type2, damage_class, power, accuracy, contest_style, is_tm, tm_number, approved: approve, updated_at: new Date().toISOString() };
+    const row = { name: newName, descricao: desc, type, type2, damage_class, power, accuracy, contest_style, is_tm, tm_number, approved: approve, updated_at: new Date().toISOString(), adaptada: adap ? true : undefined, original: orig ? true : undefined };   // só grava a chave do tipo marcado
     await mvUpsert(row);
         item.type = type; item.type2 = type2; item.damage_class = damage_class; item.power = power; item.accuracy = accuracy;
     if (newName !== name) {   // chave nova: redesenha a lista e mantém o card aberto
@@ -1616,6 +1646,8 @@ async function saveMv(name, approve) {
       entry.classList.toggle('has-pt', !!desc);
       const badge = entry.querySelector('.mv-status');
       if (badge) { badge.textContent = approve ? '✓ Aprovado' : (desc ? 'Rascunho' : 'Pendente'); badge.className = 'badge mv-status ' + (approve ? 'badge-appr' : (desc ? 'badge-pt' : 'badge-pend')); }
+      const tb = document.getElementById('mv-tipo-' + name);
+      if (tb) { tb.textContent = MV_TIPO_BADGE[tipo][0]; tb.className = 'badge ' + MV_TIPO_BADGE[tipo][1]; }
       let tmBadge = entry.querySelector('.tm-pill');
       if (is_tm && tm_number) {
         const label = 'TM' + String(tm_number).padStart(3, '0');
@@ -1630,6 +1662,7 @@ async function saveMv(name, approve) {
         }
       } else if (tmBadge) { tmBadge.remove(); }
     }
+    if (mvTipo !== 'all' && mvTipo !== tipo) applyMvFilter();   // saiu do filtro ativo
     updateMvStats();
     toast(approve ? '✓ Aprovado — falta commitar o moves.json' : '💾 Rascunho salvo — falta commitar o moves.json', 'ok');
   } catch (e) { toast('Erro: ' + e.message, 'err'); }
@@ -1831,8 +1864,12 @@ async function backupMovesNow() {
     if (!r.ok) { kpCommitAuthFail(r); if (puxou) mvRebuildList(); throw new Error(result.error || `Erro ${r.status} ao commitar`); }
     kpCtSave(result);   // guarda o crachá (não pede a senha de novo por 30 dias)
     // 4) CONFERE no GitHub: relê o moves.json e confirma que todos os moves enviados estão lá
-    let faltam = null;
-    try { const chk = await mvFetchRemote(); const tem = new Set(chk.map(x => x.name)); faltam = res.rows.filter(x => !tem.has(x.name)).map(x => x.name); } catch (e) { faltam = null; }
+    let faltam = null, marcFalta = 0;
+    try {
+      const chk = await mvFetchRemote(); const tem = new Set(chk.map(x => x.name)); faltam = res.rows.filter(x => !tem.has(x.name)).map(x => x.name);
+      const marc = x => x.adaptada || x.original;
+      marcFalta = Math.max(0, res.rows.filter(marc).length - chk.filter(marc).length);   // marcações Adaptado/Original que não chegaram ao GitHub
+    } catch (e) { faltam = null; }
     if (faltam && faltam.length) {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(res.rows, null, 2)], { type: 'application/json' }));
@@ -1841,7 +1878,7 @@ async function backupMovesNow() {
     }
     mvSetBase(JSON.parse(JSON.stringify(res.rows)));   // o que foi commitado vira a nova base
     if (puxou) mvRebuildList();
-    toast(`✅ moves.json commitado e conferido no GitHub (${res.rows.length} moves)${puxou ? ` · ${puxou} vieram de outros admins` : ''}.`, 'ok');
+    toast(`✅ moves.json commitado e conferido no GitHub (${res.rows.length} moves)${puxou ? ` · ${puxou} vieram de outros admins` : ''}.${marcFalta ? ` ⚠️ ${marcFalta} marcação(ões) Adaptado/Original não aparecem no GitHub — espere alguns segundos e use 🔄 Sincronizar.` : ''}`, marcFalta ? 'err' : 'ok');
     try { chgRefresh(); } catch (e) {}
     // moves marcados como TM que ainda não têm item no items.json → oferece criar os itens
     try { await tmCriarItensFaltantes(res.rows, auth); } catch (e) { await kpDialog({ titulo: 'Moves commitados, mas os itens de TM falharam', texto: e.message, ok: 'Entendi', cancelar: null }); }
@@ -1970,6 +2007,12 @@ async function saveNewMove(approve = true) {
   if (!name) { toast('Nome é obrigatório.', 'err'); return; }
   try {
     const row = { name, descricao: desc, type, type2, damage_class, power, accuracy, contest_style: contest_style||null, approved: !!approve, updated_at: new Date().toISOString() };
+    if (!S.mv.dbMap[name]) {   // move novo: usa as caixas do formulário (se já existia, mantém o tipo que ele tem)
+      const nOrig = !!document.getElementById('nmv-original')?.checked;
+      const nAdap = !nOrig && !!document.getElementById('nmv-adaptada')?.checked;
+      row.original = nOrig ? true : undefined;
+      row.adaptada = nAdap ? true : undefined;
+    }
     await mvUpsert(row);
         if (!S.mv.all.find(m => m.name === name)) {
       S.mv.all.push({ name, type, type2, damage_class, power, accuracy, contest_style });
@@ -1982,6 +2025,8 @@ async function saveNewMove(approve = true) {
     document.getElementById('nmv-type2').value = '';
     document.getElementById('nmv-cat').value = '';
     document.getElementById('nmv-style').value = '';
+    const nadap = document.getElementById('nmv-adaptada'); if (nadap) nadap.checked = false;
+    const norig = document.getElementById('nmv-original'); if (norig) norig.checked = true;
     toast(`Move "${name}" adicionado${approve ? ' e aprovado' : ' como rascunho'} — falta commitar o moves.json.`, 'ok');
   } catch (e) { toast('Erro ao salvar: ' + e.message, 'err'); }
 }
@@ -2139,11 +2184,11 @@ function chgSoon() { clearTimeout(CHG.timer); CHG.timer = setTimeout(chgRefresh,
 
 /* ── Adaptador do MoveDex: compara o estado atual com o moves.json commitado no GitHub ── */
 const MVB = { base: null };
-const MV_FIELDS = [['descricao', 'Descrição'], ['type', 'Tipo'], ['type2', 'Tipo 2'], ['damage_class', 'Categoria'], ['power', 'Poder'], ['accuracy', 'Precisão'], ['contest_style', 'Contest style'], ['approved', 'Aprovado'], ['is_tm', 'É TM'], ['tm_number', 'Número da TM']];
+const MV_FIELDS = [['descricao', 'Descrição'], ['type', 'Tipo'], ['type2', 'Tipo 2'], ['damage_class', 'Categoria'], ['power', 'Poder'], ['accuracy', 'Precisão'], ['contest_style', 'Contest style'], ['approved', 'Aprovado'], ['is_tm', 'É TM'], ['tm_number', 'Número da TM'], ['adaptada', 'Adaptado'], ['original', 'Original (exclusivo do RPG)']];
 function mvPayload() {   // linhas completas (com campos extras), ordenadas por nome
   return Object.values(S.mv.dbMap).map(mvStrip).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
-function mvNorm(k, v) { if (k === 'approved' || k === 'is_tm') return !!v; return (v === undefined || v === '') ? null : v; }
+function mvNorm(k, v) { if (k === 'approved' || k === 'is_tm' || k === 'adaptada' || k === 'original') return !!v; return (v === undefined || v === '') ? null : v; }
 function mvSetBase(rows) { const m = {}; (rows || []).forEach(r => { if (r && r.name) m[r.name] = r; }); MVB.base = m; }
 window.CHG_ADAPTER = {
   noun: 'move',
