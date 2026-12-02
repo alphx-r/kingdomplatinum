@@ -1137,7 +1137,18 @@ async function backupAbilitiesNow() {
     kpCtSave(result);   // guarda o crachá (não pede a senha de novo por 30 dias)
     abSetBase(JSON.parse(JSON.stringify(res.rows)));   // o que foi commitado vira a nova base
     if (puxou) abRebuildList();
-    toast(`✅ abilities.json commitado no GitHub (${res.rows.length} habilidades)${puxou ? ` · ${puxou} vieram de outros admins` : ''}.`, 'ok');
+    // confere ONDE o servidor gravou e se as marcações Adaptada/Original chegaram ao GitHub
+    let aviso = '';
+    try {
+      const enviadas = res.rows.filter(x => x.adaptada || x.original).length;
+      if (result.htmlUrl && !result.htmlUrl.includes('/' + AB_REPO + '/')) {
+        aviso = ` ⚠️ O servidor gravou em outro repositório (${result.htmlUrl}), mas o site lê de ${AB_REPO}. Confira a env JSON_NO_SITE na Vercel.`;
+      } else if (enviadas) {
+        const noGit = (await abFetchRemote()).filter(x => x.adaptada || x.original).length;
+        if (noGit < enviadas) aviso = ` ⚠️ Enviei ${enviadas} habilidade(s) marcada(s), mas o GitHub tem ${noGit}. Se acabou de commitar, espere alguns segundos e use 🔄 Sincronizar.`;
+      }
+    } catch (e) {}
+    toast(`✅ abilities.json commitado no GitHub (${res.rows.length} habilidades)${puxou ? ` · ${puxou} vieram de outros admins` : ''}.${aviso}`, aviso ? 'err' : 'ok');
     try { chgRefresh(); } catch (e) {}
   } catch (e) {
     toast('Erro ao commitar abilities.json: ' + e.message, 'err');
