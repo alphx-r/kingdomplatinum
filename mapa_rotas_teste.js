@@ -3463,6 +3463,7 @@
     const inv = () => {
       const sc = (typeof _mapaScale !== 'undefined' && _mapaScale) || 1;
       const s2 = svg(); if (s2) s2.style.setProperty('--rt-inv', (1 / sc).toFixed(4));
+      document.documentElement.style.setProperty('--pin-inv', (1 / sc).toFixed(4)); // pins de local com tamanho fixo na tela
       const d = labels();
       if ((sc >= RT_ZOOM_MINI) !== rtZoomMini) { rtZoomMini = sc >= RT_ZOOM_MINI; if (rtIniciado) setTimeout(rtRender, 0); }
       if (d) { d.style.setProperty('--sc', sc); d.style.setProperty('--px', (typeof _mapaPanX !== 'undefined' ? _mapaPanX : 0) + 'px'); d.style.setProperty('--py', (typeof _mapaPanY !== 'undefined' ? _mapaPanY : 0) + 'px'); }
