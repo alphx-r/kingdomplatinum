@@ -3478,6 +3478,8 @@
       if (!e.target.isConnected) return;
       const moveu = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6;
       const naImagem = e.target.closest('#mapaCanvas') && !e.target.closest('.mapa-pin,.rt-lab-mp');
+      // qualquer clique no mapa (fora do marcador e do próprio card) fecha o card do personagem/NPC/Pokémon
+      if (vjSel && !vjEnviar && !vjColocar && !moveu && e.target.closest('#mapaCanvas') && !e.target.closest('.rt-lab,.rt-vjc')) { vjSel = null; atualizarViajantes(); }
       if (vjEnviar) { if (naImagem && !moveu) enviarPara(pontoDoClique(e.clientX, e.clientY)); return; }
       if (vjColocar) { if (naImagem && !moveu) colocarNoClique(pontoDoClique(e.clientX, e.clientY)); return; }
       if (rtAddPonto) { if (naImagem && !moveu) colocarPonto(pontoDoClique(e.clientX, e.clientY)); return; }
