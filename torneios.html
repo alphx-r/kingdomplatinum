@@ -97,14 +97,14 @@ td:nth-child(2),th:nth-child(2){text-align:left}
 .nf-sec{margin-top:22px;padding-top:18px;border-top:1px solid var(--border)}.nf-sec.first{margin-top:0;padding-top:0;border-top:0}
 .nf-t{display:flex;align-items:center;gap:8px;margin-bottom:12px;font:700 12.5px var(--font-title);letter-spacing:.9px;text-transform:uppercase;color:var(--brand)}
 .nf-t i{font:700 11px var(--font-body);font-style:normal;letter-spacing:0;text-transform:none;color:var(--muted)}
-.nf-sec .fg{margin:0}.nf-sec .fl .in{height:42px}.nf-sec textarea.in{height:auto}
+.nf-sec .fg{margin:0}.nf-sec .fl .in{height:42px;margin-top:auto}.nf-sec textarea.in{height:auto}
 .nf-2{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))!important}
 .nf-sub{margin:0 0 8px;font-size:12.5px;font-weight:700;color:var(--muted)}.nf-sub:not(:first-child){margin-top:16px}
 .nf-opt{display:flex;flex-direction:column;gap:10px;background:var(--surface2);border:1.5px solid var(--border);border-radius:var(--r);padding:12px 14px}
 .nf-act{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:22px;padding-top:16px;border-top:1px solid var(--border)}
 @media(max-width:600px){.nf-act .btn{flex:1}}
 /* tipo de evento: mostra só os campos do tipo escolhido */
-#nf[data-eq=n] .ft-s{display:none}#nf[data-fmt=nenhuma] .ft-c{display:none}#nf[data-fmt=pontos] .ft-m,#nf[data-fmt=gincana] .ft-m{display:none}#nf:not([data-fmt=rr]):not([data-fmt=liga]) .ft-r{display:none}
+#nf[data-eq=n] .ft-s{display:none}#nf[data-fmt=nenhuma] .ft-c,#nf[data-fmt=amigo] .ft-m{display:none}#nf[data-fmt=pontos] .ft-m,#nf[data-fmt=gincana] .ft-m{display:none}#nf:not([data-fmt=rr]):not([data-fmt=liga]) .ft-r{display:none}
 .eqs{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;align-items:stretch}
 .card.eq{padding:0;overflow:hidden;display:flex;flex-direction:column}
 .eq .eqh{display:flex;align-items:center;gap:10px;background:var(--brand);color:#fff;padding:12px 14px}
@@ -296,7 +296,7 @@ const KA='kp_torneio_adm';
 const nP=t=>t.nPart??t.part?.length??0;
 const champNome=t=>t.champNome||(t.part&&P(t,t.champ)?.nome)||'';
 const numPts=v=>{const x=Number(String(v??'').replace(/\./g,'').replace(',','.'));return Number.isFinite(x)?x:0};
-const FMT={single:'Eliminatória simples',rr:'Todos contra todos',pontos:'Acúmulo de pontos',sorteio:'Sorteio de equipes',liga:'Liga + playoffs',gincana:'Gincana'};
+const FMT={single:'Eliminatória simples',rr:'Todos contra todos',pontos:'Acúmulo de pontos',sorteio:'Sorteio de equipes',liga:'Liga + playoffs',gincana:'Gincana',amigo:'Amigo secreto'};
 const fmtLabel=t=>(t.nEquipes&&t.formato!=='sorteio'?'Equipes + ':'')+(FMT[t.formato]||'');
 
 /* tema sazonal: mesma lógica do Fichário (config.estacao_ativa + configuracoes.estilo; sem config usa o mês) */
@@ -661,34 +661,35 @@ function list(){
   return`<div class="pmtabs">${tabs}</div>${S.hf==='rascunho'?'<div class="sec"><span>Rascunhos (só organizadores veem)</span><i>'+cnt('rascunho')+'</i></div>':''}<div id="cards">${cardsHtml()}</div>`;
 }
 function detail(t){
-  const ed=podeEditar(t),eqm=!!t.nEquipes,sortOnly=t.formato==='sorteio',aguarda=aguardaIni(t),livre=(sortOnly&&!ehInsc(t))||aguarda;
+  const ed=podeEditar(t),eqm=!!t.nEquipes,sortOnly=t.formato==='sorteio',soAmigo=t.formato==='amigo',aguarda=aguardaIni(t),livre=(sortOnly&&!ehInsc(t))||aguarda||soAmigo;
   const tabs=[['chave',t.formato==='gincana'?'Provas':t.formato==='pontos'?'Pontuação':t.formato==='rr'?'Jogos':t.formato==='liga'?(t.fase==='playoffs'?'Playoffs':'Liga'):'Chave'],...(t.formato==='rr'||t.formato==='liga'?[['class','Classificação']]:[]),...(eqm?[['eq','Equipes']]:[]),['part','Participantes']];
   if(ehInsc(t)&&S.tab!=='part')S.tab='part';
   else if(!tabs.some(x=>x[0]===S.tab))S.tab='chave';
   const champ=t.champ&&P(t,t.champ)?`<div class="champ">${av(P(t,t.champ))}<div>Campeão: ${esc(P(t,t.champ).nome)}</div></div>`:'';
   let body='';
-  if(ehInsc(t))body=parts(t,ed);
+  if(ehInsc(t)||soAmigo)body=parts(t,ed);
   else if(sortOnly)body=equipes(t,ed);   /* só sorteio: equipes sempre expostas, sem abas */
   else if(aguarda)body=equipes(t,ed)+(ed?iniComp(t):'<div class="card" style="margin-top:14px"><p class="msg" style="margin:0">Equipes sorteadas. A competição ainda não começou.</p></div>');
   else if(S.tab==='part')body=parts(t,ed);
   else if(S.tab==='class')body=`<div class="card">${classTable(t)}</div>`;
   else if(S.tab==='eq')body=equipes(t,false);
   else body=t.formato==='gincana'?gincanaView(t,ed):t.formato==='pontos'?pontosView(t,ed):t.formato==='rr'?rrGames(t,ed):t.formato==='liga'&&t.fase!=='playoffs'?ligaView(t,ed):bracket(t,ed);
-  const info=[fmtLabel(t),t.formato==='rr'||t.formato==='liga'?(p=>'V '+(p.v>0?'+':'')+p.v+' · E '+(p.e>0?'+':'')+p.e+' · D '+(p.d>0?'+':'')+p.d)(ptsR(t)):'',eqm?t.nEquipes+' equipes':'',t.amigo?'Amigo secreto':'',aguarda?'Equipes sorteadas':stLabel(t),t.md>1?'Melhor de '+t.md:'',periodo(t),t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).join(' · ');
+  const info=[fmtLabel(t),t.formato==='rr'||t.formato==='liga'?(p=>'V '+(p.v>0?'+':'')+p.v+' · E '+(p.e>0?'+':'')+p.e+' · D '+(p.d>0?'+':'')+p.d)(ptsR(t)):'',eqm?t.nEquipes+' equipes':'',aguarda?'Equipes sorteadas':stLabel(t),t.md>1?'Melhor de '+t.md:'',periodo(t),t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).join(' · ');
   const g1=[ed&&t.status==='rascunho'?'<button class="btn p" onclick="publicar()">Publicar evento</button>':'',
     ed&&(t.formato==='rr'||t.formato==='liga')?'<button class="btn" onclick="editarPtsRR()">Pontos da partida</button>':'',
     ed&&t.formato==='liga'&&t.status==='andamento'&&t.fase!=='playoffs'?'<button class="btn a" onclick="encerrarLiga()">Encerrar liga e iniciar playoffs</button>':'',
     ed&&t.formato==='liga'&&t.fase==='playoffs'?'<button class="btn" onclick="voltarLiga()">Voltar para a liga</button>':'',
     ed&&t.status==='inscricao'?`<button class="btn p" onclick="togInsc()">${t.aberta?'Fechar':'Abrir'} inscrições</button>`:'',
-    ed&&!ehInsc(t)?'<button class="btn" onclick="reiniciar()">Reabrir inscrições</button>':'',
-    ed&&t.status!=='rascunho'?'<button class="btn" onclick="despublicar()">Voltar para rascunho</button>':'',
+    ed&&!ehInsc(t)&&!soAmigo?'<button class="btn" onclick="reiniciar()">Reabrir inscrições</button>':'',
+    ed&&soAmigo&&t.status==='andamento'?'<button class="btn a" onclick="encerrarAmigo()">Encerrar evento</button>':'',
+    ed&&t.status!=='rascunho'&&!t.amigoSorteio?'<button class="btn" onclick="despublicar()">Voltar para rascunho</button>':'',
     ed&&eqm&&!ehInsc(t)?'<button class="btn a" onclick="resortear()">Sortear novamente</button>':'',
     ed&&ehPts(t)&&t.status==='andamento'&&!aguarda?'<button class="btn a" onclick="encerrarPts()">Encerrar e declarar campeão</button>':'',
     ed&&ehPts(t)&&t.status==='fim'?'<button class="btn" onclick="retomarPts()">Retomar pontuação</button>':''].join('');
-  const g2=[ed?'<button class="btn" onclick="renomear()">Renomear</button><button class="btn" onclick="mudarTipo()">Alterar tipo</button>':'',
+  const g2=[ed?'<button class="btn" onclick="renomear()">Renomear</button>'+(soAmigo?'':'<button class="btn" onclick="mudarTipo()">Alterar tipo</button>'):'',
     ed&&realAdmin()?'<button class="btn" onclick="modsTorneio()">Moderadores</button><button class="btn d" onclick="excluir()">Excluir</button>':''].join('');
   const aviso=t.status==='rascunho'?'<div class="card" style="margin-bottom:14px;border-left:4px solid var(--accent)"><p class="msg" style="margin:0"><b>Rascunho.</b> Só organizadores veem este evento. Publique quando estiver pronto.</p></div>':'';
-  const shr=!ehInsc(t)?`<button type="button" class="hist-img-btn ico shr" onclick="compartilharTorneio()" title="Compartilhar resultado" aria-label="Compartilhar resultado">${SVG_COMPARTILHAR}</button>`:'';
+  const shr=!ehInsc(t)&&!soAmigo?`<button type="button" class="hist-img-btn ico shr" onclick="compartilharTorneio()" title="Compartilhar resultado" aria-label="Compartilhar resultado">${SVG_COMPARTILHAR}</button>`:'';
   return`${aviso}${fichaBar(t)}<div class="hd">${shr}<button class="bkl" onclick="voltar()">← Todos os torneios</button>
     <h1>${esc(t.nome)}</h1><p class="sub" style="margin-bottom:0">${esc(info)}</p>${t.desc?`<p class="msg" style="white-space:pre-wrap;margin-top:8px">${esc(t.desc)}</p>`:''}
     ${g1||g2?`<div class="adm"><div class="adm-g">${g1}</div><div class="adm-g r">${g2}</div></div>`:''}</div>
@@ -705,8 +706,8 @@ function parts(t,ed){
     <input class="in" id="mn" placeholder="Participante avulso" onkeydown="if(event.key==='Enter')avulso()"><button class="btn" onclick="avulso()">Adicionar</button></div>
     <div class="pl" id="avl">${avList(av2)}</div>
     ${S.chars.length?'':'<p class="msg">Fichas indisponíveis nesta página; adicione participantes avulsos.</p>'}</div>
-    <div class="card" style="margin-top:14px"><h3>${t.nEquipes?'Sortear equipes':'Iniciar'}</h3><div class="row">${t.nEquipes?`<select class="in" id="sd" onchange="t_seed(this.value)"><option value="aleatorio" ${crit!=='ranking'?'selected':''}>Totalmente aleatório</option><option value="ranking" ${crit==='ranking'?'selected':''}>Equilibrar por ranking da ficha</option></select>`:t.formato==='pontos'?'':`<select class="in" id="sd" onchange="t_seedC(this.value)">${seedOpts(t)}</select>`}
-    <button class="btn a" onclick="iniciar()">${t.nEquipes?'Sortear '+t.nEquipes+' equipes':t.formato==='gincana'?'Iniciar gincana':t.formato==='pontos'?'Iniciar pontuação':t.formato==='liga'?'Iniciar liga':'Gerar chaves e iniciar'}</button></div></div>`;
+    ${t.formato==='amigo'?'':`<div class="card" style="margin-top:14px"><h3>${t.nEquipes?'Sortear equipes':'Iniciar'}</h3><div class="row">${t.nEquipes?`<select class="in" id="sd" onchange="t_seed(this.value)"><option value="aleatorio" ${crit!=='ranking'?'selected':''}>Totalmente aleatório</option><option value="ranking" ${crit==='ranking'?'selected':''}>Equilibrar por ranking da ficha</option></select>`:t.formato==='pontos'?'':`<select class="in" id="sd" onchange="t_seedC(this.value)">${seedOpts(t)}</select>`}
+    <button class="btn a" onclick="iniciar()">${t.nEquipes?'Sortear '+t.nEquipes+' equipes':t.formato==='gincana'?'Iniciar gincana':t.formato==='pontos'?'Iniciar pontuação':t.formato==='liga'?'Iniciar liga':'Gerar chaves e iniciar'}</button></div></div>`}`;
   return`<div class="card"><h3>Inscritos (${t.part.length}${t.vagas?'/'+t.vagas:''})</h3><div class="pl">${inscritos}</div></div>${ed?'':selfCard(t)}${add}`;
 }
 function selfCard(t){
@@ -752,13 +753,13 @@ function fichaBar(t){
 }
 /* ───── Amigo secreto: o servidor sorteia e guarda cifrado; cada ficha só recebe o próprio par ───── */
 function amigoCard(t,ed){
-  if(!t.amigo)return'';
+  if(t.formato!=='amigo')return'';
   const sort=t.amigoSorteio,ids=new Set(t.part.map(p=>p.id));
   const meus=(S.me&&S.ses?.token&&!S.preview)?minhasF().filter(c=>ids.has(c.id)):[];
   let h='';
   if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${sort.n} participantes. O resultado fica cifrado no servidor: nem a organização o vê aqui.</p>`
     :`<p class="msg" style="margin:0 0 10px">Ainda não sorteado. O sorteio é definitivo: depois dele ninguém entra nem sai, então sorteie com a lista final.</p>
-    <div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`;
+    ${ehInsc(t)?`<div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`:'<p class="msg" style="margin:0">Publique o evento para poder sortear.</p>'}`;
   else if(!sort)h+='<p class="msg" style="margin:0">O sorteio do amigo secreto ainda não foi feito.</p>';
   if(sort&&meus.length)h+=meus.map(c=>{
     const r=S.amigoRev&&S.amigoRev[t.id+':'+c.id],ok=r&&r.at===sort.at;
@@ -777,6 +778,7 @@ async function sortearAmigo(){
   try{await fila;const j=await admPost({action:'torneio_amigo_sortear',torneio:t.id});setCur(j.torneio);toList(S.cur);S.amigoRev={};toast('Amigo secreto sorteado!')}catch(e){toast(e.message)}
   render();
 }
+function encerrarAmigo(){if(!podeEditar(S.cur))return;if(!confirm('Encerrar o evento? Os players continuam podendo ver o próprio amigo secreto.'))return;mut(t=>{t.status='fim'})}
 async function verAmigo(slug){
   const ses=sesF();
   if(!ses?.token)return toast('Sua sessão expirou. Entre no site novamente.');
@@ -833,7 +835,7 @@ function novoForm(){
     <div class="nf-sub">Participantes</div>
     <div class="chips">${e('n','Individuais')}${e('s','Em equipes (sorteio)')}</div>
     <div class="nf-sub">Como se compete</div>
-    <div class="chips">${o('single','Eliminatória')}${o('rr','Todos contra todos')}${o('liga','Liga + playoffs')}${o('pontos','Acúmulo de pontos')}${o('gincana','Gincana')}${o('nenhuma','Só o sorteio','','ft-s')}</div>
+    <div class="chips">${o('single','Eliminatória')}${o('rr','Todos contra todos')}${o('liga','Liga + playoffs')}${o('pontos','Acúmulo de pontos')}${o('gincana','Gincana')}${o('amigo','Amigo secreto')}${o('nenhuma','Só o sorteio','','ft-s')}</div>
     <p class="fdesc" id="fdesc">${esc(FDESC[S.fmt]||'')}</p></div>
   <div class="nf-sec"><div class="nf-t">Quando <i>o término é opcional</i></div>
     <div class="fg nf-2"><label class="fl">Início<input class="in" id="nd" type="datetime-local"></label>
@@ -852,14 +854,13 @@ function novoForm(){
     </div></div>
   <div class="nf-sec"><div class="nf-t">Inscrições</div>
     <div class="nf-opt"><label class="chk"><input type="checkbox" id="na" checked> Players podem se inscrever sozinhos</label>
-    <label class="chk"><input type="checkbox" id="nr"> Criar como rascunho (só organizadores veem; publique depois)</label>
-    <label class="chk"><input type="checkbox" id="nam"> Amigo secreto (sorteio secreto entre os inscritos)</label></div></div>
+    <label class="chk"><input type="checkbox" id="nr"> Criar como rascunho (só organizadores veem; publique depois)</label></div></div>
   <div class="nf-act"><button class="btn" onclick="S.criando=false;render()">Cancelar</button><button class="btn p" onclick="criar()">Criar evento</button></div></div>`;
 }
-const FDESC={single:'Perdeu, está fora. Chave com byes automáticos até a final.',rr:'Cada um enfrenta todos. Vitória, empate e derrota valem pontos que você define (padrão 3 · 1 · 0).',liga:'Partidas lançadas ao longo da temporada somam pontos; no fim, os melhores disputam semifinal e final.',pontos:'Rodadas com pontuação lançada pelo organizador. Vence quem somar mais.',gincana:'Várias provas, cada uma com sua pontuação (por colocação ou livre). Vence quem somar mais.',nenhuma:'Apenas sorteia as equipes, sem competição.'};
+const FDESC={single:'Perdeu, está fora. Chave com byes automáticos até a final.',rr:'Cada um enfrenta todos. Vitória, empate e derrota valem pontos que você define (padrão 3 · 1 · 0).',liga:'Partidas lançadas ao longo da temporada somam pontos; no fim, os melhores disputam semifinal e final.',pontos:'Rodadas com pontuação lançada pelo organizador. Vence quem somar mais.',gincana:'Várias provas, cada uma com sua pontuação (por colocação ou livre). Vence quem somar mais.',nenhuma:'Apenas sorteia as equipes, sem competição.',amigo:'Sorteia em segredo quem tira quem entre os inscritos. Cada player vê só o próprio amigo secreto.'};
 const fdescAtu=()=>{const e=$('#fdesc');if(e)e.textContent=FDESC[S.fmt]||''};
-function setFmt(k){S.fmt=k;fdescAtu();const f=$('#nf');if(f)f.dataset.fmt=k;document.querySelectorAll('#nf .opt[data-g=f]').forEach(b=>b.classList.toggle('on',b.dataset.k===k))}
-function setEqp(k){S.eqp=k==='s';if(!S.eqp&&S.fmt==='nenhuma')S.fmt='single';fdescAtu();const f=$('#nf');if(f){f.dataset.eq=k;f.dataset.fmt=S.fmt}document.querySelectorAll('#nf .opt[data-g=e]').forEach(b=>b.classList.toggle('on',b.dataset.k===k));document.querySelectorAll('#nf .opt[data-g=f]').forEach(b=>b.classList.toggle('on',b.dataset.k===S.fmt))}
+function setFmt(k){S.fmt=k;fdescAtu();const f=$('#nf');if(f)f.dataset.fmt=k;document.querySelectorAll('#nf .opt[data-g=f]').forEach(b=>b.classList.toggle('on',b.dataset.k===k));if(k==='amigo'&&S.eqp)setEqp('n')}
+function setEqp(k){S.eqp=k==='s';if(!S.eqp&&S.fmt==='nenhuma')S.fmt='single';if(S.eqp&&S.fmt==='amigo')S.fmt='single';fdescAtu();const f=$('#nf');if(f){f.dataset.eq=k;f.dataset.fmt=S.fmt}document.querySelectorAll('#nf .opt[data-g=e]').forEach(b=>b.classList.toggle('on',b.dataset.k===k));document.querySelectorAll('#nf .opt[data-g=f]').forEach(b=>b.classList.toggle('on',b.dataset.k===S.fmt))}
 /* aplica participantes (individual/equipes) + competição a um evento; zera resultados e equipes */
 function aplicaTipo(x,eqp,fmt,ne,crit){
   const old=x.formato,novo=eqp&&fmt==='nenhuma'?'sorteio':fmt,cOld=old==='sorteio'?x.seed:x.seedEq;
@@ -870,7 +871,7 @@ function aplicaTipo(x,eqp,fmt,ne,crit){
     if(novo==='sorteio'){x.seed=c;delete x.seedEq}
     else{x.seedEq=c;if(old==='sorteio'||!['ranking','aleatorio','ordem'].includes(x.seed))x.seed='ranking'}
   }else{delete x.nEquipes;delete x.eq;delete x.seedEq;if(old==='sorteio'||!['ranking','aleatorio','ordem'].includes(x.seed))x.seed='ranking'}
-  x.md=(novo==='sorteio'||novo==='pontos'||novo==='gincana')?1:(x.md||1);
+  x.md=(novo==='sorteio'||novo==='pontos'||novo==='gincana'||novo==='amigo')?1:(x.md||1);
   x.status=x.status==='rascunho'?'rascunho':'inscricao';x.m=[];x.champ=null;delete x.rod;delete x.jogos;delete x.fase;
 }
 const seedOpts=t=>[['ranking','Seed por ranking da ficha'],['aleatorio','Sorteio aleatório'],['ordem','Ordem de inscrição']].map(([v,l])=>`<option value="${v}" ${t.seed===v?'selected':''}>${l}</option>`).join('');
@@ -893,7 +894,6 @@ async function criar(){
   }
   aplicaTipo(t,S.eqp,S.fmt,ne,S.eqp?$('#nsq').value:null);
   if($('#nr').checked)t.status='rascunho';
-  if($('#nam')?.checked)t.amigo=true;
   try{await persist(t,{novo:true})}catch(e){return toast(e.message)}
   S.cur=t;S.criando=false;S.tab='part';location.hash=t.id;render();
 }
