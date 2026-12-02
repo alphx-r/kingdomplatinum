@@ -1209,6 +1209,7 @@
   const FICHA_TESTE = '__teste__';
   const timeTeste = () => Object.values(RT.capacidades || {}).map(c => ({ nome: c.nome, apelido: '', level: '' }));
   async function escolherFicha(slug) {
+    if (rtModif && rtModif.ficha !== slug) rtModif = null;
     rtFicha = slug; rtTime = null; rtFichaErro = ''; rtGrupo = []; rtInv = null; rtDin = null;
     Object.keys(rtPk).forEach(k => { rtPk[k] = null; });
     if (rtTransp === 'ride' || rtTransp === 'fly') rtTransp = 'pe';
@@ -1264,7 +1265,7 @@
     const pq = rtPonto.o ? px(rtPonto.o) : null, raio = 2 / (RT.km_por_px || 0.25);
     for (const g of rtGrupo) {
       if (!g.time) return 'Ainda lendo a ficha de ' + g.nome + '.';
-      if (emViagem(g.slug)) return g.nome + ' já está em viagem (ou com partida agendada) e não pode entrar no grupo.';
+      if (ocupadoFora(g.slug)) return g.nome + ' já está em viagem (ou com partida agendada) e não pode entrar no grupo.';
       const p = posAtual(g.slug);
       if (p && pq && Math.hypot(p.q[0] - pq[0], p.q[1] - pq[1]) > raio) return `${g.nome} não está no mesmo lugar (está em ${p.onde}). Para viajar junto, o grupo precisa estar no ponto de partida.`;
     }
@@ -1305,7 +1306,7 @@
     const ms = agora(), eu = nomeFicha(rtFicha);
     const li = v => {
       const e = estadoEm(v, ms), com = nomesDoRegistro(v).filter(n => n !== eu);
-      const st = v.colocado ? (v.adm ? 'colocado pela administração' : 'posição definida') : e.fase === 'chegou' ? 'chegou ' + fmtData(e.chegada) : e.fase === 'interrompida' ? 'interrompida em ' + e.onde : e.fase === 'agendada' ? 'agendada' : 'em andamento';
+      const st = v.colocado ? (v.adm ? 'colocado pela administração' : 'posição definida') : e.fase === 'chegou' ? 'chegou ' + fmtData(e.chegada) : e.fase === 'interrompida' ? (v.modificada ? 'modificada em ' : 'interrompida em ') + e.onde : e.fase === 'agendada' ? 'agendada' : 'em andamento';
       const det = v.colocado ? [st] : [v.transp, 'duração ' + fmtH(linhaTempo(v).total), st, com.length ? 'com ' + com.join(', ') : '',
         v.consumo && v.consumo.length ? 'itens: ' + v.consumo.map(c => c.qtd + '× ' + c.nome).join(', ') + ' (simulado)' : '', v.custo ? 'Flying Táxi ' + fmtC(v.custo) + ' (simulado)' : ''];
       return `<li class="${e.fase}"><div><b>${esc(fmtData(v.partida))}</b> · ${esc(v.colocado ? v.destNome : v.origNome + ' → ' + v.destNome)}</div><small>${det.filter(Boolean).map(esc).join(' · ')}</small></li>`;
@@ -1533,20 +1534,57 @@
   function posAtual(ficha) { const v = ficha && ultimaDe(ficha); if (!v) return null; const e = estadoEm(v, agora()); return { q: e.q, onde: e.onde, e, v }; }
   const nomeFicha = slug => slug === FICHA_TESTE ? 'Personagem de teste' : ((rtFichas || []).find(e => e.slug === slug) || {}).nome || slug;
 
+  // ── Modificar viagem em andamento: o painel monta a nova forma (transporte, Pokémon, destino)
+  // a partir de onde o grupo está agora; ao aplicar, a viagem antiga termina ali ("modificada")
+  // e a nova começa no mesmo instante, com os tempos recalculados.
+  let rtModif = null;         // { vid, ficha }
+  const daModif = v => !!(rtModif && v && v.id === rtModif.vid);
+  const ocupadoFora = f => { const v = emViagem(f); return v && !daModif(v) ? v : null; };
+  function fecharAntiga(vid) {
+    const old = VJ.viagens.find(x => x.id === vid); if (!old) return;
+    const eo = estadoEm(old, agora());
+    if (eo.fase === 'agendada') VJ.viagens = VJ.viagens.filter(x => x !== old);
+    else { old.fim = agora(); old.fimPt = pct(eo.q); old.modificada = true; delete old._lt; }
+  }
+  async function modificarViagem(ficha) {
+    const v = emViagem(ficha); if (!v) return;
+    if (!podeInterromper(v)) return toast('Só o próprio player ou a administração podem modificar esta viagem.');
+    const e = estadoEm(v, agora());
+    vjSel = null; atualizarViajantes();
+    // NPC, Pokémon e jogadores simulados: barra rápida (transporte e, se quiser, outro destino)
+    if (ehMarco(v) || v.simulada) {
+      vjEnviar = { ficha, tid: v.tidEnvio || 'pe', nome: nomeDoMembro(v, ficha), modif: v.id, destPt: v.destPt, destId: v.destId || null };
+      barra(); return;
+    }
+    rtModif = { vid: v.id, ficha: v.ficha };
+    rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem');
+    await escolherFicha(v.ficha);
+    if (!rtModif) return;
+    rtPonto.o = pct(e.q); rtOrig = '__o'; rtOrigMini = null;
+    if (v.destId && loc(v.destId)) rtDest = v.destId; else { rtPonto.d = v.destPt.slice(); rtDest = '__d'; }
+    rtDestMini = null; rtMarcar = null;
+    rtPartidaEm = e.fase === 'agendada' ? v.partida : null;
+    if (v.tid && trDe(v.tid)) rtTransp = v.tid;
+    for (const g of (v.grupo || [])) await addGrupo(g.slug);
+    desenharPainel(); rtRender();
+    toast('Ajuste a viagem no painel e clique em "Aplicar mudanças".');
+  }
+  function cancelarModif() { rtModif = null; rtOrig = ''; rtDest = ''; rtPonto.o = null; rtPonto.d = null; rtGrupo = []; rtPartidaEm = null; partidaNaPosicao(true); desenharPainel(); rtRender(); }
+
   // partida = posição atual do personagem (não dá para "teleportar")
   function partidaNaPosicao(silencioso) {
-    const p = posAtual(rtFicha); if (!p || ocupada(p.e)) return false;
+    const p = posAtual(rtFicha); if (!p || (ocupada(p.e) && !daModif(p.v))) return false;
     rtPonto.o = pct(p.q); rtOrigMini = null; rtOrig = '__o';
     if (!silencioso) { desenharPainel(); rtRender(); }
     return true;
   }
-  const partidaOk = () => { const p = posAtual(rtFicha); if (!p) return true; if (rtOrig !== '__o' || !rtPonto.o) return false; const a = px(rtPonto.o); return Math.hypot(a[0] - p.q[0], a[1] - p.q[1]) < 1.5; };
+  const partidaOk = () => { if (rtModif && rtModif.ficha === rtFicha) return true; const p = posAtual(rtFicha); if (!p) return true; if (rtOrig !== '__o' || !rtPonto.o) return false; const a = px(rtPonto.o); return Math.hypot(a[0] - p.q[0], a[1] - p.q[1]) < 1.5; };
 
   function iniciarViagem() {
     const o = opcaoSelecionada();
     if (!rtFicha) return toast('Escolha o personagem que vai viajar.');
     if (!o || o.bloq.length) return toast('Escolha um caminho disponível.');
-    if (emViagem(rtFicha)) return toast('Este personagem já está em viagem (ou com partida agendada). Interrompa ou cancele antes.');
+    if (ocupadoFora(rtFicha)) return toast('Este personagem já está em viagem (ou com partida agendada). Interrompa, cancele ou use "Modificar".');
     if (!partidaOk()) return toast('A partida precisa ser a posição atual do personagem.');
     const erroG = erroGrupo(); if (erroG) return toast(erroG);
     const ms0 = agora(), sai = rtPartidaEm && rtPartidaEm > ms0 + 60000 ? rtPartidaEm : ms0;
@@ -1557,7 +1595,7 @@
     const pk = [o.cont.some(x => x.modo === 'surf') && rtPk.surf ? 'Surf · ' + rtPk.surf.rotulo : '', o.cont.some(x => x.modo === 'mergulho') && rtPk.mergulho ? 'Dive · ' + rtPk.mergulho.rotulo : '', rtPk.escalada && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'montanha') ? 'Escalada · ' + rtPk.escalada.rotulo : ''].filter(Boolean);
     const ant = ultimaDe(rtFicha);
     const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: sai, pecas, img: (ant && ant.img) || ((rtFichas || []).find(e => e.slug === rtFicha) || {}).foto || '',
-      origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), destId: loc(o.dest) ? o.dest : null, transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
+      origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), destId: loc(o.dest) ? o.dest : null, tid: o.aPe ? 'pe' : rtTransp, transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
     v.chegada = v.partida + linhaTempo(v).total * H_MS;
     const rs = [...new Set(o.cont.map(x => { const r = ritmoDaPeca(x); return r ? origemRitmo(x) + ': ' + descreverRitmo(r) : ''; }).filter(Boolean))];
     if (rs.length) v.ritmoTxt = rs.join(' | ');
@@ -1565,10 +1603,13 @@
     if (o.climaAv && o.climaAv.length) v.climaTxt = o.climaAv.join(' | ');
     const cons = consumoDe(o); if (cons.length) v.consumo = cons.map(c => ({ nome: c.nome, qtd: c.cada * (1 + rtGrupo.length), txt: c.txt }));
     const pt = precoTaxi(o); if (pt) v.custo = pt * (1 + rtGrupo.length);
+    const modif = !!rtModif;
+    if (rtModif) { fecharAntiga(rtModif.vid); rtModif = null; }
     VJ.viagens.push(v); salvarVJ();
     rtOrig = ''; rtDest = ''; rtPonto.o = null; rtPonto.d = null; rtOpcoes = null; rtMarcar = null; rtGrupo = []; rtPartidaEm = null; barra();
     vjSel = rtFicha;
     const quem = nomesDoRegistro(v).join(', ');
+    if (modif) toast(`Viagem de ${quem} modificada. Nova chegada: ${fmtData(v.chegada)}`); else
     toast(sai > ms0 ? `${quem}: partida agendada para ${fmtData(sai)}. Chegada prevista: ${fmtData(v.chegada)}` : `${quem} partiu. Chegada prevista: ${fmtData(v.chegada)}`);
     desenharPainel(); rtRender();
   }
@@ -1659,8 +1700,9 @@
     if (at && clima) h += `<div class="rt-vjc-sec"><div class="rt-vjc-lbl">No destino · previsão para a chegada</div>${blocoClima(climaResumo(v.destPt, new Date(e.chegada), refDe(v.destId)))}</div>`;
     // Ações
     const ac = [];
-    if (at && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(fx)}')">Interromper viagem${v.grupo ? ' (grupo todo)' : ''}</button>`);
+    if (at && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(fx)}')" title="Interromper viagem${v.grupo ? ' (grupo todo)' : ''}">Interromper</button>`);
     if (ag && pode) ac.push(`<button class="rt-btn rt-btn-sm rt-btn-del" onclick="RTRotas.interromper('${esc(fx)}')">Cancelar partida</button>`);
+    if ((at || ag) && pode) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.modificarViagem('${esc(fx)}')" title="Trocar transporte, Pokémon ou destino sem interromper; os tempos são recalculados">${ic('lapis', 13)}Modificar</button>`);
     if (!at && !ag && staff) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.enviarAdm('${esc(fx)}')" title="Enviar em viagem">${ic('rota', 13)}Enviar</button>`, `<button class="rt-btn rt-btn-sm" onclick="RTRotas.moverAdm('${esc(fx)}')">${ic('pin', 13)}Mover</button>`);
     if (staff) ac.push(`<button class="rt-btn rt-btn-sm" onclick="RTRotas.removerAdm('${esc(fx)}')" title="Tira do mapa (só administração)">${ic('lixo', 13)}Remover</button>`);
     if (ac.length) h += `<div class="rt-vjc-acoes">${ac.join('')}${staff && !pode ? '' : ''}</div>`;
@@ -1683,8 +1725,8 @@
     if (emViagem(ficha)) return toast('Já está em viagem.');
     vjEnviar = { ficha, tid: 'pe', nome: v.nome }; vjSel = null; atualizarViajantes(); barra();
   }
-  function enviarPara(p) {
-    const env = vjEnviar, v0 = env && ultimaDe(env.ficha); if (!v0 || !p) return;
+  function enviarPara(p, destId) {
+    const env = vjEnviar, v0 = env && (env.modif ? VJ.viagens.find(x => x.id === env.modif) : ultimaDe(env.ficha)); if (!v0 || !p) return;
     const e0 = estadoEm(v0, agora()), tid = env.tid;
     const salvo = { o: rtPonto.o, d: rtPonto.d, om: rtOrigMini, dm: rtDestMini, pk: Object.assign({}, rtPk) };
     let o = null;
@@ -1700,12 +1742,13 @@
       }
     } finally { rtPonto.o = salvo.o; rtPonto.d = salvo.d; rtOrigMini = salvo.om; rtDestMini = salvo.dm; Object.assign(rtPk, salvo.pk); }
     if (!o || !o.pecas.length) return toast('Sem caminho pela rede até esse ponto com ' + VJ_ENVIO[tid] + '. Tente "Voo direto" ou desenhe trechos.');
-    const v = { id: novoId('v'), ficha: env.ficha, tipo: v0.tipo, nome: v0.nome, dono: v0.dono, adm: true, simulada: v0.simulada, destaque: v0.destaque || '', img: v0.img || '',
-      partida: agora(), pecas: o.pecas, origNome: e0.onde, destNome: pertoDe(p), destPt: p, transp: VJ_ENVIO[tid] + ' (enviado pela administração)' };
+    const v = { id: novoId('v'), ficha: v0.ficha, tipo: v0.tipo, nome: v0.nome, dono: v0.dono, adm: true, simulada: v0.simulada, destaque: v0.destaque || '', img: v0.img || '',
+      partida: agora(), pecas: o.pecas, origNome: e0.onde, destNome: destId ? nomeDe(destId) : env.modif && env.destPt && Math.abs(env.destPt[0] - p[0]) + Math.abs(env.destPt[1] - p[1]) < 1e-6 ? v0.destNome : pertoDe(p), destPt: p, destId: destId || null, tidEnvio: tid, transp: VJ_ENVIO[tid] + ' (enviado pela administração)' };
+    if (env.modif) { if (v0.grupo) v.grupo = v0.grupo; v.transp = VJ_ENVIO[tid] + ' (modificada pela administração)'; fecharAntiga(env.modif); }
     if (o.rit) v.ritmoTxt = descreverRitmo(o.rit);
     v.chegada = v.partida + linhaTempo(v).total * H_MS;
     VJ.viagens.push(v); salvarVJ(); vjEnviar = null; vjSel = env.ficha; barra(); atualizarViajantes();
-    toast(`${v.nome} partiu para ${v.destNome}. Chegada: ${fmtData(v.chegada)}`);
+    toast(env.modif ? `Viagem de ${v.nome} modificada. Nova chegada: ${fmtData(v.chegada)}` : `${v.nome} partiu para ${v.destNome}. Chegada: ${fmtData(v.chegada)}`);
   }
   function atualizarViajantes() {
     const g = $('rtVjG'), d = $('rtVjL'); if (!g || !d) return;
@@ -1728,7 +1771,48 @@
     });
     g.innerHTML = h; d.innerHTML = l;
     const cc = d.querySelector('.rt-lab-vj-card'), wr = $('mapaWrap');
-    if (cc && wr && cc.getBoundingClientRect().top < wr.getBoundingClientRect().top + 8) cc.classList.add('abaixo');
+    if (cc && wr) posicionarCartao(cc, wr);
+  }
+  // Card do marcador sempre inteiro na tela: acima do marcador; se não couber, abaixo; se não
+  // couber em nenhum dos dois, ao lado, deslizando na vertical (e com rolagem se for maior que a tela).
+  // Pin de local arrastado: quem ia até ele segue para a nova posição (último pedaço refeito e
+  // tempos recalculados); quem está parado ou chegou nele acompanha o pin.
+  function localMovido(id, ant) {
+    const novo = posLocal(id); if (!novo || !ant) return;
+    const A = px(ant), N = px(novo), perto = q => q && Math.hypot(px(q)[0] - A[0], px(q)[1] - A[1]) < 1;
+    const ms = agora(); let n = 0, m = 0;
+    VJ.viagens.forEach(v => {
+      if (v.fim != null || !(v.destId === id || perto(v.destPt))) return;
+      const atual = ultimaDe(v.ficha) === v, e = estadoEm(v, ms);
+      if (v.colocado || e.fase === 'chegou') { if (atual) { v.destPt = novo.slice(); m++; } return; }
+      if (!ocupada(e)) return;
+      const P = v.pecas[v.pecas.length - 1], L = P && P.pts;
+      if (L && L.length > 1 && perto(L[L.length - 1])) {
+        const len = pts => pts.reduce((s, q, i) => i ? s + Math.hypot(px(q)[0] - px(pts[i - 1])[0], px(q)[1] - px(pts[i - 1])[1]) : 0, 0);
+        const l0 = len(L); L[L.length - 1] = novo.slice(); const l1 = len(L);
+        if (l0 > 0) P.horas = P.horas * l1 / l0;
+      }
+      v.destPt = novo.slice(); delete v._lt; v.chegada = v.partida + linhaTempo(v).total * H_MS; n++;
+    });
+    if (!n && !m) return;
+    salvarVJ(); atualizarViajantes(); if (rtAba === 'viagem') desenharPainel();
+    toast(`${nomeDe(id)} mudou de lugar: ${n ? n + ' viagem(ns) a caminho recalculada(s)' : ''}${n && m ? ' e ' : ''}${m ? m + ' marcador(es) parado(s) acompanharam o pin' : ''}.`);
+  }
+  function posicionarCartao(cc, wr) {
+    const W = wr.getBoundingClientRect(), top = Math.max(W.top, 0) + 8, bot = Math.min(W.bottom, innerHeight) - 8, esq = Math.max(W.left, 0) + 8, dir = Math.min(W.right, innerWidth) - 8;
+    const r = cc.getBoundingClientRect(), px0 = r.left + r.width / 2, py0 = r.bottom + 22; // ponto do marcador
+    const disp = bot - top;
+    if (r.height > disp) { cc.style.maxHeight = disp + 'px'; cc.style.overflowY = 'auto'; }
+    const H = Math.min(r.height, disp), w = r.width, G = 22;
+    let L = px0 - w / 2, T;
+    if (py0 - G - H >= top) T = py0 - G - H;                 // acima
+    else if (py0 + G + 4 + H <= bot) T = py0 + G + 4;        // abaixo
+    else {                                                   // ao lado
+      T = Math.min(Math.max(py0 - H / 2, top), bot - H);
+      L = px0 + G + w <= dir ? px0 + G : px0 - G - w;
+    }
+    L = Math.min(Math.max(L, esq), dir - w);
+    cc.style.setProperty('transform', `translate(${(L - px0).toFixed(1)}px, ${(T - py0).toFixed(1)}px)`, 'important');
   }
   // ── Aviso de chegada: no site (sempre) e notificação do navegador (se o player ativar) ──
   const AV_LS = 'mapa_rotas_avisos', AV_PREF = 'mapa_rotas_notif';
@@ -1760,6 +1844,12 @@
   function htmlStatusViagem() {
     if (!rtFicha || (rtFicha !== FICHA_TESTE && !rtTime && !rtFichaErro)) return '';
     const p = posAtual(rtFicha), staff = staffOk();
+    if (p && rtModif && rtModif.ficha === rtFicha && daModif(p.v)) {
+      const v = p.v;
+      return `<div class="rt-vj-status on rt-modif"><div><b>Modificando a viagem</b>${v.grupo ? ' (grupo: ' + esc(nomesDoRegistro(v).join(', ')) + ')' : ''}: ${esc(v.origNome)} → ${esc(v.destNome)}.</div>
+        <div>A nova forma sai de onde ${v.grupo ? 'o grupo está' : 'o personagem está'} agora (${esc(p.e.onde)}). Troque transporte, Pokémon ou até o destino, escolha a opção e clique em <b>Aplicar mudanças</b>. Os tempos são recalculados.</div>
+        <div class="rt-row"><button class="rt-btn rt-btn-sm" onclick="RTRotas.cancelarModif()">Cancelar modificação</button></div></div>`;
+    }
     if (p && p.e.fase === 'agendada') {
       const v = p.v;
       return `<div class="rt-vj-status on"><div><b>Partida agendada</b>${v.grupo ? ' (em grupo: ' + esc(nomesDoRegistro(v).join(', ')) + ')' : ''}: ${esc(v.origNome)} → ${esc(v.destNome)}.</div>
@@ -1780,11 +1870,11 @@
   }
   function botaoIniciar(o) {
     if (!rtFicha) return '<div class="rt-dica">Escolha o personagem (acima) para iniciar esta viagem em tempo real.</div>';
-    if (o.bloq.length || emViagem(rtFicha)) return '';
+    if (o.bloq.length || ocupadoFora(rtFicha)) return '';
     if (!partidaOk()) return `<div class="rt-aviso">A partida precisa ser a posição atual do personagem. <button class="rt-btn rt-btn-sm" onclick="RTRotas.partidaNaPosicao()">Partir da posição atual</button></div>`;
     const hh = o.real ? (o.real.min + o.real.max) / 2 : o.hmed, sai = dataPartida().getTime(), agd = sai > agora() + 60000;
     const eg = erroGrupo();
-    return `${eg ? `<div class="rt-aviso">${esc(eg)}</div>` : ''}<button class="rt-btn rt-btn-pri rt-iniciar" onclick="RTRotas.iniciarViagem()">${ic('bussola', 15)}${agd ? 'Agendar viagem' : 'Iniciar viagem agora'}${rtGrupo.length ? ' (grupo de ' + (rtGrupo.length + 1) + ')' : ''}<small>${agd ? 'sai ' + esc(fmtData(sai)) + ' · ' : ''}chegada ≈ ${esc(fmtData(sai + hh * H_MS))}</small></button>`;
+    return `${eg ? `<div class="rt-aviso">${esc(eg)}</div>` : ''}<button class="rt-btn rt-btn-pri rt-iniciar" onclick="RTRotas.iniciarViagem()">${ic('bussola', 15)}${rtModif ? 'Aplicar mudanças' : agd ? 'Agendar viagem' : 'Iniciar viagem agora'}${rtGrupo.length ? ' (grupo de ' + (rtGrupo.length + 1) + ')' : ''}<small>${agd ? 'sai ' + esc(fmtData(sai)) + ' · ' : ''}chegada ≈ ${esc(fmtData(sai + hh * H_MS))}</small></button>`;
   }
 
   // ── Modal "Jogadores no mapa" (escolha do player) + controles de teste ──
@@ -1895,7 +1985,7 @@
       nome = e ? e.nome : nomeFicha(key); dono = e ? { nome: e.player || '', id: e.player_id ?? null } : sessaoPlayer();
     }
     const ant = ultimaDe(key);
-    VJ.viagens.push({ id: novoId('v'), ficha: key, tipo: d.tipo, nome, dono, adm: true, colocado: true, partida: agora(), pecas: [], destPt: pPct, destNome: onde, origNome: onde, destId: d.local && loc(d.local) && !d.mover ? d.local : null,
+    VJ.viagens.push({ id: novoId('v'), ficha: key, tipo: d.tipo, nome, dono, adm: true, colocado: true, partida: agora(), pecas: [], destPt: pPct, destNome: onde, origNome: onde, destId: d.local && loc(d.local) && (!d.mover || d.noPin) ? d.local : null,
       destaque: d.destaque || (ant && ant.destaque) || '', img: d.img || (ant && ant.img) || '' });
     salvarVJ(); vjColocar = null; vjImg = ''; barra();
     if (key === rtFicha) partidaNaPosicao(true);
@@ -2880,8 +2970,12 @@
       txt = 'Ajustando vértices: arraste os pontos, puxe os pontos menores para criar novos, duplo clique remove';
       bts = '<button class="rt-bar-ok" onclick="RTRotas.editarVertices(null)">Concluir</button>';
     } else if (vjEnviar) {
-      txt = `Clique no destino de <b>${esc(vjEnviar.nome)}</b> · indo de`;
-      bts = Object.keys(VJ_ENVIO).map(k => `<button class="${vjEnviar.tid === k ? 'rt-bar-ok' : ''}" onclick="RTRotas.enviarTid('${k}')">${VJ_ENVIO[k]}</button>`).join('') + '<button onclick="RTRotas.enviarCancelar()">Cancelar</button>';
+      const m = vjEnviar.modif, vEnv = ultimaDe(vjEnviar.ficha), pers = vEnv && !ehMarco(vEnv) && !vEnv.simulada;
+      txt = m ? `Modificar a viagem de <b>${esc(vjEnviar.nome)}</b>: troque o transporte e aplique, ou clique num novo destino · indo de` : `Clique no destino (mapa ou pin) de <b>${esc(vjEnviar.nome)}</b> · indo de`;
+      bts = Object.keys(VJ_ENVIO).map(k => `<button class="${vjEnviar.tid === k ? 'rt-bar-ok' : ''}" onclick="RTRotas.enviarTid('${k}')">${VJ_ENVIO[k]}</button>`).join('')
+        + (m ? '<button class="rt-bar-ok" onclick="RTRotas.enviarAplicar()">Aplicar</button>' : '')
+        + (!m && pers ? '<button onclick="RTRotas.enviarPainel()" title="Abre o painel de Viagem com este personagem: rotas, Pokémon, grupo, horário">Mais opções</button>' : '')
+        + '<button onclick="RTRotas.enviarCancelar()">Cancelar</button>';
     } else if (vjColocar) {
       txt = `Clique no mapa para colocar <b>${esc(vjColocar.nome || nomeFicha(vjColocar.ficha))}</b>`;
       bts = '<button onclick="RTRotas.cancelarColocar()">Cancelar</button>';
@@ -3113,7 +3207,7 @@
       const imgs = el.querySelectorAll('.rt-pincard-fotos img'), ds = el.querySelectorAll('.rt-pincard-dots i'); if (!imgs.length) return;
       cardPin.i = (cardPin.i + 1) % imgs.length;
       imgs.forEach((im, k) => im.classList.toggle('on', k === cardPin.i)); ds.forEach((d, k) => d.classList.toggle('on', k === cardPin.i));
-    }, 2200);
+    }, 1400);
   }
   function iniciarCardPins() {
     if (!window.matchMedia || !matchMedia('(hover: hover)').matches) return; // celular: só o clique
@@ -3554,6 +3648,9 @@
   const popupOrig = window.abrirMapaPopup;
   window.abrirMapaPopup = function (id) {
     if (rtDraw && rtDraw.modo === 'trecho') { cliquePin(id); return; }
+    // enviando ou movendo um marcador: o pin do local vale como destino / nova posição
+    if (vjEnviar) { const q = posLocal(id); if (q) enviarPara(q.slice(), id); return; }
+    if (vjColocar) { const q = posLocal(id); if (q) { criarColocado(Object.assign({}, vjColocar, { local: id, noPin: true }), q.slice(), nomeDe(id)); jogadores(); } return; }
     if (rtDraw || rtArea) return;
     if (rtClimaOn) { const q = posLocal(id); if (q) { rtClimaPt = { p: q, ref: { tipo: 'local', id } }; rtRender(); } return; }
     if (rtMarcar === 'o') return; // pins principais não são partida (só pontos no território ou mini-locais)
@@ -3620,6 +3717,9 @@
     escolherFicha,
     adicionarAdm, moverAdm, removerAdm, verNpc, enviarAdm,
     enviarTid(t) { if (vjEnviar) { vjEnviar.tid = t; barra(); } },
+    enviarAplicar() { if (!vjEnviar || !vjEnviar.modif) return; const q = vjEnviar.destId && posLocal(vjEnviar.destId); enviarPara((q || vjEnviar.destPt).slice(), q ? vjEnviar.destId : null); },
+    async enviarPainel() { const f = vjEnviar && vjEnviar.ficha; vjEnviar = null; barra(); if (!f) return; rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem'); await escolherFicha(f); partidaNaPosicao(true); desenharPainel(); rtRender(); toast('Escolha o destino e a forma de viagem no painel.'); },
+    modificarViagem, cancelarModif, localMovido,
     enviarCancelar() { vjEnviar = null; barra(); },
     admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'), d = $('rtVjCampoDest'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; if (d) d.style.display = t === 'pokemon' ? '' : 'none'; },
     lerImagemAdm,
