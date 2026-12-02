@@ -10,12 +10,15 @@
 //   POST { action:'torneio_excluir', adm_nome, adm_senha, id }                           (só ADM)
 //   POST { action:'torneio_inscrever', token, slug, torneio, por }   (dono da ficha ou ADM)
 //   POST { action:'torneio_sair',      token, slug, torneio, por }   (dono da ficha ou ADM)
+//   POST { action:'torneio_amigo_sortear', torneio, adm_nome+adm_senha | token+slug+por }   (ADM ou moderador do torneio) sorteia e guarda CIFRADO
+//   POST { action:'torneio_amigo_ver',     token, slug, torneio }   (dono da ficha) devolve SÓ o par daquela ficha
 //
 // Permissões:
 //  - ADM: nome + senha conferidos em admin_login. Edita qualquer torneio, define `mods` e exclui.
 //  - Moderador: player listado em config.torneio_organizadores. Cria torneios (vira o `criador`) e
 //    edita apenas os que criou ou em que o ADM o colocou em `mods`. Não exclui nem altera `mods`.
 //  - Player: token da ficha conferido pelo Supabase. Dados do participante vêm SEMPRE da ficha no GitHub.
+const crypto = require('crypto');
 const { readFile, commit } = require('./_gh');
 
 const DIR = 'data/torneios/';
@@ -24,6 +27,7 @@ const ID = /^[a-z0-9]{1,60}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
 const FORMATOS = ['single', 'rr', 'pontos', 'sorteio', 'liga', 'gincana'];
 const STATUS = ['rascunho', 'inscricao', 'andamento', 'fim'];
+const AMIGO = 'data/amigo/';   // sorteio do amigo secreto, cifrado (nunca em texto puro)
 
 const err = (status, msg, code) => Object.assign(new Error(msg), { status, code });
 const parse = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
@@ -66,6 +70,7 @@ const cleanRod = (r, i) => {
   return o;
 };
 
+const mesmosPart = (a, b) => { const x = (a || []).map(p => p.id).sort(), y = (b || []).map(p => p.id).sort(); return x.length === y.length && x.every((v, i) => v === y[i]); };
 // cur = versão atual gravada (ou null); podeMods = só o ADM altera a lista de moderadores do torneio
 function limpar(t, id, at, cur, podeMods, criadorNovo) {
   const formato = FORMATOS.includes(t.formato) ? t.formato : 'single';
@@ -103,6 +108,9 @@ function limpar(t, id, at, cur, podeMods, criadorNovo) {
   if (criador != null) o.criador = S(criador, 40);
   const mods = podeMods && Array.isArray(t.mods) ? t.mods : (cur && cur.mods) || [];
   if (mods.length) o.mods = mods.slice(0, 50).map(x => S(x, 40));
+  // amigo secreto: só é definido ao CRIAR o evento; `amigoSorteio` vem sempre da versão gravada (o navegador não forja)
+  if (cur ? cur.amigo === true : t.amigo === true) o.amigo = true;
+  if (o.amigo && cur && cur.amigoSorteio) o.amigoSorteio = cur.amigoSorteio;
   return o;
 }
 function resumo(t) {
@@ -204,8 +212,14 @@ async function salvar(b, res, sbRpc) {
     fin = id;
     if (!cur || fin !== cur.id) { let n = 2; while (idx.some(x => x.id === fin && x.id !== (cur && cur.id))) fin = id + n++; }
     const t = limpar(t0, fin, Date.now(), cur, org.adm, org.adm ? null : org.pid);
+    if (cur && cur.amigoSorteio && !mesmosPart(cur.part, t.part))
+      throw err(409, 'O sorteio do amigo secreto já foi feito: não dá mais para mudar os inscritos.');
     const ch = [{ path: DIR + fin + '.json', content: JSON.stringify(t) }];
     if (cur && cur.id !== fin) { ch.push({ path: DIR + cur.id + '.json', content: null }); idx.splice(0, idx.length, ...idx.filter(x => x.id !== cur.id)); }
+    if (cur && cur.id !== fin) {   // renomeou: leva o sorteio cifrado junto
+      const a = await readFile(AMIGO + cur.id + '.json', parent);
+      if (a != null) ch.push({ path: AMIGO + fin + '.json', content: a }, { path: AMIGO + cur.id + '.json', content: null });
+    }
     ch.push(gravar(idx, t));
     b._saida = t;
     return ch;
@@ -220,7 +234,9 @@ async function excluir(b, res) {
   if (!ID.test(id)) throw err(400, 'Torneio inválido.');
   await commit(async parent => {
     const idx = parseIdx(await readFile(IDX, parent)).filter(x => x.id !== id);
-    return [{ path: DIR + id + '.json', content: null }, { path: IDX, content: JSON.stringify(idx) }];
+    const ch = [{ path: DIR + id + '.json', content: null }, { path: IDX, content: JSON.stringify(idx) }];
+    if ((await readFile(AMIGO + id + '.json', parent)) != null) ch.push({ path: AMIGO + id + '.json', content: null });
+    return ch;
   }, `torneio: excluir ${id}`);
   return res.json({ ok: true });
 }
@@ -237,6 +253,7 @@ async function inscrever(b, res, sbRpc) {
     saida = t;
     if (t.status === 'rascunho') throw err(404, 'Torneio não encontrado.');   // rascunho é invisível para players
     if (t.part.some(p => p.id === f.slug)) return [];
+    if (t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
     if (t.status !== 'inscricao') throw err(409, 'As inscrições deste torneio já foram encerradas.');
     if (!t.aberta) throw err(403, 'As inscrições deste torneio estão fechadas.');
     if (t.vagas && t.part.length >= t.vagas) throw err(409, 'Torneio cheio.');
@@ -259,6 +276,7 @@ async function sair(b, res, sbRpc) {
     if (!t) throw err(404, 'Torneio não encontrado.');
     saida = t;
     if (!t.part.some(p => p.id === f.slug)) return [];
+    if (t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto já foi feito: não dá mais para sair.');
     if (t.status !== 'inscricao') throw err(409, 'O torneio já começou. Fale com a organização para sair.');
     t.part = t.part.filter(p => p.id !== f.slug); t.at = Date.now();
     return [{ path: DIR + id + '.json', content: JSON.stringify(t) }, gravar(parseIdx(await readFile(IDX, parent)), t)];
@@ -266,11 +284,90 @@ async function sair(b, res, sbRpc) {
   return res.json({ ok: true, torneio: saida });
 }
 
+// ---------- Amigo secreto ----------
+// O sorteio é feito AQUI e gravado cifrado (AES-256-GCM) em data/amigo/<id>.json; o repositório pode ser público.
+// O torneio público guarda só `amigo:true` e `amigoSorteio:{at,n}`. A chave é a variável de ambiente AMIGO_KEY (Vercel).
+const chaveAmigo = () => {
+  const k = process.env.AMIGO_KEY;
+  if (!k || k.length < 16) throw err(500, 'Servidor sem AMIGO_KEY (variável de ambiente com 16+ caracteres) para guardar o amigo secreto.');
+  return crypto.createHash('sha256').update(k).digest();
+};
+function cifra(obj) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', chaveAmigo(), iv);
+  const d = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
+  return JSON.stringify({ v: 1, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), d: d.toString('base64') });
+}
+function decifra(txt) {
+  const j = parse(txt); if (!j || !j.d) return null;
+  const key = chaveAmigo();
+  try {
+    const dc = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(j.iv, 'base64'));
+    dc.setAuthTag(Buffer.from(j.tag, 'base64'));
+    return parse(Buffer.concat([dc.update(Buffer.from(j.d, 'base64')), dc.final()]).toString('utf8'));
+  } catch { return null; }
+}
+// { idDoQueDa: idDoQueRecebe }. Ninguém tira a si mesmo; evita personagens do mesmo player (se for impossível, relaxa).
+function pares(part) {
+  const chave = p => (p.pid == null || p.pid === '') ? 'x:' + p.id : String(p.pid);
+  const emb = a => { for (let i = a.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  for (const forte of [true, false])
+    for (let k = 0; k < 3000; k++) {
+      const r = emb([...part]);
+      if (part.every((p, i) => p.id !== r[i].id && (!forte || chave(p) !== chave(r[i])))) return Object.fromEntries(part.map((p, i) => [p.id, r[i].id]));
+    }
+  const r = emb([...part]);   // último recurso: um anel (cada um dá para o próximo)
+  return Object.fromEntries(r.map((p, i) => [p.id, r[(i + 1) % r.length].id]));
+}
+async function sortearAmigo(b, res, sbRpc) {
+  const org = await orgOk(b, sbRpc);
+  const id = String(b.torneio || '');
+  if (!ID.test(id)) throw err(400, 'Torneio inválido.');
+  chaveAmigo();   // falha cedo se faltar a chave
+  let saida = null;
+  await commit(async parent => {
+    const t = parse(await readFile(DIR + id + '.json', parent));
+    if (!t) throw err(404, 'Torneio não encontrado.');
+    if (!org.adm && String(t.criador) !== org.pid && !(t.mods || []).map(String).includes(org.pid))
+      throw err(403, 'Você não tem permissão para editar este torneio.');
+    if (!t.amigo) throw err(409, 'Este evento não tem amigo secreto ligado.');
+    if (t.amigoSorteio) throw err(409, 'O sorteio já foi feito e não pode ser refeito.');
+    if (t.part.length < 2) throw err(409, 'Precisa de pelo menos 2 participantes para sortear.');
+    const at = Date.now();
+    const par = pares(t.part);
+    t.amigoSorteio = { at, n: t.part.length }; t.at = at;
+    saida = t;
+    return [
+      { path: AMIGO + id + '.json', content: cifra({ at, ids: t.part.map(p => p.id).sort(), par }) },
+      { path: DIR + id + '.json', content: JSON.stringify(t) },
+      gravar(parseIdx(await readFile(IDX, parent)), t),
+    ];
+  }, `torneio: amigo secreto ${id}`);
+  return res.json({ ok: true, torneio: saida });   // só dados públicos; o resultado do sorteio nunca sai daqui
+}
+async function verAmigo(b, res, sbRpc) {
+  const f = await fichaDoToken(b, sbRpc);
+  const id = String(b.torneio);
+  const t = parse(await readFile(DIR + id + '.json'));
+  if (!t || t.status === 'rascunho') throw err(404, 'Torneio não encontrado.');
+  if (!t.amigo || !t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto ainda não foi feito.');
+  const s = decifra(await readFile(AMIGO + id + '.json'));
+  if (!s || !s.par || !Array.isArray(s.ids)) throw err(409, 'Sorteio indisponível. A organização precisa sortear de novo.');
+  const ids = t.part.map(p => p.id).sort();
+  if (ids.length !== s.ids.length || ids.some((x, i) => x !== s.ids[i])) throw err(409, 'Sorteio inconsistente com os inscritos. Fale com a organização.');
+  const alvo = s.par[f.slug];
+  if (!alvo) throw err(403, 'Esta ficha não participa do sorteio.');
+  const p = t.part.find(x => x.id === alvo);
+  if (!p) throw err(409, 'Sorteio desatualizado. A organização precisa sortear de novo.');
+  return res.json({ ok: true, amigo: { id: p.id, nome: p.nome, foto: p.foto, cor: p.cor, player: p.player }, at: t.amigoSorteio.at });
+}
+
 async function acao(nome, b, res, sbRpc) {
   if (nome === 'torneio_salvar') return salvar(b, res, sbRpc);
   if (nome === 'torneio_excluir') return excluir(b, res);
   if (nome === 'torneio_inscrever') return inscrever(b, res, sbRpc);
   if (nome === 'torneio_sair') return sair(b, res, sbRpc);
+  if (nome === 'torneio_amigo_sortear') return sortearAmigo(b, res, sbRpc);
+  if (nome === 'torneio_amigo_ver') return verAmigo(b, res, sbRpc);
   throw err(400, 'Ação desconhecida.');
 }
 module.exports = { lista, obter, acao };
