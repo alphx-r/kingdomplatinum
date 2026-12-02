@@ -538,6 +538,7 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
     <button class="fbtn" id="ab-f-pend" onclick="setAbFilter('pend')">Pendentes</button>
     <button class="fbtn" id="ab-f-appr" onclick="setAbFilter('appr')">Aprovadas</button>
     <span style="font-size:10px;color:var(--muted);margin-left:4px;font-family:var(--font-title);letter-spacing:.3px">A→Z</span>
+    <button class="btn btn-outline btn-sm" id="ab-title-btn" onclick="toggleTitleCase()" aria-pressed="false" title="Mostra todo nome com a inicial de cada palavra maiúscula (Ball Fetch, Honey Gather). Só muda como os nomes aparecem aqui: a chave salva no abilities.json continua minúscula com hífen (ball-fetch).">Aa Iniciais maiúsculas</button>
     <button class="btn btn-outline btn-sm" onclick="importAbilitiesFromPokeapi()" title="Busca todas as habilidades na PokeAPI e adiciona as que faltam (sem sobrescrever traduções já feitas). Nada é gravado até commitar." style="margin-left:auto">📥 Importar da PokeAPI</button>
     <button class="btn btn-outline btn-sm" id="ab-sync-btn" onclick="abSincronizar()" title="Traz para o ADM o que outros admins já commitaram no abilities.json, sem commitar nada. Suas alterações pendentes são preservadas.">🔄 Sincronizar</button>
     <button class="btn btn-success btn-sm" id="ab-backup-btn" onclick="backupAbilitiesNow()" title="Baixa o abilities.json do GitHub, mescla com as edições de outros admins e commita no repo alphx-r/kpfichas_db">📤 Commitar abilities.json</button>
@@ -746,7 +747,37 @@ function kpCommitAuthFail(res) {
 /* ══════════════════════════════════════════
    HELPERS
 ══════════════════════════════════════════ */
-function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1).replace(/-/g, ' '); }
+// Modo de exibição dos nomes: padrão "Ball fetch"; com o botão "Aa Iniciais maiúsculas" ligado, "Ball Fetch".
+// A CHAVE (name, ex.: ball-fetch) nunca muda: isto só altera como o nome aparece nesta página.
+let AB_TITLE = false;
+try { AB_TITLE = localStorage.getItem('ab_title_case') === '1'; } catch (e) {}
+function capModo(s, titulo) {
+  s = String(s == null ? '' : s);
+  return titulo ? s.replace(/-/g, ' ').replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase())
+                : s.charAt(0).toUpperCase() + s.slice(1).replace(/-/g, ' ');
+}
+function cap(s) { return capModo(s, AB_TITLE); }
+function abTitleBtn() {
+  const b = document.getElementById('ab-title-btn'); if (!b) return;
+  b.classList.toggle('btn-primary', AB_TITLE); b.classList.toggle('btn-outline', !AB_TITLE);
+  b.setAttribute('aria-pressed', AB_TITLE ? 'true' : 'false');
+}
+// Troca o modo e atualiza os nomes na tela SEM redesenhar a lista (cards abertos e textos ainda não salvos ficam como estão)
+function toggleTitleCase() {
+  const antes = AB_TITLE;
+  AB_TITLE = !AB_TITLE;
+  try { localStorage.setItem('ab_title_case', AB_TITLE ? '1' : '0'); } catch (e) {}
+  abTitleBtn();
+  (S.ab.all || []).forEach(a => {
+    const n = a.name, en = document.getElementById('ab-entry-' + n); if (!en) return;
+    const t = en.querySelector('.entry-name'); if (t) t.textContent = cap(n);
+    const inp = document.getElementById('ab-name-' + n);
+    if (inp && inp.value.trim() === capModo(n, antes)) inp.value = cap(n);   // só mexe no campo se ele não foi editado
+  });
+  toast(AB_TITLE ? 'Nomes com a inicial de cada palavra maiúscula (ex.: Ball Fetch).' : 'Nomes no formato padrão (ex.: Ball fetch).', 'ok');
+}
+document.addEventListener('DOMContentLoaded', abTitleBtn);
+abTitleBtn();
 // nome digitado -> chave (slug): minúsculas, espaços viram hífen, sem aspas/sinais que quebrem o HTML
 function kpSlug(v) { return String(v || '').trim().toLowerCase().replace(/['"<>&\\`]/g, '').replace(/\s+/g, '-'); }
 function kpAttr(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
