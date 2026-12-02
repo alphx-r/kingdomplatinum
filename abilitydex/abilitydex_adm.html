@@ -370,6 +370,12 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
 .badge-appr{background:var(--green-light);color:var(--green-dark)}
 .badge-pt{background:var(--brand-light);color:var(--brand-mid)}
 .badge-pend{background:var(--surface2);color:var(--muted)}
+.badge-adap{background:var(--accent-light);color:#9a5b00}
+.badge-rpg{background:var(--purple-light);color:var(--purple)}
+.badge-jogo{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 1px var(--border)}
+.alt-row{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1.5px solid var(--border);border-radius:8px;background:var(--surface2);cursor:pointer;font-size:12.5px;color:var(--text)}
+.alt-row input{margin-top:2px;width:16px;height:16px;accent-color:var(--accent-dark);flex:none}
+.alt-row small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
 
 .field-lbl{font-family:var(--font-body);font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;display:flex;align-items:center;gap:6px;color:var(--green-dark)}
 .field-pt{width:100%;font-size:13px;line-height:1.6;background:#fff;padding:11px 13px;border-radius:8px;border:1.5px solid var(--border);font-family:var(--font-body);resize:vertical;min-height:120px;outline:none;transition:border .2s;color:var(--text)}
@@ -537,6 +543,9 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
     <button class="fbtn on" id="ab-f-all" onclick="setAbFilter('all')">Todas</button>
     <button class="fbtn" id="ab-f-pend" onclick="setAbFilter('pend')">Pendentes</button>
     <button class="fbtn" id="ab-f-appr" onclick="setAbFilter('appr')">Aprovadas</button>
+    <button class="fbtn" id="ab-t-jogo" onclick="setAbTipo('jogo')" title="Só as habilidades iguais ao jogo (sem Adaptada nem Original)">Do jogo</button>
+    <button class="fbtn" id="ab-t-adap" onclick="setAbTipo('adap')" title="Só as habilidades que existem no jogo mas foram adaptadas pelo RPG">Adaptadas</button>
+    <button class="fbtn" id="ab-t-orig" onclick="setAbTipo('orig')" title="Só as habilidades originais: exclusivas do RPG, não existem no jogo">Originais</button>
     <span style="font-size:10px;color:var(--muted);margin-left:4px;font-family:var(--font-title);letter-spacing:.3px">A→Z</span>
     <button class="btn btn-outline btn-sm" id="ab-title-btn" onclick="toggleTitleCase()" aria-pressed="false" title="Mostra todo nome com a inicial de cada palavra maiúscula (Ball Fetch, Honey Gather). Só muda como os nomes aparecem aqui: a chave salva no abilities.json continua minúscula com hífen (ball-fetch).">Aa Iniciais maiúsculas</button>
     <button class="btn btn-outline btn-sm" onclick="importAbilitiesFromPokeapi()" title="Busca todas as habilidades na PokeAPI e adiciona as que faltam (sem sobrescrever traduções já feitas). Nada é gravado até commitar." style="margin-left:auto">📥 Importar da PokeAPI</button>
@@ -562,6 +571,8 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
       <div class="field-lbl">Descrição</div>
       <textarea class="field-pt" id="nab-ab_desc" rows="5" placeholder="Descrição do efeito…"></textarea>
     </div>
+    <label class="alt-row" style="margin-bottom:8px"><input type="checkbox" id="nab-adaptada" onchange="if(this.checked)document.getElementById('nab-original').checked=false"><span>Habilidade adaptada<small>Existe no jogo, mas o RPG mudou o efeito.</small></span></label>
+    <label class="alt-row" style="margin-bottom:12px"><input type="checkbox" id="nab-original" checked onchange="if(this.checked)document.getElementById('nab-adaptada').checked=false"><span>Habilidade original (exclusiva do RPG)<small>Não existe no jogo, foi criada pelo RPG. Nenhuma marcada = igual ao jogo.</small></span></label>
     <div class="modal-foot">
       <button class="btn btn-cancel" onclick="closeModal('new-ab-modal')">Cancelar</button>
       <button class="btn btn-primary" onclick="saveNewAbility()">✓ Adicionar à lista</button>
@@ -874,6 +885,16 @@ function setAbFilter(f) {
   ['all','pend','appr'].forEach(x => document.getElementById('ab-f-' + x)?.classList.toggle('on', x === f));
   applyAbFilter();
 }
+let abTipo = 'all';   // all | jogo | adap | orig  (alterna: clicar de novo no botão ativo limpa o filtro)
+// Tipo da habilidade: 'orig' = original (exclusiva do RPG) · 'adap' = adaptada (existe no jogo, RPG mudou) · 'jogo' = igual ao jogo.
+// `alterada` é a chave antiga: ainda é lida como adaptada e some do JSON quando a habilidade é salva de novo.
+function abTipoDe(db) { db = db || {}; return db.original ? 'orig' : (db.adaptada || db.alterada) ? 'adap' : 'jogo'; }
+const AB_TIPO_BADGE = { jogo: ['Do jogo', 'badge-jogo'], adap: ['Adaptada', 'badge-adap'], orig: ['Original', 'badge-rpg'] };
+function setAbTipo(t) {
+  abTipo = abTipo === t ? 'all' : t;
+  ['jogo', 'adap', 'orig'].forEach(k => document.getElementById('ab-t-' + k)?.classList.toggle('on', abTipo === k));
+  applyAbFilter();
+}
 function filterAb() { applyAbFilter(); }
 function applyAbFilter() {
   const q = document.getElementById('ab-search').value.toLowerCase();
@@ -882,7 +903,8 @@ function applyAbFilter() {
     const db = S.ab.dbMap[item.name] || {};
     const appr = !!db.approved;
     const fOk = abFilter === 'all' || (abFilter === 'appr' && appr) || (abFilter === 'pend' && !appr);
-    return nm && fOk;
+    const tOk = abTipo === 'all' || abTipoDe(db) === abTipo;
+    return nm && fOk && tOk;
   });
   renderAbList();
 }
@@ -905,6 +927,7 @@ function renderAbList() {
       <div class="entry-head" onclick="toggleEntry('ab-entry-${item.name}')">
         <span class="entry-name">${cap(item.name)}</span>
         <span class="badge ${appr?'badge-appr':hasDesc?'badge-pt':'badge-pend'}">${appr?'✓ Aprovada':hasDesc?'Rascunho':'Pendente'}</span>
+        <span class="badge ${AB_TIPO_BADGE[abTipoDe(db)][1]}" id="ab-tipo-${item.name}">${AB_TIPO_BADGE[abTipoDe(db)][0]}</span>
         <span class="chev">▼</span>
       </div>
       <div class="entry-body">
@@ -916,6 +939,9 @@ function renderAbList() {
             <div class="name-hint">Ao salvar, espaços viram hífen (ex.: “Shadow Aura” → shadow-aura). Pokémon que já usam esta habilidade continuam com o nome antigo.</div>
           </div>
         </div>
+
+        <label class="alt-row" style="margin-top:12px"><input type="checkbox" id="ab-adap-${item.name}" ${abTipoDe(db)==='adap'?'checked':''} onchange="if(this.checked)document.getElementById('ab-orig-${item.name}').checked=false"><span>Habilidade adaptada<small>Existe no jogo, mas o RPG mudou o efeito.</small></span></label>
+        <label class="alt-row" style="margin-top:8px"><input type="checkbox" id="ab-orig-${item.name}" ${abTipoDe(db)==='orig'?'checked':''} onchange="if(this.checked)document.getElementById('ab-adap-${item.name}').checked=false"><span>Habilidade original (exclusiva do RPG)<small>Não existe no jogo, foi criada pelo RPG. Nenhuma marcada = igual ao jogo. Vale ao salvar.</small></span></label>
 
         <div class="mv-section-lbl">📄 Descrição (pt-BR)</div>
         <div class="translate-row">
@@ -970,6 +996,11 @@ async function loadAbilities() {
 
 async function saveAb(name, approve) {
   const ab_desc = document.getElementById(`ab-desc-${name}`)?.value.trim() || '';
+  const adapEl = document.getElementById(`ab-adap-${name}`), origEl = document.getElementById(`ab-orig-${name}`);
+  const tipoAtual = abTipoDe(S.ab.dbMap[name]);
+  const orig = origEl ? origEl.checked : tipoAtual === 'orig';
+  const adap = !orig && (adapEl ? adapEl.checked : tipoAtual === 'adap');
+  const tipo = orig ? 'orig' : adap ? 'adap' : 'jogo';
   // nome editável: se mudou, a chave da habilidade muda (some a antiga, entra a nova)
   let newName = name;
   const nmEl = document.getElementById(`ab-name-${name}`);
@@ -985,7 +1016,8 @@ async function saveAb(name, approve) {
       abDelete(name);
       S.ab.dbMap[newName] = prev;
     }
-    const row = abUpsert({ name: newName, ab_desc, approved: approve });
+    // só grava a chave do tipo marcado; `alterada` (antiga) é removida
+    const row = abUpsert({ name: newName, ab_desc, approved: approve, adaptada: adap ? true : undefined, original: orig ? true : undefined, alterada: undefined });
     if (newName !== name) {   // chave nova: redesenha a lista e mantém o card aberto
       S.ab.all = S.ab.all.filter(a => a.name !== name);
       if (!S.ab.all.find(a => a.name === newName)) S.ab.all.push({ name: newName });
@@ -1004,6 +1036,9 @@ async function saveAb(name, approve) {
       entry.classList.toggle('has-pt', !!row.ab_desc);
       const badge = entry.querySelector('.badge');
       if (badge) { badge.textContent = approve ? '✓ Aprovada' : 'Rascunho'; badge.className = 'badge ' + (approve ? 'badge-appr' : 'badge-pt'); }
+      const tb = document.getElementById('ab-tipo-' + name);
+      if (tb) { tb.textContent = AB_TIPO_BADGE[tipo][0]; tb.className = 'badge ' + AB_TIPO_BADGE[tipo][1]; }
+      if (abTipo !== 'all' && abTipo !== tipo) applyAbFilter();   // saiu do filtro ativo
     }
     updateAbStats();
     toast(approve ? '✓ Aprovada — falta commitar o abilities.json' : '💾 Rascunho salvo — falta commitar o abilities.json', 'ok');
@@ -1149,7 +1184,14 @@ async function saveNewAbility() {
   if (!name) { toast('Nome é obrigatório.', 'err'); return; }
   try {
     const existia = !!S.ab.dbMap[name];
-    abUpsert({ name, ab_desc, approved: existia ? !!S.ab.dbMap[name].approved : false });
+    const row = { name, ab_desc, approved: existia ? !!S.ab.dbMap[name].approved : false };
+    if (!existia) {   // já existia: mantém o tipo que ela tem; nova: usa as caixas do formulário
+      const orig = !!document.getElementById('nab-original')?.checked;
+      const adap = !orig && !!document.getElementById('nab-adaptada')?.checked;
+      row.original = orig ? true : undefined;
+      row.adaptada = adap ? true : undefined;
+    }
+    abUpsert(row);
     if (!S.ab.all.find(a => a.name === name)) {
       S.ab.all.push({ name });
       S.ab.all.sort((a, b) => a.name.localeCompare(b.name));
@@ -1157,6 +1199,8 @@ async function saveNewAbility() {
     applyAbFilter();
     closeModal('new-ab-modal');
     ['nab-name', 'nab-ab_desc'].forEach(f => { const el = document.getElementById(f); if (el) el.value = ''; });
+    const nadap = document.getElementById('nab-adaptada'); if (nadap) nadap.checked = false;
+    const norig = document.getElementById('nab-original'); if (norig) norig.checked = true;
     const ne = document.getElementById('ab-entry-' + name);
     if (ne) { ne.classList.add('open'); ne.scrollIntoView({ block: 'nearest' }); }
     toast(`Ability "${cap(name)}" ${existia ? 'já existia' : 'adicionada'} — falta commitar o abilities.json.`, 'ok');
@@ -1314,11 +1358,11 @@ function chgRefresh() {
 function chgSoon() { clearTimeout(CHG.timer); CHG.timer = setTimeout(chgRefresh, 500); }
 
 /* ── Adaptador do AbilityDex: compara o estado atual com o abilities.json commitado no GitHub ── */
-const AB_FIELDS = [['ab_desc', 'Descrição'], ['approved', 'Aprovada']];
+const AB_FIELDS = [['ab_desc', 'Descrição'], ['approved', 'Aprovada'], ['adaptada', 'Adaptada'], ['original', 'Original (exclusiva do RPG)'], ['alterada', 'Alterada (chave antiga)']];
 function abPayload() {   // linhas completas (com campos extras), ordenadas por nome
   return Object.values(S.ab.dbMap).map(abStrip).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
-function abNorm(k, v) { if (k === 'approved') return !!v; return (v === undefined || v === '') ? null : v; }
+function abNorm(k, v) { if (k === 'approved' || k === 'adaptada' || k === 'original' || k === 'alterada') return !!v; return (v === undefined || v === '') ? null : v; }
 window.CHG_ADAPTER = {
   noun: 'habilidade',
   note: 'Só no navegador até commitar o abilities.json.',
