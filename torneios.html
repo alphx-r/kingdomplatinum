@@ -590,7 +590,7 @@ function finishRR(t){t.status=t.m.every(m=>m.sa!=null)?'fim':'andamento';if(t.st
 
 /* ───── Render ───── */
 const av=p=>`<span class="av" style="${p.cor?'background:'+p.cor:''}">${esc((p.ab||(p.nome||'?')[0]).toUpperCase())}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span>`;
-const who=(p,sub=true)=>`<span class="nm">${esc(p.nome)}${sub&&p.player?`<small>${esc(p.player)}</small>`:''}</span>`;
+const who=(p,sub=true)=>{const x=sub?[p.player,p.pk&&p.pk.nome?'Pokémon: '+p.pk.nome+(p.pk.spec?' ('+p.pk.spec+')':''):''].filter(Boolean).map(esc).join(' · '):'';return`<span class="nm">${esc(p.nome)}${x?`<small>${x}</small>`:''}</span>`};
 const stLabel=t=>t.status==='rascunho'?'Rascunho':t.status==='fim'?(t.formato==='sorteio'?'Sorteio realizado':'Finalizado'):t.status==='andamento'?'Em andamento':'Inscrições abertas';
 
 const ICO=p=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -746,7 +746,7 @@ function fichaBar(t){
   }
   let btns='';
   if(multi)btns+=`<button type="button" class="btn tr" onclick="trocarFicha()">${a?'Trocar ficha':'Escolher ficha'}</button>`;
-  if(ehInsc(t)&&t.aberta&&!t.amigoSorteio&&a)btns+=ja?`<button type="button" class="btn d" onclick="sairTorneio('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="add('${esc(a.id)}')">Inscrever</button>`;
+  if(ehInsc(t)&&t.aberta&&!t.amigoSorteio&&a)btns+=ja?`<button type="button" class="btn d" onclick="sairTorneio('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="inscrever('${esc(a.id)}')">Inscrever</button>`;
   const info=ehInsc(t)&&t.aberta?`${esc(S.me.nome)}, você pode inscrever até ${lim} personagem(ns) (${usados}/${lim} usado${usados===1?'':'s'})${cheio?'. Torneio cheio.':'.'}`:'';
   return`<div class="card lh"><div class="lhf">${a?lav(a):'<span class="lav">?</span>'}<div style="min-width:0"><div class="lhn">${a?esc(a.nome):'Nenhuma ficha escolhida'}</div><div class="lhu">${a?esc(a.player||S.me.nome||''):'Escolha com qual personagem você vai participar'}</div></div></div>
     ${btns?`<div class="lhx">${btns}</div>`:''}<div class="lhs"><span>${lbl}</span><b>${esc(val)}</b></div>${info?`<div class="lhm">${info}</div>`:''}</div>`;
@@ -796,7 +796,7 @@ function trocarFicha(){
   d.showModal();
 }
 function escolheFicha(id){S.fichaSel=id;try{sessionStorage.setItem(FKT,id)}catch{}try{localStorage.setItem(FKT,id)}catch{}$('#dlg').close();render()}
-const avList=l=>l.slice(0,80).map(c=>`<div class="pi">${av(c)}${who(c)}<button title="Adicionar" onclick="add('${esc(c.id)}')">+</button></div>`).join('')||'<p class="msg">Nenhum resultado.</p>';
+const avList=l=>l.slice(0,80).map(c=>`<div class="pi">${av(c)}${who(c)}<button title="Adicionar" onclick="inscrever('${esc(c.id)}')">+</button></div>`).join('')||'<p class="msg">Nenhum resultado.</p>';
 function bracket(t,ed){
   const n=t.m.length;
   return`<div class="bk">${t.m.map((rd,r)=>`<div class="rd"><h4>${n-r===1?'Final':n-r===2?'Semifinal':n-r===3?'Quartas de final':'Rodada '+(r+1)}</h4><div class="ms">${rd.map((m,i)=>matchBox(t,m,r,i,ed,r===n-1)).join('')}</div></div>`).join('')}</div>`;
@@ -829,6 +829,7 @@ function novoForm(){
   return`<div class="card" id="nf" data-eq="${S.eqp?'s':'n'}" data-fmt="${S.fmt}" style="margin-bottom:16px"><h3>Novo evento</h3>
   <div class="nf-sec first"><div class="nf-t">Identificação</div>
     <label class="fl">Nome do evento<input class="in" id="nn" placeholder="Ex.: Xmas Cup" oninput="lk()"></label>
+    <label class="fl" style="margin-top:12px">Link (slug) <small style="font-weight:500">(gerado a partir do nome; edite se quiser outro)</small><input class="in" id="nslug" placeholder="xmascup" oninput="lk('slug')" autocomplete="off"></label>
     <div class="lk" id="lk"></div>
     <label class="fl" style="margin-top:12px">Descrição e regras<textarea class="in" id="ndc" rows="3" placeholder="Regras, premiação, observações..."></textarea></label></div>
   <div class="nf-sec"><div class="nf-t">Tipo de evento</div>
@@ -875,14 +876,21 @@ function aplicaTipo(x,eqp,fmt,ne,crit){
   x.status=x.status==='rascunho'?'rascunho':'inscricao';x.m=[];x.champ=null;delete x.rod;delete x.jogos;delete x.fase;
 }
 const seedOpts=t=>[['ranking','Seed por ranking da ficha'],['aleatorio','Sorteio aleatório'],['ordem','Ordem de inscrição']].map(([v,l])=>`<option value="${v}" ${t.seed===v?'selected':''}>${l}</option>`).join('');
-function lk(){const e=$('#lk');if(e)e.textContent='Link: '+location.href.split('#')[0].split('?')[0]+'#'+(slug($('#nn')?.value||'')||'nomedoevento')}
+function lk(src){
+  const n=$('#nn'),sl=$('#nslug');if(!n)return;
+  if(sl){
+    if(src==='slug'){S.slugMan=!!sl.value.trim();sl.value=slug(sl.value)}
+    if(!S.slugMan)sl.value=slug(n.value)
+  }
+  const e=$('#lk');if(e)e.textContent='Link: '+location.href.split('#')[0].split('?')[0]+'#'+(slug((sl?sl.value:n.value)||'')||'nomedoevento')
+}
 
 /* ───── Ações ───── */
 async function criar(){
   const nome=$('#nn').value.trim();if(!nome)return toast('Dê um nome ao evento');
   if(S.online){try{await loadList()}catch{}}   /* ids vêm da lista atual do servidor, não de uma cópia velha */
   const n=parseInt($('#nv').value,10);
-  const t={id:uid(nome),nome,formato:S.fmt==='nenhuma'?'sorteio':S.fmt,status:'inscricao',seed:$('#ns').value,desc:$('#ndc').value.trim(),data:$('#nd').value,fim:$('#nf2').value,vagas:n>1?n:0,porPlayer:Math.max(1,parseInt($('#np').value,10)||1),md:parseInt($('#nm').value,10),aberta:$('#na').checked,part:[],m:[],champ:null,at:Date.now()};
+  const t={id:uid(slug($('#nslug')?.value||'')||nome),nome,formato:S.fmt==='nenhuma'?'sorteio':S.fmt,status:'inscricao',seed:$('#ns').value,desc:$('#ndc').value.trim(),data:$('#nd').value,fim:$('#nf2').value,vagas:n>1?n:0,porPlayer:Math.max(1,parseInt($('#np').value,10)||1),md:parseInt($('#nm').value,10),aberta:$('#na').checked,part:[],m:[],champ:null,at:Date.now()};
   if(t.formato==='rr'||t.formato==='liga'){const g=(id,d)=>{const v=parseInt($(id).value,10);return Number.isFinite(v)?v:d};t.pv=g('#npv',3);t.pe=g('#npe',1);t.pd=g('#npd',0)}
   if(t.fim&&!t.data)return toast('Informe o início para definir o término');
   if(t.fim&&t.data&&new Date(t.fim)<=new Date(t.data))return toast('O término precisa ser depois do início');
@@ -897,12 +905,27 @@ async function criar(){
   try{await persist(t,{novo:true})}catch(e){return toast(e.message)}
   S.cur=t;S.criando=false;S.tab='part';location.hash=t.id;render();
 }
-async function renomear(){
+function renomear(){
   if(!podeEditar(S.cur))return;
-  const t=S.cur,n=prompt('Novo nome do torneio:',t.nome);if(!n||!n.trim())return;
-  const old=t.id;
-  try{if(S.online){try{await loadList()}catch{}const f=await loadFull(old);if(f)setCur(f)}t.nome=n.trim();t.id=uid(t.nome,old);await persist(t,{de:old});S.list=S.list.filter(x=>x.id!==old)}
-  catch(e){t.id=old;return toast(e.message)}
+  const t=S.cur,d=$('#dlg');
+  d.innerHTML=`<h3>Renomear torneio</h3>
+  <label class="fl">Nome <small style="font-weight:500">(é o que todo mundo vê)</small><input class="in" id="rn" value="${esc(t.nome)}" style="text-align:left" onkeydown="if(event.key==='Enter')renomearSalvar()"></label>
+  <label class="fl" style="margin-top:12px">Link (slug)<input class="in" id="rs" value="${esc(t.id)}" style="text-align:left" oninput="this.value=slug(this.value)" autocomplete="off"></label>
+  <p class="msg" style="margin:10px 0 0">Mudar o nome <b>não</b> muda o link. Só altere o link se precisar: links já compartilhados deixam de funcionar.</p>
+  <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="$('#dlg').close()">Cancelar</button><button class="btn p" onclick="renomearSalvar()">Salvar</button></div>`;
+  d.showModal();
+}
+async function renomearSalvar(){
+  const t=S.cur,n=($('#rn').value||'').trim();
+  if(!n)return toast('Dê um nome ao evento');
+  const old=t.id,alvo=slug($('#rs').value||'')||old;
+  $('#dlg').close();
+  try{
+    if(S.online){try{await loadList()}catch{}const f=await loadFull(old);if(f)setCur(f)}
+    t.nome=n;
+    if(alvo!==old){t.id=uid(alvo,old);await persist(t,{de:old});S.list=S.list.filter(x=>x.id!==old)}
+    else await persist(t);
+  }catch(e){t.id=old;return toast(e.message)}
   location.hash=t.id;render();
 }
 /* alterar tipo do evento: participantes (individuais/equipes) + competição (eliminatória, todos contra todos, pontos, só sorteio) */
@@ -1026,7 +1049,7 @@ async function abrir(id){
 }
 function voltar(){S.cur=null;S.criando=false;history.replaceState(null,'',location.pathname+location.search);render();scrollTo(0,0)}
 function togPreview(){S.preview=!S.preview;S.criando=false;try{sessionStorage.setItem('kp_preview',S.preview?'1':'')}catch{}const b=document.getElementById('modsw');if(b){b.classList.toggle('off',S.preview);b.setAttribute('aria-checked',String(!S.preview));b.disabled=true}setTimeout(()=>{hubKey='';render();toast(S.preview?'Modo player ativado':'Modo MOD ativado')},b?180:0)}
-function novo(){if(!canEdit())return;S.cur=null;history.replaceState(null,'',location.pathname+location.search);S.criando=!S.criando;render();scrollTo(0,0);if(S.criando)$('#nn')?.focus()}
+function novo(){if(!canEdit())return;S.slugMan=false;S.cur=null;history.replaceState(null,'',location.pathname+location.search);S.criando=!S.criando;render();scrollTo(0,0);if(S.criando)$('#nn')?.focus()}
 function gerenciar(){
   if(!realAdmin()||S.preview)return;
   const d=$('#dlg');
@@ -1285,19 +1308,63 @@ async function recarregar(){
   $('#dlg').close();render();
 }
 addEventListener('scroll',()=>{const h=$('#pmh');if(!h)return;if(scrollY>90)h.classList.add('sm');else if(scrollY<15)h.classList.remove('sm')},{passive:true});
-async function add(id){
+/* ───── Escolha do Pokémon na inscrição (opcional) ───── */
+function pkLista(d){
+  if(!d||typeof d!=='object')return[];
+  let arr=null;
+  for(const k of['pokemon','pokemons','pokémon','pokes','pks','time','equipe','team','party']){if(Array.isArray(d[k])&&d[k].length){arr=d[k];break}}
+  if(!arr)for(const k of Object.keys(d)){if(/pok|pk|time|equipe|team|party/i.test(k)&&Array.isArray(d[k])&&d[k].length){arr=d[k];break}}
+  return(arr||[]).map((x,i)=>{
+    if(typeof x==='string')return x.trim()?{nome:x.trim(),foto:'',esp:''}:null;
+    if(!x||typeof x!=='object')return null;
+    const esp=String(x.especie||x['espécie']||x.species||x.pokemon||'').trim(),nome=String(x.apelido||x.nick||x.nickname||x.nome||x.name||esp).trim();
+    return nome?{nome,esp:esp&&esp!==nome?esp:'',foto:String(x.foto||x.sprite||x.img||x.imagem||x.image||'')}:null;
+  }).filter(Boolean);
+}
+async function inscrever(id){
   const c=S.chars.find(x=>x.id===id);if(!c)return;
   if(S.cur.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
-  if(!podeEditar(S.cur))return playerOp('torneio_inscrever',id);
+  const d=$('#dlg');S.pkOpts=[];S.pkSel=-1;S.pkId=id;
+  d.className='qm';
+  d.innerHTML=`<h3 style="text-align:center">Qual Pokémon?</h3><p class="msg" style="margin:-6px 0 12px;text-align:center">Escolha o Pokémon de ${esc(c.nome)} para este evento. É opcional.</p>
+  <div id="pkl"><p class="msg" style="text-align:center">Carregando Pokémon da ficha…</p></div>
+  <input class="in" id="pkx" placeholder="Ou digite o nome do Pokémon" style="margin-top:12px;text-align:left" oninput="pkDigita()" onkeydown="if(event.key==='Enter')pkConfirma()">
+  <label class="fl" style="margin-top:12px">Especificações <small style="font-weight:500">(opcional: nature, item, golpes, nível, variação…)</small><textarea class="in" id="pkesp" rows="2" maxlength="200" placeholder="Ex.: Nv. 50, Timid, Focus Sash" style="text-align:left;resize:vertical"></textarea></label>
+  <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="$('#dlg').close()">Cancelar</button><button class="btn p" onclick="pkConfirma()">Inscrever</button></div>`;
+  d.showModal();
+  let j=null;try{j=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(id),{cache:'no-store'}).then(r=>r.ok?r.json():null)}catch{}
+  if(S.pkId!==id||!d.open)return;
+  S.pkOpts=pkLista(j?.d);
+  $('#pkl').innerHTML=S.pkOpts.length?`<div class="qg">${S.pkOpts.map((p,i)=>`<button type="button" class="qc" data-i="${i}" onclick="pkEscolhe(${i})">${lav(p)}<b>${esc(p.nome)}</b><small>${esc(p.esp)}</small></button>`).join('')}</div>`:'<p class="msg" style="text-align:center">Nenhum Pokémon encontrado na ficha. Digite o nome abaixo ou inscreva sem Pokémon.</p>';
+}
+function pkEscolhe(i){
+  S.pkSel=S.pkSel===i?-1:i;
+  document.querySelectorAll('#pkl .qc').forEach(b=>b.classList.toggle('on',Number(b.dataset.i)===S.pkSel));
+  if(S.pkSel>=0)$('#pkx').value='';
+}
+function pkDigita(){S.pkSel=-1;document.querySelectorAll('#pkl .qc').forEach(b=>b.classList.remove('on'))}
+function pkConfirma(){
+  const id=S.pkId,txt=($('#pkx').value||'').trim();
+  const o=S.pkSel>=0?S.pkOpts[S.pkSel]:null;
+  const spec=($('#pkesp').value||'').trim().slice(0,200);
+  if(spec&&!o&&!txt)return toast('Escolha ou digite o Pokémon antes de adicionar especificações');
+  const pk=o?{nome:o.nome,...(o.esp?{esp:o.esp}:{}),...(o.foto?{foto:o.foto}:{})}:txt?{nome:txt}:null;
+  if(pk&&spec)pk.spec=spec;
+  $('#dlg').close();add(id,pk);
+}
+async function add(id,pk){
+  const c=S.chars.find(x=>x.id===id);if(!c)return;
+  if(S.cur.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
+  if(!podeEditar(S.cur))return playerOp('torneio_inscrever',id,pk);
   let rk=0;
   try{const j=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(id)).then(r=>r.ok?r.json():null);if(j?.d)rk=numPts(j.d.pts_ranking)}catch{}
-  mut(t=>{if(!ehInsc(t)||t.part.some(p=>p.id===id))return false;t.part.push({...c,ranking:rk})});
+  mut(t=>{if(!ehInsc(t)||t.part.some(p=>p.id===id))return false;t.part.push({...c,ranking:rk,...(pk?{pk}:{})})});
 }
-async function playerOp(action,slug){
+async function playerOp(action,slug,pk){
   const ses=sesF();
   if(!S.online)return toast('Servidor indisponível. Tente de novo mais tarde.');
   if(!ses?.token)return toast('Sua sessão expirou. Entre no site novamente.');
-  try{const j=await apiPost({action,token:ses.token,slug,torneio:S.cur.id,por:S.me?.nome});setCur(j.torneio);toList(S.cur);toast(action==='torneio_inscrever'?'Inscrição realizada!':'Inscrição cancelada.')}catch(e){toast(e.message)}
+  try{const j=await apiPost({action,token:ses.token,slug,torneio:S.cur.id,por:S.me?.nome,...(pk?{pokemon:pk}:{})});setCur(j.torneio);toList(S.cur);toast(action==='torneio_inscrever'?'Inscrição realizada!':'Inscrição cancelada.')}catch(e){toast(e.message)}
   render();
 }
 function avulso(){const v=$('#mn').value.trim();if(!v||S.cur.amigoSorteio)return;mut(t=>{t.part.push({id:'x'+Date.now().toString(36),nome:v,foto:'',cor:'',ranking:0,player:''})})}
