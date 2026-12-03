@@ -182,7 +182,16 @@ dialog h3{font-family:var(--font-title);color:var(--brand);margin-bottom:14px}
 .lh .lhs{text-align:right}.lh .lhs span{display:block;font:800 10px var(--font-body);letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}.lh .lhs b{font:800 22px var(--font-title);color:var(--text)}
 .lh .lhm{flex-basis:100%;font-size:12.5px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;margin-top:2px}
 dialog.qm{width:min(480px,94vw)}
-dialog.qm .qg{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-height:60vh;overflow-y:auto;padding:2px}
+dialog.qm .qg{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-height:50vh;overflow-y:auto;padding:2px}
+dialog.qm{max-height:94vh;overflow-y:auto}
+dialog.ed{width:min(760px,96vw);max-height:92vh;overflow-y:auto}
+.pkc{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 8px;border:2px solid var(--border2);border-radius:12px;background:var(--surface);color:var(--text);cursor:pointer;text-align:center;transition:border-color .15s,transform .15s}
+.pkc:hover{transform:translateY(-2px);border-color:var(--brand-mid)}.pkc.on{border-color:var(--accent);background:var(--accent-light)}
+.pkc .pki{position:relative;width:84px;height:84px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:var(--surface2);color:var(--brand);font:700 30px var(--font-title);overflow:hidden}
+.pkc .pki img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--surface2)}
+.pkc b{font:800 15px var(--font-title);word-break:break-word}.pkc small{font-size:12px;font-weight:700;color:var(--muted)}
+.tps{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin-top:2px}
+.tp{font:800 10.5px var(--font-body);color:#fff;padding:2px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.3px;text-shadow:0 1px 1px rgba(0,0,0,.35)}
 .qc{display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 10px;border:2px solid var(--border2);border-radius:12px;background:var(--surface);color:var(--text);cursor:pointer;text-align:center;transition:transform .15s,border-color .15s,box-shadow .15s}
 .qc:hover{transform:translateY(-2px);border-color:var(--brand-mid);box-shadow:0 6px 16px rgba(0,0,0,.18)}.qc.on{border-color:var(--accent);background:var(--accent-light)}
 .qc .lav{width:72px;height:72px;min-width:72px;font-size:28px}
@@ -338,7 +347,7 @@ async function loadFull(id){
   const r=await fetch('/api/ficha-salvar?torneio='+encodeURIComponent(id)+'&_='+Date.now(),{cache:'no-store'});
   return r.ok?r.json():null;
 }
-const resumo=t=>({id:t.id,nome:t.nome,formato:t.formato,nEquipes:t.nEquipes,status:t.status,desc:(t.desc||'').slice(0,200),data:t.data,fim:t.fim,vagas:t.vagas,aberta:t.aberta,nPart:t.part.length,avs:t.part.slice(0,4).map(p=>({nome:p.nome,foto:p.foto,cor:p.cor})),champ:t.champ,champNome:champNome(t),nomes:t.part.map(p=>p.nome+' '+(p.player||'')).join(' '),at:t.at});
+const resumo=t=>({id:t.id,nome:t.nome,formato:t.formato,nEquipes:t.nEquipes,status:t.status,desc:(t.desc||'').slice(0,200),data:t.data,fim:t.fim,vagas:t.vagas,aberta:t.aberta,inscAte:t.inscAte,nPart:t.part.length,avs:t.part.slice(0,4).map(p=>({nome:p.nome,foto:p.foto,cor:p.cor})),champ:t.champ,champNome:champNome(t),nomes:t.part.map(p=>p.nome+' '+(p.player||'')).join(' '),at:t.at});
 function toList(t){S.list=S.list.filter(x=>x.id!==t.id);S.list.unshift(S.online?resumo(t):t)}
 function setCur(t){if(S.cur&&S.cur!==t){Object.keys(S.cur).forEach(k=>delete S.cur[k]);Object.assign(S.cur,t)}else S.cur=t}
 /* login do organizador: nome+senha conferidos no servidor (admin_login), guardados só nesta aba */
@@ -475,6 +484,9 @@ function comps(t){
 const P=(t,id)=>comps(t).find(p=>p.id===id);
 /* rascunho = evento "fantasma": só organizadores veem; nas demais regras funciona como inscrição */
 const ehInsc=t=>t.status==='inscricao'||t.status==='rascunho';
+/* prazo de inscrições (opcional): passou do horário, players não entram nem saem; organizadores continuam podendo */
+const prazoVencido=t=>!!t&&!!t.inscAte&&new Date(t.inscAte).getTime()<=Date.now();
+const inscOn=t=>!!t&&!!t.aberta&&!prazoVencido(t);
 const visivel=t=>!t||t.status!=='rascunho'||canEdit();
 /* equipes sorteadas, competição ainda não iniciada */
 const aguardaIni=t=>t.status==='andamento'&&!!t.nEquipes&&t.formato!=='sorteio'&&t.formato!=='liga'&&!t.m?.length&&!Array.isArray(t.rod);
@@ -590,8 +602,9 @@ function finishRR(t){t.status=t.m.every(m=>m.sa!=null)?'fim':'andamento';if(t.st
 
 /* ───── Render ───── */
 const av=p=>`<span class="av" style="${p.cor?'background:'+p.cor:''}">${esc((p.ab||(p.nome||'?')[0]).toUpperCase())}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span>`;
-const who=(p,sub=true)=>{const x=sub?[p.player,p.pk&&p.pk.nome?'Pokémon: '+p.pk.nome+(p.pk.spec?' ('+p.pk.spec+')':''):''].filter(Boolean).map(esc).join(' · '):'';return`<span class="nm">${esc(p.nome)}${x?`<small>${x}</small>`:''}</span>`};
-const stLabel=t=>t.status==='rascunho'?'Rascunho':t.status==='fim'?(t.formato==='sorteio'?'Sorteio realizado':'Finalizado'):t.status==='andamento'?'Em andamento':'Inscrições abertas';
+const pkOk=p=>{const t=S.cur;return!!(p&&p.pk&&p.pk.nome&&t&&(t.pkVis||podeEditar(t)||(S.me&&String(p.pid)===String(S.me.id))))};
+const who=(p,sub=true)=>{const x=sub?[p.player,pkOk(p)?'Pokémon: '+p.pk.nome+(p.pk.lvl?' Nv. '+p.pk.lvl:''):''].filter(Boolean).map(esc).join(' · '):'';return`<span class="nm">${esc(p.nome)}${x?`<small>${x}</small>`:''}</span>`};
+const stLabel=t=>t.status==='rascunho'?'Rascunho':t.status==='fim'?(t.formato==='sorteio'?'Sorteio realizado':'Finalizado'):t.status==='andamento'?'Em andamento':prazoVencido(t)?'Inscrições encerradas':'Inscrições abertas';
 
 const ICO=p=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 let hubKey='';
@@ -623,13 +636,13 @@ const QI={
 const qi=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${QI[k]}</svg>`;
 const quando=d=>{if(!d)return'';const x=new Date(d);if(isNaN(x))return'';const dia=v=>{const y=new Date(v);y.setHours(0,0,0,0);return y.getTime()};const n=Math.round((dia(x)-dia(new Date()))/864e5);
   return n===0?'Hoje':n===1?'Amanhã':n>1?'em '+n+' dias':n===-1?'Ontem':'há '+(-n)+' dias'};
-const stCls=t=>t.status==='rascunho'?'d':t.status==='fim'?'f':t.status==='andamento'?'a':t.aberta===false?'c':'o';
-const stTxt=t=>t.status==='rascunho'?'Rascunho':ehInsc(t)&&t.aberta===false?'Inscrições fechadas':stLabel(t);
+const stCls=t=>t.status==='rascunho'?'d':t.status==='fim'?'f':t.status==='andamento'?'a':(t.aberta===false||prazoVencido(t))?'c':'o';
+const stTxt=t=>t.status==='rascunho'?'Rascunho':ehInsc(t)&&(t.aberta===false||prazoVencido(t))?'Inscrições fechadas':stLabel(t);
 function cardHtml(t){
   const n=nP(t),pct=t.vagas?Math.min(100,Math.round(n/t.vagas*100)):0,cs=stCls(t),sorteio=t.formato==='sorteio';
   const avs=(t.avs||(t.part||[]).slice(0,4)).slice(0,4),resto=n-avs.length;
   const q=t.status!=='fim'?quando(t.data):'',ch=champNome(t);
-  const meta=`<span>${qi(t.nEquipes?'equipes':'chave')}${esc(fmtLabel(t))}${t.nEquipes?' · '+t.nEquipes+' equipes':''}</span>${t.data?`<span>${qi('cal')}${periodo(t)}${q?`<em>${q}</em>`:''}</span>`:''}`;
+  const meta=`<span>${qi(t.nEquipes?'equipes':'chave')}${esc(fmtLabel(t))}${t.nEquipes?' · '+t.nEquipes+' equipes':''}</span>${t.data?`<span>${qi('cal')}${periodo(t)}${q?`<em>${q}</em>`:''}</span>`:''}${ehInsc(t)&&t.inscAte&&!prazoVencido(t)?`<span>${qi('cal')}Inscrições até ${esc(fmtData(t.inscAte))}</span>`:''}`;
   const foot=t.status==='fim'
     ?(ch?`<div class="tc-ch">${qi('trofeu')}<span>Campeão</span><b>${esc(ch)}</b></div>`:sorteio?`<div class="tc-ch">${qi('equipes')}<span>${t.nEquipes||''} equipes sorteadas</span></div>`:'')
     :'';
@@ -674,24 +687,23 @@ function detail(t){
   else if(S.tab==='class')body=`<div class="card">${classTable(t)}</div>`;
   else if(S.tab==='eq')body=equipes(t,false);
   else body=t.formato==='gincana'?gincanaView(t,ed):t.formato==='pontos'?pontosView(t,ed):t.formato==='rr'?rrGames(t,ed):t.formato==='liga'&&t.fase!=='playoffs'?ligaView(t,ed):bracket(t,ed);
-  const info=[fmtLabel(t),t.formato==='rr'||t.formato==='liga'?(p=>'V '+(p.v>0?'+':'')+p.v+' · E '+(p.e>0?'+':'')+p.e+' · D '+(p.d>0?'+':'')+p.d)(ptsR(t)):'',eqm?t.nEquipes+' equipes':'',aguarda?'Equipes sorteadas':stLabel(t),t.md>1?'Melhor de '+t.md:'',periodo(t),t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).join(' · ');
+  const info=[fmtLabel(t),t.formato==='rr'||t.formato==='liga'?(p=>'V '+(p.v>0?'+':'')+p.v+' · E '+(p.e>0?'+':'')+p.e+' · D '+(p.d>0?'+':'')+p.d)(ptsR(t)):'',eqm?t.nEquipes+' equipes':'',aguarda?'Equipes sorteadas':stLabel(t),t.md>1?'Melhor de '+t.md:'',periodo(t),ehInsc(t)&&t.inscAte?'Inscrições até '+fmtData(t.inscAte):'',t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).join(' · ');
   const g1=[ed&&t.status==='rascunho'?'<button class="btn p" onclick="publicar()">Publicar evento</button>':'',
     ed&&(t.formato==='rr'||t.formato==='liga')?'<button class="btn" onclick="editarPtsRR()">Pontos da partida</button>':'',
     ed&&t.formato==='liga'&&t.status==='andamento'&&t.fase!=='playoffs'?'<button class="btn a" onclick="encerrarLiga()">Encerrar liga e iniciar playoffs</button>':'',
     ed&&t.formato==='liga'&&t.fase==='playoffs'?'<button class="btn" onclick="voltarLiga()">Voltar para a liga</button>':'',
-    ed&&t.status==='inscricao'?`<button class="btn p" onclick="togInsc()">${t.aberta?'Fechar':'Abrir'} inscrições</button>`:'',
+    ed&&t.status==='inscricao'?(prazoVencido(t)?'<button class="btn" disabled title="Para reabrir, mude o prazo em Editar">Prazo encerrado</button>':`<button class="btn p" onclick="togInsc()">${t.aberta?'Fechar':'Abrir'} inscrições</button>`):'',
     ed&&!ehInsc(t)&&!soAmigo?'<button class="btn" onclick="reiniciar()">Reabrir inscrições</button>':'',
     ed&&soAmigo&&t.status==='andamento'?'<button class="btn a" onclick="encerrarAmigo()">Encerrar evento</button>':'',
     ed&&t.status!=='rascunho'&&!t.amigoSorteio?'<button class="btn" onclick="despublicar()">Voltar para rascunho</button>':'',
     ed&&eqm&&!ehInsc(t)?'<button class="btn a" onclick="resortear()">Sortear novamente</button>':'',
     ed&&ehPts(t)&&t.status==='andamento'&&!aguarda?'<button class="btn a" onclick="encerrarPts()">Encerrar e declarar campeão</button>':'',
     ed&&ehPts(t)&&t.status==='fim'?'<button class="btn" onclick="retomarPts()">Retomar pontuação</button>':''].join('');
-  const g2=[ed?'<button class="btn" onclick="renomear()">Renomear</button>'+(soAmigo?'':'<button class="btn" onclick="mudarTipo()">Alterar tipo</button>'):'',
-    ed&&realAdmin()?'<button class="btn" onclick="modsTorneio()">Moderadores</button><button class="btn d" onclick="excluir()">Excluir</button>':''].join('');
+  const g2=ed?'<button class="btn" onclick="editarEvento()">Editar</button>':'';
   const aviso=t.status==='rascunho'?'<div class="card" style="margin-bottom:14px;border-left:4px solid var(--accent)"><p class="msg" style="margin:0"><b>Rascunho.</b> Só organizadores veem este evento. Publique quando estiver pronto.</p></div>':'';
   const shr=!ehInsc(t)&&!soAmigo?`<button type="button" class="hist-img-btn ico shr" onclick="compartilharTorneio()" title="Compartilhar resultado" aria-label="Compartilhar resultado">${SVG_COMPARTILHAR}</button>`:'';
   return`${aviso}${fichaBar(t)}<div class="hd">${shr}<button class="bkl" onclick="voltar()">← Todos os torneios</button>
-    <h1>${esc(t.nome)}</h1><p class="sub" style="margin-bottom:0">${esc(info)}</p>${t.desc?`<p class="msg" style="white-space:pre-wrap;margin-top:8px">${esc(t.desc)}</p>`:''}
+    <h1>${esc(t.nome)}</h1><p class="sub" style="margin-bottom:0">${esc(info)}</p>${t.desc?`<p class="msg" style="white-space:pre-wrap;margin-top:8px">${esc(t.desc)}</p>`:''}${t.pkObrig?`<p class="msg" style="white-space:pre-wrap;margin-top:8px"><b>Inscrição com Pokémon.</b>${t.pkEsp?' '+esc(t.pkEsp):''}</p>`:''}
     ${g1||g2?`<div class="adm"><div class="adm-g">${g1}</div><div class="adm-g r">${g2}</div></div>`:''}</div>
     ${amigoCard(t,ed)}${ehInsc(t)||livre?'':`<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${S.tab===k?'on':''}" onclick="S.tab='${k}';render()">${l}</button>`).join('')}</div>`}${champ}${body}`;
 }
@@ -715,6 +727,7 @@ function selfCard(t){
   const wrap=h=>`<div class="card" style="margin-top:14px"><h3>Inscrição</h3>${h}</div>`;
   if(t.amigoSorteio)return wrap('<p class="msg" style="margin:0">As inscrições foram encerradas com o sorteio do amigo secreto.</p>');
   if(!t.aberta)return wrap('<p class="msg" style="margin:0">As inscrições deste torneio estão fechadas.</p>');
+  if(prazoVencido(t))return wrap(`<p class="msg" style="margin:0">O prazo de inscrições terminou em ${esc(fmtData(t.inscAte))}.</p>`);
   const me=S.me;
   if(me&&!S.ses?.token)return wrap('<p class="msg" style="margin:0 0 10px">Sua sessão expirou. Entre no site novamente para se inscrever.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Entrar no site</a>');
   if(!me)return wrap('<p class="msg" style="margin:0 0 10px">Entre com sua conta de player para inscrever seus personagens.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Entrar no site</a>');
@@ -742,12 +755,12 @@ function fichaBar(t){
   if(a){
     const eq=!ehInsc(t)&&ja&&(t.eq||[]).find(e=>e.membros.includes(a.id));
     if(eq){lbl='Equipe';val=eq.nome}
-    else val=ja?'Inscrito':(ehInsc(t)&&!t.aberta?'Fechada':'Não inscrito');
+    else val=ja?'Inscrito':(ehInsc(t)&&!inscOn(t)?'Fechada':'Não inscrito');
   }
   let btns='';
   if(multi)btns+=`<button type="button" class="btn tr" onclick="trocarFicha()">${a?'Trocar ficha':'Escolher ficha'}</button>`;
-  if(ehInsc(t)&&t.aberta&&!t.amigoSorteio&&a)btns+=ja?`<button type="button" class="btn d" onclick="sairTorneio('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="inscrever('${esc(a.id)}')">Inscrever</button>`;
-  const info=ehInsc(t)&&t.aberta?`${esc(S.me.nome)}, você pode inscrever até ${lim} personagem(ns) (${usados}/${lim} usado${usados===1?'':'s'})${cheio?'. Torneio cheio.':'.'}`:'';
+  if(ehInsc(t)&&inscOn(t)&&!t.amigoSorteio&&a)btns+=ja?`<button type="button" class="btn d" onclick="sairTorneio('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="inscrever('${esc(a.id)}')">Inscrever</button>`;
+  const info=ehInsc(t)&&inscOn(t)?`${esc(S.me.nome)}, você pode inscrever até ${lim} personagem(ns) (${usados}/${lim} usado${usados===1?'':'s'})${cheio?'. Torneio cheio.':'.'}${t.inscAte?' Inscrições até '+esc(fmtData(t.inscAte))+'.':''}`:(ehInsc(t)&&t.aberta&&prazoVencido(t)?`O prazo de inscrições terminou em ${esc(fmtData(t.inscAte))}.`:'');
   return`<div class="card lh"><div class="lhf">${a?lav(a):'<span class="lav">?</span>'}<div style="min-width:0"><div class="lhn">${a?esc(a.nome):'Nenhuma ficha escolhida'}</div><div class="lhu">${a?esc(a.player||S.me.nome||''):'Escolha com qual personagem você vai participar'}</div></div></div>
     ${btns?`<div class="lhx">${btns}</div>`:''}<div class="lhs"><span>${lbl}</span><b>${esc(val)}</b></div>${info?`<div class="lhm">${info}</div>`:''}</div>`;
 }
@@ -823,41 +836,55 @@ function classTable(t){
   return`<table><tr><th>#</th><th>Participante</th><th>J</th><th>V</th><th>E</th><th>D</th><th>SG</th><th>Pts</th></tr>${standings(t).map((s,i)=>`<tr><td>${i+1}</td><td><div class="row" style="flex-wrap:nowrap">${av(s.p)}${who(s.p)}</div></td><td>${s.j}</td><td>${s.v}</td><td>${s.e}</td><td>${s.d}</td><td>${s.sg>0?'+':''}${s.sg}</td><td><b>${s.pts}</b></td></tr>`).join('')}</table>`;
 }
 
-function novoForm(){
-  const e=(k,t)=>`<button type="button" class="opt chip ${(S.eqp?'s':'n')===k?'on':''}" data-g="e" data-k="${k}" onclick="setEqp('${k}')"><b>${t}</b></button>`;
-  const o=(k,t,d,c)=>`<button type="button" class="opt chip ${c||''} ${S.fmt===k?'on':''}" data-g="f" data-k="${k}" onclick="setFmt('${k}')"><b>${t}</b></button>`;
-  return`<div class="card" id="nf" data-eq="${S.eqp?'s':'n'}" data-fmt="${S.fmt}" style="margin-bottom:16px"><h3>Novo evento</h3>
-  <div class="nf-sec first"><div class="nf-t">Identificação</div>
-    <label class="fl">Nome do evento<input class="in" id="nn" placeholder="Ex.: Xmas Cup" oninput="lk()"></label>
-    <label class="fl" style="margin-top:12px">Link (slug) <small style="font-weight:500">(gerado a partir do nome; edite se quiser outro)</small><input class="in" id="nslug" placeholder="xmascup" oninput="lk('slug')" autocomplete="off"></label>
-    <div class="lk" id="lk"></div>
-    <label class="fl" style="margin-top:12px">Descrição e regras<textarea class="in" id="ndc" rows="3" placeholder="Regras, premiação, observações..."></textarea></label></div>
-  <div class="nf-sec"><div class="nf-t">Tipo de evento</div>
+function novoForm(t){
+  const ed=!!t,v=(k,d='')=>(ed&&t[k]!=null)?t[k]:d,sel=(a,b)=>String(a)===String(b)?'selected':'';
+  const crit=ed?(t.formato==='sorteio'?t.seed:t.seedEq):'aleatorio',trav=ed&&!ehInsc(t)?'disabled':'',tipoFixo=ed&&t.formato==='amigo',pkOn=ed&&!!t.pkObrig;
+  const e=(k,tx)=>`<button type="button" class="opt chip ${(S.eqp?'s':'n')===k?'on':''}" data-g="e" data-k="${k}" onclick="setEqp('${k}')"><b>${tx}</b></button>`;
+  const o=(k,tx,d,c)=>`<button type="button" class="opt chip ${c||''} ${S.fmt===k?'on':''}" data-g="f" data-k="${k}" onclick="setFmt('${k}')"><b>${tx}</b></button>`;
+  const tipoSec=tipoFixo?'':`<div class="nf-sec"><div class="nf-t">Tipo de evento ${ed&&!ehInsc(t)?'<i>mudar o tipo apaga resultados e equipes</i>':''}</div>
     <div class="nf-sub">Participantes</div>
     <div class="chips">${e('n','Individuais')}${e('s','Em equipes (sorteio)')}</div>
     <div class="nf-sub">Como se compete</div>
     <div class="chips">${o('single','Eliminatória')}${o('rr','Todos contra todos')}${o('liga','Liga + playoffs')}${o('pontos','Acúmulo de pontos')}${o('gincana','Gincana')}${o('amigo','Amigo secreto')}${o('nenhuma','Só o sorteio','','ft-s')}</div>
-    <p class="fdesc" id="fdesc">${esc(FDESC[S.fmt]||'')}</p></div>
+    <p class="fdesc" id="fdesc">${esc(FDESC[S.fmt]||'')}</p></div>`;
+  const acoes=ed
+    ?`<div class="nf-act" style="justify-content:space-between"><span style="display:flex;gap:10px;flex-wrap:wrap">${realAdmin()?`<button type="button" class="btn" onclick="$('#dlg').close();modsTorneio()">Moderadores</button><button type="button" class="btn d" onclick="$('#dlg').close();excluir()">Excluir</button>`:''}</span><span style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn" onclick="$('#dlg').close()">Cancelar</button><button type="button" class="btn p" onclick="salvaEdicao()">Salvar</button></span></div>`
+    :`<div class="nf-act"><button class="btn" onclick="S.criando=false;render()">Cancelar</button><button class="btn p" onclick="criar()">Criar evento</button></div>`;
+  return`<div class="card" id="nf" data-eq="${S.eqp?'s':'n'}" data-fmt="${S.fmt}" style="${ed?'margin:0;border:0;box-shadow:none;padding:0':'margin-bottom:16px'}"><h3>${ed?'Editar evento':'Novo evento'}</h3>
+  <div class="nf-sec first"><div class="nf-t">Identificação</div>
+    <label class="fl">Nome do evento<input class="in" id="nn" placeholder="Ex.: Xmas Cup" value="${esc(v('nome'))}" oninput="lk()"></label>
+    <label class="fl" style="margin-top:12px">Link (slug) <small style="font-weight:500">(gerado a partir do nome; edite se quiser outro)</small><input class="in" id="nslug" placeholder="xmascup" value="${esc(ed?t.id:'')}" oninput="lk('slug')" autocomplete="off"></label>
+    <div class="lk" id="lk"></div>
+    <label class="fl" style="margin-top:12px">Descrição e regras<textarea class="in" id="ndc" rows="3" placeholder="Regras, premiação, observações...">${esc(v('desc'))}</textarea></label></div>
+  ${tipoSec}
   <div class="nf-sec"><div class="nf-t">Quando <i>o término é opcional</i></div>
-    <div class="fg nf-2"><label class="fl">Início<input class="in" id="nd" type="datetime-local"></label>
-    <label class="fl">Término<input class="in" id="nf2" type="datetime-local"></label></div></div>
-  <div class="nf-sec"><div class="nf-t">Vagas e regras</div>
+    <div class="fg nf-2"><label class="fl">Início<input class="in" id="nd" type="datetime-local" value="${esc(v('data'))}"></label>
+    <label class="fl">Término<input class="in" id="nf2" type="datetime-local" value="${esc(v('fim'))}"></label></div></div>
+  <div class="nf-sec"><div class="nf-t">Vagas e regras ${trav?'<i>melhor de e seeds só mudam com as inscrições abertas</i>':''}</div>
     <div class="fg">
-     <label class="fl">Vagas <small style="font-weight:500">(vazio = sem limite)</small><input class="in" id="nv" type="number" min="2" placeholder="Ilimitado"></label>
-     <label class="fl">Personagens por player<input class="in" id="np" type="number" min="1" value="1"></label>
-     <label class="fl ft-s">Quantidade de equipes<input class="in" id="ne" type="number" min="2" value="2"></label>
-     <label class="fl ft-s">Critério do sorteio<select class="in" id="nsq"><option value="aleatorio">Totalmente aleatório</option><option value="ranking">Equilibrar por ranking da ficha</option></select></label>
-     <label class="fl ft-r">Pontos por vitória<input class="in" id="npv" type="number" step="1" value="3"></label>
-     <label class="fl ft-r">Pontos por empate<input class="in" id="npe" type="number" step="1" value="1"></label>
-     <label class="fl ft-r">Pontos por derrota<input class="in" id="npd" type="number" step="1" value="0"></label>
-     <label class="fl ft-c ft-m">Melhor de<select class="in" id="nm"><option value="1">1 partida</option><option value="3">3 partidas</option><option value="5">5 partidas</option></select></label>
-     <label class="fl ft-c ft-m">Seeds <small style="font-weight:500">(posição na chave)</small><select class="in" id="ns"><option value="ranking">Ranking da ficha</option><option value="aleatorio">Sorteio aleatório</option><option value="ordem">Ordem de inscrição</option></select></label>
+     <label class="fl">Vagas <small style="font-weight:500">(vazio = sem limite)</small><input class="in" id="nv" type="number" min="2" placeholder="Ilimitado" value="${v('vagas')||''}"></label>
+     <label class="fl">Personagens por player<input class="in" id="np" type="number" min="1" value="${v('porPlayer',1)||1}"></label>
+     <label class="fl ft-s">Quantidade de equipes<input class="in" id="ne" type="number" min="2" value="${v('nEquipes',2)||2}"></label>
+     <label class="fl ft-s">Critério do sorteio<select class="in" id="nsq"><option value="aleatorio" ${sel(crit,'aleatorio')}>Totalmente aleatório</option><option value="ranking" ${sel(crit,'ranking')}>Equilibrar por ranking da ficha</option></select></label>
+     <label class="fl ft-r">Pontos por vitória<input class="in" id="npv" type="number" step="1" value="${v('pv',3)}"></label>
+     <label class="fl ft-r">Pontos por empate<input class="in" id="npe" type="number" step="1" value="${v('pe',1)}"></label>
+     <label class="fl ft-r">Pontos por derrota<input class="in" id="npd" type="number" step="1" value="${v('pd',0)}"></label>
+     <label class="fl ft-c ft-m">Melhor de<select class="in" id="nm" ${trav}><option value="1" ${sel(v('md',1),1)}>1 partida</option><option value="3" ${sel(v('md',1),3)}>3 partidas</option><option value="5" ${sel(v('md',1),5)}>5 partidas</option></select></label>
+     <label class="fl ft-c ft-m">Seeds <small style="font-weight:500">(posição na chave)</small><select class="in" id="ns" ${trav}><option value="ranking" ${sel(v('seed','ranking'),'ranking')}>Ranking da ficha</option><option value="aleatorio" ${sel(v('seed'),'aleatorio')}>Sorteio aleatório</option><option value="ordem" ${sel(v('seed'),'ordem')}>Ordem de inscrição</option></select></label>
     </div></div>
   <div class="nf-sec"><div class="nf-t">Inscrições</div>
-    <div class="nf-opt"><label class="chk"><input type="checkbox" id="na" checked> Players podem se inscrever sozinhos</label>
-    <label class="chk"><input type="checkbox" id="nr"> Criar como rascunho (só organizadores veem; publique depois)</label></div></div>
-  <div class="nf-act"><button class="btn" onclick="S.criando=false;render()">Cancelar</button><button class="btn p" onclick="criar()">Criar evento</button></div></div>`;
+    <div class="nf-opt"><label class="fl">Inscrições até <small style="font-weight:500">(opcional: depois desse horário os players não podem mais se inscrever)</small><input class="in" id="nia" type="datetime-local" value="${esc(v('inscAte'))}"></label>
+    <label class="chk"><input type="checkbox" id="na" ${ed?(t.aberta?'checked':''):'checked'}> Players podem se inscrever sozinhos</label>
+    ${ed?'':'<label class="chk"><input type="checkbox" id="nr"> Criar como rascunho (só organizadores veem; publique depois)</label>'}</div></div>
+  <div class="nf-sec"><div class="nf-t">Pokémon na inscrição <i>desmarcado: ninguém precisa escolher Pokémon</i></div>
+    <div class="nf-opt"><label class="chk"><input type="checkbox" id="npk" ${pkOn?'checked':''} onchange="pkCfg()"> Exigir que o player escolha um Pokémon ao se inscrever</label>
+    <div id="npkx" style="display:${pkOn?'flex':'none'};flex-direction:column;gap:10px">
+      <label class="chk"><input type="checkbox" id="npkv" ${ed?(t.pkVis?'checked':''):'checked'}> Mostrar o Pokémon escolhido para todos <small style="font-weight:500;color:var(--muted)">(desmarcado: só organizadores e o próprio player veem)</small></label>
+      <label class="fl">Especificações do evento <small style="font-weight:500">(aparecem para quem se inscreve: tipo, nível máximo, regras do Pokémon…)</small><textarea class="in" id="npke" rows="2" maxlength="300" placeholder="Ex.: Somente Pokémon do tipo Gelo, até Nv. 50">${esc(v('pkEsp'))}</textarea></label>
+    </div></div></div>
+  ${acoes}</div>`;
 }
+function pkCfg(){const x=$('#npkx');if(x)x.style.display=$('#npk').checked?'flex':'none'}
 const FDESC={single:'Perdeu, está fora. Chave com byes automáticos até a final.',rr:'Cada um enfrenta todos. Vitória, empate e derrota valem pontos que você define (padrão 3 · 1 · 0).',liga:'Partidas lançadas ao longo da temporada somam pontos; no fim, os melhores disputam semifinal e final.',pontos:'Rodadas com pontuação lançada pelo organizador. Vence quem somar mais.',gincana:'Várias provas, cada uma com sua pontuação (por colocação ou livre). Vence quem somar mais.',nenhuma:'Apenas sorteia as equipes, sem competição.',amigo:'Sorteia em segredo quem tira quem entre os inscritos. Cada player vê só o próprio amigo secreto.'};
 const fdescAtu=()=>{const e=$('#fdesc');if(e)e.textContent=FDESC[S.fmt]||''};
 function setFmt(k){S.fmt=k;fdescAtu();const f=$('#nf');if(f)f.dataset.fmt=k;document.querySelectorAll('#nf .opt[data-g=f]').forEach(b=>b.classList.toggle('on',b.dataset.k===k));if(k==='amigo'&&S.eqp)setEqp('n')}
@@ -890,9 +917,10 @@ async function criar(){
   const nome=$('#nn').value.trim();if(!nome)return toast('Dê um nome ao evento');
   if(S.online){try{await loadList()}catch{}}   /* ids vêm da lista atual do servidor, não de uma cópia velha */
   const n=parseInt($('#nv').value,10);
-  const t={id:uid(slug($('#nslug')?.value||'')||nome),nome,formato:S.fmt==='nenhuma'?'sorteio':S.fmt,status:'inscricao',seed:$('#ns').value,desc:$('#ndc').value.trim(),data:$('#nd').value,fim:$('#nf2').value,vagas:n>1?n:0,porPlayer:Math.max(1,parseInt($('#np').value,10)||1),md:parseInt($('#nm').value,10),aberta:$('#na').checked,part:[],m:[],champ:null,at:Date.now()};
+  const t={id:uid(slug($('#nslug')?.value||'')||nome),nome,formato:S.fmt==='nenhuma'?'sorteio':S.fmt,status:'inscricao',seed:$('#ns').value,desc:$('#ndc').value.trim(),data:$('#nd').value,fim:$('#nf2').value,vagas:n>1?n:0,porPlayer:Math.max(1,parseInt($('#np').value,10)||1),md:parseInt($('#nm').value,10),aberta:$('#na').checked,inscAte:$('#nia').value,pkObrig:$('#npk').checked,pkVis:$('#npkv').checked,pkEsp:$('#npke').value.trim(),part:[],m:[],champ:null,at:Date.now()};
   if(t.formato==='rr'||t.formato==='liga'){const g=(id,d)=>{const v=parseInt($(id).value,10);return Number.isFinite(v)?v:d};t.pv=g('#npv',3);t.pe=g('#npe',1);t.pd=g('#npd',0)}
   if(t.fim&&!t.data)return toast('Informe o início para definir o término');
+  if(t.inscAte&&t.data&&new Date(t.inscAte)>new Date(t.data))return toast('O prazo de inscrições precisa ser antes do início do evento');
   if(t.fim&&t.data&&new Date(t.fim)<=new Date(t.data))return toast('O término precisa ser depois do início');
   let ne=0;
   if(S.eqp){
@@ -905,57 +933,58 @@ async function criar(){
   try{await persist(t,{novo:true})}catch(e){return toast(e.message)}
   S.cur=t;S.criando=false;S.tab='part';location.hash=t.id;render();
 }
-function renomear(){
+/* ───── Editar evento: um só botão, com tudo que existe na criação ───── */
+function editarEvento(){
   if(!podeEditar(S.cur))return;
   const t=S.cur,d=$('#dlg');
-  d.innerHTML=`<h3>Renomear torneio</h3>
-  <label class="fl">Nome <small style="font-weight:500">(é o que todo mundo vê)</small><input class="in" id="rn" value="${esc(t.nome)}" style="text-align:left" onkeydown="if(event.key==='Enter')renomearSalvar()"></label>
-  <label class="fl" style="margin-top:12px">Link (slug)<input class="in" id="rs" value="${esc(t.id)}" style="text-align:left" oninput="this.value=slug(this.value)" autocomplete="off"></label>
-  <p class="msg" style="margin:10px 0 0">Mudar o nome <b>não</b> muda o link. Só altere o link se precisar: links já compartilhados deixam de funcionar.</p>
-  <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="$('#dlg').close()">Cancelar</button><button class="btn p" onclick="renomearSalvar()">Salvar</button></div>`;
-  d.showModal();
+  S.eqp=!!t.nEquipes;S.fmt=t.formato==='sorteio'?'nenhuma':t.formato;S.slugMan=true;
+  d.className='ed';
+  d.innerHTML=novoForm(t);
+  d.showModal();lk();
 }
-async function renomearSalvar(){
-  const t=S.cur,n=($('#rn').value||'').trim();
-  if(!n)return toast('Dê um nome ao evento');
-  const old=t.id,alvo=slug($('#rs').value||'')||old;
+async function salvaEdicao(){
+  const t=S.cur;if(!podeEditar(t))return;
+  const nome=($('#nn').value||'').trim();if(!nome)return toast('Dê um nome ao evento');
+  const old=t.id,alvo=slug($('#nslug').value||'')||old;
+  const data=$('#nd').value,fim=$('#nf2').value;
+  if(fim&&!data)return toast('Informe o início para definir o término');
+  if(fim&&data&&new Date(fim)<=new Date(data))return toast('O término precisa ser depois do início');
+  if($('#nia').value&&data&&new Date($('#nia').value)>new Date(data))return toast('O prazo de inscrições precisa ser antes do início do evento');
+  const nv=parseInt($('#nv').value,10),vagas=nv>1?nv:0;
+  let ne=0;
+  if(S.eqp){ne=parseInt($('#ne').value,10);if(!(ne>=2))return toast('Informe ao menos 2 equipes');if(vagas&&vagas<ne)return toast('As vagas precisam ser pelo menos o número de equipes')}
+  if(vagas&&vagas<t.part.length)return toast('Já há '+t.part.length+' inscritos: as vagas não podem ser menos que isso');
+  const eqp=S.eqp,fmt=S.fmt,novoFmt=fmt==='nenhuma'?'sorteio':fmt;
+  const mudouTipo=novoFmt!==t.formato||ne!==(t.nEquipes||0);
+  if(mudouTipo&&!ehInsc(t)&&!confirm('Mudar o tipo apaga resultados e equipes e reabre as inscrições. Continuar?'))return;
+  const g=(id,d)=>{const x=parseInt($(id).value,10);return Number.isFinite(x)?x:d};
+  const f={nome,desc:$('#ndc').value.trim(),data,fim,vagas,porPlayer:Math.max(1,g('#np',1)),aberta:$('#na').checked,inscAte:$('#nia').value,pkObrig:$('#npk').checked,pkVis:$('#npkv').checked,pkEsp:($('#npke').value||'').trim()};
+  const crit=eqp?$('#nsq').value:null,seed=$('#ns').value,md=g('#nm',0),pts=[g('#npv',3),g('#npe',1),g('#npd',0)],insc=ehInsc(t),seedOk=['ranking','aleatorio','ordem'].includes(seed);
   $('#dlg').close();
   try{
-    if(S.online){try{await loadList()}catch{}const f=await loadFull(old);if(f)setCur(f)}
-    t.nome=n;
-    if(alvo!==old){t.id=uid(alvo,old);await persist(t,{de:old});S.list=S.list.filter(x=>x.id!==old)}
-    else await persist(t);
-  }catch(e){t.id=old;return toast(e.message)}
-  location.hash=t.id;render();
-}
-/* alterar tipo do evento: participantes (individuais/equipes) + competição (eliminatória, todos contra todos, pontos, só sorteio) */
-const MT={eqp:false,fmt:'single'};
-function mudarTipo(){
-  if(!podeEditar(S.cur))return;
-  const t=S.cur,d=$('#dlg');MT.eqp=!!t.nEquipes;MT.fmt=t.formato==='sorteio'?'nenhuma':t.formato;
-  const e=(k,n,ds)=>`<button type="button" class="opt ${(MT.eqp?'s':'n')===k?'on':''}" data-g="me" data-k="${k}" onclick="mtEqp('${k}')"><b>${n}</b><small>${ds}</small></button>`;
-  const o=(k,n,ds)=>`<button type="button" class="opt ${MT.fmt===k?'on':''}" data-g="mf" data-k="${k}" ${k==='nenhuma'?'id="mtnone"':''} style="${k==='nenhuma'&&!MT.eqp?'display:none':''}" onclick="mtFmt('${k}')"><b>${n}</b><small>${ds}</small></button>`;
-  d.innerHTML=`<h3>Alterar tipo do evento</h3>
-  <label class="fl" style="margin-bottom:6px">Participantes</label>
-  <div class="opts" style="grid-template-columns:1fr 1fr">${e('n','Individuais','Cada personagem por conta própria.')}${e('s','Equipes sorteadas','Inscritos sorteados em equipes.')}</div>
-  <label class="fl" style="margin:14px 0 6px">Competição</label>
-  <div class="opts" style="grid-template-columns:1fr">${o('single','Eliminatória simples','Perdeu, está fora.')}${o('rr','Todos contra todos','Vence quem somar mais pontos.')}${o('pontos','Acúmulo de pontos','Rodadas com pontuação lançada.')}${o('liga','Liga + playoffs','Partidas lançadas ao longo da temporada; os melhores vão aos playoffs.')}${o('gincana','Gincana','Provas com pontuação específica.')}${o('nenhuma','Só o sorteio','Sem competição.')}</div>
-  <label class="fl" id="mtne" style="margin-top:12px;${MT.eqp?'':'display:none'}">Quantidade de equipes<input class="in" id="mtn" type="number" min="2" value="${t.nEquipes||2}" style="width:100%;text-align:left"></label>
-  <p class="msg" style="margin:12px 0 0">${ehInsc(t)?'Os inscritos são mantidos.':'Atenção: resultados e equipes serão apagados e as inscrições reabertas. Os inscritos são mantidos.'}</p>
-  <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="$('#dlg').close()">Cancelar</button><button class="btn p" onclick="salvaTipo()">Salvar</button></div>`;
-  d.showModal();
-}
-function mtMark(){document.querySelectorAll('#dlg .opt[data-g=me]').forEach(b=>b.classList.toggle('on',b.dataset.k===(MT.eqp?'s':'n')));document.querySelectorAll('#dlg .opt[data-g=mf]').forEach(b=>b.classList.toggle('on',b.dataset.k===MT.fmt));$('#mtne').style.display=MT.eqp?'':'none';$('#mtnone').style.display=MT.eqp?'':'none'}
-function mtEqp(k){MT.eqp=k==='s';if(!MT.eqp&&MT.fmt==='nenhuma')MT.fmt='single';mtMark()}
-function mtFmt(k){MT.fmt=k;mtMark()}
-function salvaTipo(){
-  const t=S.cur,novo=MT.eqp&&MT.fmt==='nenhuma'?'sorteio':MT.fmt;
-  let ne=0;
-  if(MT.eqp){ne=parseInt($('#mtn').value,10);if(!(ne>=2))return toast('Informe ao menos 2 equipes');if(t.vagas&&t.vagas<ne)return toast('As vagas precisam ser pelo menos o número de equipes')}
-  if(novo===t.formato&&ne===(t.nEquipes||0)){$('#dlg').close();return}
-  if(!ehInsc(t)&&!confirm('Mudar o tipo apaga resultados e equipes e reabre as inscrições. Continuar?'))return;
-  const eqp=MT.eqp;$('#dlg').close();
-  mut(x=>{aplicaTipo(x,eqp,novo==='sorteio'?'nenhuma':novo,ne)},()=>{S.tab='part'});
+    await fila;
+    if(S.online){try{await loadList()}catch{}const r=await loadFull(old);if(r)setCur(r)}
+    const x=S.cur;
+    Object.assign(x,f);
+    if(mudouTipo){
+      if(seedOk)x.seed=seed;
+      if(md)x.md=md;
+      aplicaTipo(x,eqp,fmt,ne,crit);
+      S.tab='part';
+    }else{
+      if(x.formato!=='sorteio'&&insc&&seedOk){x.seed=seed;if(md&&['single','rr','liga'].includes(x.formato))x.md=md}
+      if(x.nEquipes){if(x.formato==='sorteio')x.seed=crit;else x.seedEq=crit}
+    }
+    if(x.formato==='rr'||x.formato==='liga'){x.pv=pts[0];x.pe=pts[1];x.pd=pts[2]}
+    if(alvo!==old){x.id=uid(alvo,old);await persist(x,{de:old});S.list=S.list.filter(y=>y.id!==old)}
+    else await persist(x);
+  }catch(e){
+    toast(e.message||'Erro ao salvar');
+    try{const r=S.online?await loadFull(old):null;if(r)setCur(r)}catch{}
+    return render();
+  }
+  if(S.cur.id!==old)location.hash=S.cur.id;
+  render();
 }
 /* ───── acúmulo de pontos ───── */
 const fmtN=n=>Number.isInteger(n)?String(n):String(+n.toFixed(2));
@@ -1308,48 +1337,86 @@ async function recarregar(){
   $('#dlg').close();render();
 }
 addEventListener('scroll',()=>{const h=$('#pmh');if(!h)return;if(scrollY>90)h.classList.add('sm');else if(scrollY<15)h.classList.remove('sm')},{passive:true});
-/* ───── Escolha do Pokémon na inscrição (opcional) ───── */
+/* ───── Pokémon na inscrição: só quando o evento exige (t.pkObrig) ───── */
+const TP={normal:['Normal','#9099a1'],fire:['Fogo','#ff9c54'],water:['Água','#4d90d5'],electric:['Elétrico','#e0b81c'],grass:['Planta','#63bc5a'],ice:['Gelo','#4fb8aa'],fighting:['Lutador','#ce416b'],poison:['Venenoso','#ab6ac8'],ground:['Terrestre','#d97746'],flying:['Voador','#8fa8dd'],psychic:['Psíquico','#f97176'],bug:['Inseto','#90c12c'],rock:['Pedra','#b3a373'],ghost:['Fantasma','#5269ac'],dragon:['Dragão','#0b6dc3'],dark:['Sombrio','#5a5465'],steel:['Aço','#5a8ea2'],fairy:['Fada','#ec8fe6']};
+const semAc=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const tpKey=s=>{const n=semAc(s);if(TP[n])return n;return Object.keys(TP).find(k=>semAc(TP[k][0])===n)||''};
+const tpChip=s=>{const k=tpKey(s);return`<span class="tp" style="background:${k?TP[k][1]:'#7a8696'}">${esc(k?TP[k][0]:s)}</span>`};
+const pkKey=(x,re)=>{const k=Object.keys(x).find(k=>re.test(k)&&x[k]!=null&&x[k]!==''&&typeof x[k]!=='object');return k?x[k]:''};
+function pkFoto(x){
+  let u=pkKey(x,/^(foto|sprite|img|imagem|image|icon|icone|ícone|art|artwork)/i);
+  if(!u)u=Object.values(x).find(v=>typeof v==='string'&&/\.(png|jpe?g|gif|webp|svg)(\?|#|$)/i.test(v))||'';
+  u=String(u).trim();
+  return u&&!/^(https?:|data:|\/)/i.test(u)?'/'+u:u;
+}
+function pkTipos(x){
+  let v=Object.keys(x).find(k=>/^(tipos?|tipagens?|types?)$/i.test(k)&&x[k]!=null&&x[k]!=='');
+  v=v?x[v]:[pkKey(x,/^(tipo|type)_?1$/i),pkKey(x,/^(tipo|type)_?2$/i)].filter(Boolean);
+  if(typeof v==='string')v=v.split(/[\/,;|]+/);
+  if(!Array.isArray(v))return[];
+  return v.map(t=>typeof t==='string'?t:(t&&(t.nome||t.name||(t.type&&t.type.name)))||'').map(s=>String(s).trim()).filter(Boolean).slice(0,2);
+}
 function pkLista(d){
   if(!d||typeof d!=='object')return[];
   let arr=null;
   for(const k of['pokemon','pokemons','pokémon','pokes','pks','time','equipe','team','party']){if(Array.isArray(d[k])&&d[k].length){arr=d[k];break}}
   if(!arr)for(const k of Object.keys(d)){if(/pok|pk|time|equipe|team|party/i.test(k)&&Array.isArray(d[k])&&d[k].length){arr=d[k];break}}
-  return(arr||[]).map((x,i)=>{
-    if(typeof x==='string')return x.trim()?{nome:x.trim(),foto:'',esp:''}:null;
+  if(arr&&arr[0]&&typeof arr[0]==='object')console.debug('[torneios] formato do Pokémon na ficha:',arr[0]);
+  return(arr||[]).map(x=>{
+    if(typeof x==='string')return x.trim()?{nome:x.trim(),esp:'',foto:'',lvl:'',tipos:[]}:null;
     if(!x||typeof x!=='object')return null;
-    const esp=String(x.especie||x['espécie']||x.species||x.pokemon||'').trim(),nome=String(x.apelido||x.nick||x.nickname||x.nome||x.name||esp).trim();
-    return nome?{nome,esp:esp&&esp!==nome?esp:'',foto:String(x.foto||x.sprite||x.img||x.imagem||x.image||'')}:null;
+    const esp=String(pkKey(x,/^(esp[eé]cie|species|pok[eé]mon)$/i)).trim(),nome=String(pkKey(x,/^(apelido|nick(name)?|nome|name)$/i)||esp).trim();
+    return nome?{nome,esp:esp&&esp!==nome?esp:'',foto:pkFoto(x),lvl:String(pkKey(x,/^(n[ií]vel|level|lvl|lv|nv)$/i)),tipos:pkTipos(x)}:null;
   }).filter(Boolean);
+}
+/* o que a ficha não traz (imagem/tipos) vem da PokeAPI pelo nome da espécie */
+const pkApi={};
+async function pkApiGet(n){
+  const k=semAc(n).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  if(!k)return null;if(k in pkApi)return pkApi[k];
+  try{const r=await fetch('https://pokeapi.co/api/v2/pokemon/'+k);if(!r.ok)throw 0;const j=await r.json();pkApi[k]={foto:j.sprites?.other?.['official-artwork']?.front_default||j.sprites?.front_default||'',tipos:(j.types||[]).map(x=>x.type.name)}}catch{pkApi[k]=null}
+  return pkApi[k];
+}
+function pkCards(){
+  const q=semAc(S.pkQ||''),L=S.pkOpts.map((p,i)=>[p,i]).filter(([p])=>!q||semAc(p.nome+' '+p.esp).includes(q));
+  if(!L.length)return'<p class="msg" style="text-align:center">Nenhum Pokémon da ficha com esse nome. Vale o nome digitado.</p>';
+  return`<div class="qg">${L.map(([p,i])=>`<button type="button" class="pkc${S.pkSel===i?' on':''}" data-i="${i}" onclick="pkEscolhe(${i})"><span class="pki">${esc((p.nome||'?')[0].toUpperCase())}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span><b>${esc(p.nome)}</b>${p.esp?`<small>${esc(p.esp)}</small>`:''}${p.lvl?`<small>Nv. ${esc(p.lvl)}</small>`:''}${p.tipos.length?`<span class="tps">${p.tipos.map(tpChip).join('')}</span>`:''}</button>`).join('')}</div>`;
+}
+async function pkEnriquece(id){
+  const falta=S.pkOpts.filter(p=>!p.foto||!p.tipos.length);if(!falta.length)return;
+  await Promise.all(falta.map(async p=>{const a=await pkApiGet(p.esp||p.nome);if(!a)return;if(!p.foto&&a.foto)p.foto=a.foto;if(!p.tipos.length&&a.tipos.length)p.tipos=a.tipos}));
+  if(S.pkId!==id||!$('#dlg').open||!$('#pkl')||!S.pkOpts.length)return;
+  $('#pkl').innerHTML=pkCards();
 }
 async function inscrever(id){
   const c=S.chars.find(x=>x.id===id);if(!c)return;
-  if(S.cur.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
-  const d=$('#dlg');S.pkOpts=[];S.pkSel=-1;S.pkId=id;
+  const t=S.cur;
+  if(t.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
+  if(!podeEditar(t)&&prazoVencido(t))return toast('O prazo de inscrições terminou.');
+  if(!t.pkObrig)return add(id);   /* evento sem Pokémon: inscreve direto */
+  const d=$('#dlg');S.pkOpts=[];S.pkSel=-1;S.pkQ='';S.pkId=id;
   d.className='qm';
-  d.innerHTML=`<h3 style="text-align:center">Qual Pokémon?</h3><p class="msg" style="margin:-6px 0 12px;text-align:center">Escolha o Pokémon de ${esc(c.nome)} para este evento. É opcional.</p>
+  d.innerHTML=`<h3 style="text-align:center">Qual Pokémon?</h3><p class="msg" style="margin:-6px 0 12px;text-align:center">Escolha o Pokémon de ${esc(c.nome)} para este evento.</p>
+  <input class="in" id="pkx" placeholder="Buscar Pokémon da ficha ou digitar o nome" style="display:block;width:100%;margin:0 0 12px;text-align:left" oninput="pkDigita()" onkeydown="if(event.key==='Enter')pkConfirma()" autocomplete="off">
+  ${t.pkEsp?`<div class="fdesc" style="margin:0 0 12px;white-space:pre-wrap"><b>Especificações do evento</b><br>${esc(t.pkEsp)}</div>`:''}
   <div id="pkl"><p class="msg" style="text-align:center">Carregando Pokémon da ficha…</p></div>
-  <input class="in" id="pkx" placeholder="Ou digite o nome do Pokémon" style="margin-top:12px;text-align:left" oninput="pkDigita()" onkeydown="if(event.key==='Enter')pkConfirma()">
-  <label class="fl" style="margin-top:12px">Especificações <small style="font-weight:500">(opcional: nature, item, golpes, nível, variação…)</small><textarea class="in" id="pkesp" rows="2" maxlength="200" placeholder="Ex.: Nv. 50, Timid, Focus Sash" style="text-align:left;resize:vertical"></textarea></label>
   <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="$('#dlg').close()">Cancelar</button><button class="btn p" onclick="pkConfirma()">Inscrever</button></div>`;
   d.showModal();
   let j=null;try{j=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(id),{cache:'no-store'}).then(r=>r.ok?r.json():null)}catch{}
   if(S.pkId!==id||!d.open)return;
   S.pkOpts=pkLista(j?.d);
-  $('#pkl').innerHTML=S.pkOpts.length?`<div class="qg">${S.pkOpts.map((p,i)=>`<button type="button" class="qc" data-i="${i}" onclick="pkEscolhe(${i})">${lav(p)}<b>${esc(p.nome)}</b><small>${esc(p.esp)}</small></button>`).join('')}</div>`:'<p class="msg" style="text-align:center">Nenhum Pokémon encontrado na ficha. Digite o nome abaixo ou inscreva sem Pokémon.</p>';
+  $('#pkl').innerHTML=S.pkOpts.length?pkCards():'<p class="msg" style="text-align:center">Nenhum Pokémon encontrado na ficha. Digite o nome abaixo.</p>';
+  pkEnriquece(id);
 }
 function pkEscolhe(i){
   S.pkSel=S.pkSel===i?-1:i;
-  document.querySelectorAll('#pkl .qc').forEach(b=>b.classList.toggle('on',Number(b.dataset.i)===S.pkSel));
-  if(S.pkSel>=0)$('#pkx').value='';
+  document.querySelectorAll('#pkl .pkc').forEach(b=>b.classList.toggle('on',Number(b.dataset.i)===S.pkSel));
 }
-function pkDigita(){S.pkSel=-1;document.querySelectorAll('#pkl .qc').forEach(b=>b.classList.remove('on'))}
+function pkDigita(){S.pkSel=-1;S.pkQ=$('#pkx').value||'';if(S.pkOpts.length)$('#pkl').innerHTML=pkCards()}
 function pkConfirma(){
-  const id=S.pkId,txt=($('#pkx').value||'').trim();
-  const o=S.pkSel>=0?S.pkOpts[S.pkSel]:null;
-  const spec=($('#pkesp').value||'').trim().slice(0,200);
-  if(spec&&!o&&!txt)return toast('Escolha ou digite o Pokémon antes de adicionar especificações');
-  const pk=o?{nome:o.nome,...(o.esp?{esp:o.esp}:{}),...(o.foto?{foto:o.foto}:{})}:txt?{nome:txt}:null;
-  if(pk&&spec)pk.spec=spec;
+  const id=S.pkId,txt=($('#pkx').value||'').trim(),o=S.pkSel>=0?S.pkOpts[S.pkSel]:null;
+  if(!o&&!txt)return toast('Escolha ou digite o Pokémon para se inscrever');
+  const pk=o?{nome:o.nome,...(o.esp?{esp:o.esp}:{}),...(o.foto?{foto:o.foto}:{}),...(o.lvl?{lvl:o.lvl}:{}),...(o.tipos.length?{tipos:o.tipos}:{})}:{nome:txt};
   $('#dlg').close();add(id,pk);
 }
 async function add(id,pk){
