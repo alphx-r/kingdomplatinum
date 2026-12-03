@@ -2623,6 +2623,35 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 addEventListener('pagehide',()=>{if(asOn())asRun()});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')setTimeout(()=>motivoPendente(true).catch(()=>0),400)});   /* voltou para a aba: pergunta o motivo do que foi gravado */
 addEventListener('beforeunload',e=>{if(asOn()&&asBase!==null&&(asBusy||asSnap()!==asBase)){e.preventDefault();e.returnValue=''}});
+/* ===== item usado / Honey Gather feitos no index: a mudança aparece na ficha aberta, sem recarregar =====
+   O index gasta e adiciona itens direto no servidor (consumir/adicionar). A ficha aberta ficava com o inventário velho
+   e o próximo autosave acusava "alterada em outro lugar". Ao voltar para a aba e a cada 30s, relê a ficha e aplica só
+   inventário e dinheiro (compra/venda) — e só se você NÃO mexeu neles aqui (f.d x f._bd); se mexeu, o merge do salvar resolve. */
+const SY_KS=['inventario','dinheiro'];let syBusy=false;
+const syBloq=()=>!!document.querySelector('dialog[open],.rd-gh')||!!document.activeElement?.matches?.('input,textarea,select');   /* digitando, arrastando ou com janela aberta: tenta no próximo ciclo */
+async function fichaSync(){
+ const F=f;
+ if(syBusy||asBusy||!F||!F.slug||!F._bd||F.slug!==parse()||document.visibilityState!=='visible'||syBloq())return;
+ syBusy=true;
+ try{
+  const j=await lerFicha(F.slug);
+  if(!j||!j.d||F!==f||asBusy||syBloq())return;
+  const eq0=!asOn()||asSnap()===asBase,mud=[];
+  SY_KS.forEach(k=>{
+   const srv=JSON.stringify(j.d[k]),base=JSON.stringify(F._bd[k]);
+   if(srv===base||JSON.stringify(F.d[k])!==base)return;   /* servidor igual ao que já tenho, ou eu mexi nisso aqui */
+   if(j.d[k]===undefined){delete F.d[k];delete F._bd[k]}else{F.d[k]=JSON.parse(srv);F._bd[k]=JSON.parse(srv)}
+   mud.push(k)});
+  if(!mud.length)return;
+  if(j.atualizado_em)F.atualizado_em=j.atualizado_em;
+  if(eq0&&asOn())asBase=asSnap();   /* não conta como alteração pendente: veio do servidor */
+  if(mud.length===1&&mud[0]==='inventario')rScope='inventario';
+  render();
+  toast(mud.includes('inventario')?'Inventário atualizado (item usado ou adicionado)':'Dinheiro atualizado',3500);
+ }catch(e){}finally{syBusy=false}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')fichaSync()});
+addEventListener('focus',()=>fichaSync());
+setInterval(fichaSync,30000);
 function route(){const id=++rid,s=parse();const p=!s?vLista(id):s==='desativadas'?vLista(id,true):vFicha(s,id);Promise.resolve(p).finally(fim);return p}
 function fim(){document.getElementById('loading-overlay')?.remove()}
 setTimeout(fim,8000);
