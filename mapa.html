@@ -1722,6 +1722,19 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
             </div>
             <div class="fb fb-ok" id="mapaFiltrosFbOk">✓ Nomes atualizados!</div>
             <div class="fb fb-err" id="mapaFiltrosFbErr">Erro ao salvar.</div>
+
+            <div style="border-top:1px solid var(--border);margin-top:22px;padding-top:16px">
+              <div style="font-size:13px;font-weight:700;margin-bottom:4px">Novo tipo de local</div>
+              <div style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.5">Cria um tipo novo (ex.: Natureza, Caverna, Construção). Ele aparece no filtro do mapa e no campo Tipo dos locais.</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr 70px;gap:10px;align-items:end">
+                <div><label>Nome</label><input type="text" id="mapaNovoTipoNome" placeholder="Ex.: Caverna" maxlength="40"/></div>
+                <div><label>Nome no filtro <span style="font-weight:400;text-transform:none">(plural)</span></label><input type="text" id="mapaNovoTipoPlural" placeholder="Ex.: Cavernas" maxlength="40"/></div>
+                <div><label>Cor</label><input type="color" id="mapaNovoTipoCor" value="#7c5c3c" style="width:100%;height:40px;padding:2px;border-radius:8px;border:1.5px solid var(--border)"/></div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn btn-primary" onclick="mapaTipoCriar()">+ Criar tipo</button></div>
+              <div class="fb fb-ok" id="mapaTipoFbOk">✓ Tipo criado!</div>
+              <div class="fb fb-err" id="mapaTipoFbErr">Erro ao criar.</div>
+            </div>
           </div>
 
           <!-- hidden inputs para modal (compatibilidade com mapaAdmSalvarFicha) -->
@@ -2095,6 +2108,37 @@ function mapaFiltrosCarregarInputs() {
     const el = document.getElementById('mapaFiltroLabel-' + t.id);
     if (el) el.value = labels[t.id] || '';
   });
+}
+// Cria um tipo novo em map_tipos (id = nome sem acento/espaço; ordem = último + 1)
+async function mapaTipoCriar() {
+  const ok = document.getElementById('mapaTipoFbOk'), err = document.getElementById('mapaTipoFbErr');
+  const msg = (el, t) => { if (!el) return; if (t) el.textContent = t; el.style.display = 'block'; setTimeout(() => el.style.display = 'none', 3000); };
+  const nome = document.getElementById('mapaNovoTipoNome').value.trim();
+  const plural = document.getElementById('mapaNovoTipoPlural').value.trim() || nome;
+  const cor = document.getElementById('mapaNovoTipoCor').value || '#7c5c3c';
+  const id = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (!id) return msg(err, 'Dê um nome ao tipo.');
+  if (MAPA_TIPOS.some(t => t.id === id)) return msg(err, 'Já existe um tipo com esse nome.');
+  const ordem = MAPA_TIPOS.reduce((m, t) => Math.max(m, Number(t.ordem) || 0), 0) + 1;
+  const novo = { id, label: nome, label_plural: plural, cor, bg: cor + '22', emoji: '', ordem };
+  // usa só as colunas que a tabela já tem (as do primeiro tipo carregado)
+  const modelo = MAPA_TIPOS[0];
+  const linha = modelo ? Object.fromEntries(Object.keys(modelo).filter(k => k in novo).map(k => [k, novo[k]])) : novo;
+  linha.id = id; linha.label = nome;
+  try {
+    const r = await fetch(`${SUPA_URL}/rest/v1/map_tipos`, { method: 'POST', headers: SUPA_HEADERS, body: JSON.stringify(linha) });
+    if (!r.ok) throw new Error(r.status + ' ' + await r.text());
+    MAPA_TIPOS.push(Object.assign({}, novo, linha));
+    _buildTipoHelpers();
+    try { localStorage.setItem('mapa_tipos_cache', JSON.stringify(MAPA_TIPOS)); } catch(e) {}
+    popularSelectTipos('mapaNovoTipo', 'mapaLocalEditTipo');
+    renderMapaFiltros(); mapaFiltrosCarregarInputs();
+    ['mapaNovoTipoNome', 'mapaNovoTipoPlural'].forEach(i => document.getElementById(i).value = '');
+    msg(ok, '✓ Tipo "' + nome + '" criado!');
+  } catch(e) {
+    console.error('[mapa] criar tipo:', e);
+    msg(err, 'Erro ao criar o tipo.');
+  }
 }
 async function mapaFiltrosSalvar() {
   const fb = document.getElementById('mapaFiltrosFbOk');
