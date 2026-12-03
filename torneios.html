@@ -1358,16 +1358,11 @@ function pkTipos(x){
 }
 function pkLista(d){
   if(!d||typeof d!=='object')return[];
-  let arr=null;
-  for(const k of['pokemon','pokemons','pokémon','pokes','pks','time','equipe','team','party']){if(Array.isArray(d[k])&&d[k].length){arr=d[k];break}}
-  if(!arr)for(const k of Object.keys(d)){if(/pok|pk|time|equipe|team|party/i.test(k)&&Array.isArray(d[k])&&d[k].length){arr=d[k];break}}
-  if(arr&&arr[0]&&typeof arr[0]==='object')console.debug('[torneios] formato do Pokémon na ficha:',arr[0]);
-  return(arr||[]).map(x=>{
-    if(typeof x==='string')return x.trim()?{nome:x.trim(),esp:'',foto:'',lvl:'',tipos:[]}:null;
-    if(!x||typeof x!=='object')return null;
-    const esp=String(pkKey(x,/^(esp[eé]cie|species|pok[eé]mon)$/i)).trim(),nome=String(pkKey(x,/^(apelido|nick(name)?|nome|name)$/i)||esp).trim();
-    return nome?{nome,esp:esp&&esp!==nome?esp:'',foto:pkFoto(x),lvl:String(pkKey(x,/^(n[ií]vel|level|lvl|lv|nv)$/i)),tipos:pkTipos(x)}:null;
-  }).filter(Boolean);
+  const mk=(x,box)=>{
+    if(!x||typeof x!=='object'||!String(x.nome||'').trim())return null;
+    return{nome:String(x.nome).trim(),apelido:String(x.apelido||'').trim(),foto:pkFoto(x),lvl:String(pkKey(x,/^(level|nivel|nível|lvl)$/i)),tipos:pkTipos(x),shiny:semAc(x.feature||'')==='shiny',box};
+  };
+  return[...(Array.isArray(d.time)?d.time:[]).map(x=>mk(x,false)),...(Array.isArray(d.box)?d.box:[]).map(x=>mk(x,true))].filter(Boolean);
 }
 /* o que a ficha não traz (imagem/tipos) vem da PokeAPI pelo nome da espécie */
 const pkApi={};
@@ -1378,13 +1373,13 @@ async function pkApiGet(n){
   return pkApi[k];
 }
 function pkCards(){
-  const q=semAc(S.pkQ||''),L=S.pkOpts.map((p,i)=>[p,i]).filter(([p])=>!q||semAc(p.nome+' '+p.esp).includes(q));
+  const q=semAc(S.pkQ||''),L=S.pkOpts.map((p,i)=>[p,i]).filter(([p])=>!q||semAc(p.nome+' '+p.apelido).includes(q));
   if(!L.length)return'<p class="msg" style="text-align:center">Nenhum Pokémon da ficha com esse nome. Vale o nome digitado.</p>';
-  return`<div class="qg">${L.map(([p,i])=>`<button type="button" class="pkc${S.pkSel===i?' on':''}" data-i="${i}" onclick="pkEscolhe(${i})"><span class="pki">${esc((p.nome||'?')[0].toUpperCase())}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span><b>${esc(p.nome)}</b>${p.esp?`<small>${esc(p.esp)}</small>`:''}${p.lvl?`<small>Nv. ${esc(p.lvl)}</small>`:''}${p.tipos.length?`<span class="tps">${p.tipos.map(tpChip).join('')}</span>`:''}</button>`).join('')}</div>`;
+  return`<div class="qg">${L.map(([p,i])=>`<button type="button" class="pkc${S.pkSel===i?' on':''}" data-i="${i}" onclick="pkEscolhe(${i})"><span class="pki">${esc((p.nome||'?')[0].toUpperCase())}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span><b>${esc(p.nome)}</b>${p.apelido&&semAc(p.apelido)!==semAc(p.nome)?`<small>“${esc(p.apelido)}”</small>`:''}${p.lvl||p.shiny?`<small>${[p.lvl?'Nv. '+esc(p.lvl):'',p.shiny?'Shiny':''].filter(Boolean).join(' · ')}</small>`:''}${p.box?'<small>Box</small>':''}${p.tipos.length?`<span class="tps">${p.tipos.map(tpChip).join('')}</span>`:''}</button>`).join('')}</div>`;
 }
 async function pkEnriquece(id){
   const falta=S.pkOpts.filter(p=>!p.foto||!p.tipos.length);if(!falta.length)return;
-  await Promise.all(falta.map(async p=>{const a=await pkApiGet(p.esp||p.nome);if(!a)return;if(!p.foto&&a.foto)p.foto=a.foto;if(!p.tipos.length&&a.tipos.length)p.tipos=a.tipos}));
+  await Promise.all(falta.map(async p=>{const a=await pkApiGet(p.nome);if(!a)return;if(!p.foto&&a.foto)p.foto=a.foto;if(!p.tipos.length&&a.tipos.length)p.tipos=a.tipos}));
   if(S.pkId!==id||!$('#dlg').open||!$('#pkl')||!S.pkOpts.length)return;
   $('#pkl').innerHTML=pkCards();
 }
@@ -1416,7 +1411,7 @@ function pkDigita(){S.pkSel=-1;S.pkQ=$('#pkx').value||'';if(S.pkOpts.length)$('#
 function pkConfirma(){
   const id=S.pkId,txt=($('#pkx').value||'').trim(),o=S.pkSel>=0?S.pkOpts[S.pkSel]:null;
   if(!o&&!txt)return toast('Escolha ou digite o Pokémon para se inscrever');
-  const pk=o?{nome:o.nome,...(o.esp?{esp:o.esp}:{}),...(o.foto?{foto:o.foto}:{}),...(o.lvl?{lvl:o.lvl}:{}),...(o.tipos.length?{tipos:o.tipos}:{})}:{nome:txt};
+  const pk=o?{nome:o.nome,...(o.apelido?{apelido:o.apelido}:{}),...(o.foto?{foto:o.foto}:{}),...(o.lvl?{lvl:o.lvl}:{}),...(o.tipos.length?{tipos:o.tipos}:{}),...(o.shiny?{shiny:true}:{})}:{nome:txt};
   $('#dlg').close();add(id,pk);
 }
 async function add(id,pk){
