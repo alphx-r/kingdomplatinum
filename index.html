@@ -14457,8 +14457,8 @@ function pkCaptSync(){
     b.hidden=!f;
     if(!f) return;
     const ja=!!(f._origens&&f._origens.has(pkCaptOrigem(b.dataset.eid,parseInt(b.dataset.idx,10))));
-    b.classList.toggle('capt',ja); b.disabled=ja;
-    b.title=ja?'Já está na ficha':'Capturar: adicionar à ficha'; b.setAttribute('aria-label',b.title);
+    b.classList.toggle('capt',ja); b.disabled=false;
+    b.title=ja?'Capturado — toque para desfazer a captura':'Capturar: adicionar à ficha'; b.setAttribute('aria-label',b.title);
   });
   // Se as fichas do player ainda não foram carregadas (ex.: página recém-aberta), busca agora (até 4 tentativas)
   try{
@@ -14476,8 +14476,8 @@ function pkCaptBtnHtml(pk,c){
   if(!pk||!pk.nome||pk.nome==='???'||pk.naoCapturavel) return '';
   const ficha = (typeof fichaIntegradaDoPersonagem==='function') ? fichaIntegradaDoPersonagem(c.pers) : null;
   const ja = !!(ficha && ficha._origens && ficha._origens.has(pkCaptOrigem(c.eid,c.idx)));
-  const tip = ja ? 'Já está na ficha' : 'Capturar: adicionar à ficha';
-  return `<button type="button" class="hp-cap${ja?' capt':''}"${ficha?'':' hidden'} data-pers="${_rolEsc(String(c.pers||''))}" data-eid="${_rolEsc(String(c.eid))}" data-idx="${c.idx}"${ja?' disabled':''} title="${tip}" aria-label="${tip}" onclick="event.stopPropagation();pkCapturarPedir(this)">${SVG_POKEBOLA_CAPT}</button>`;
+  const tip = ja ? 'Capturado — toque para desfazer a captura' : 'Capturar: adicionar à ficha';
+  return `<button type="button" class="hp-cap${ja?' capt':''}"${ficha?'':' hidden'} data-pers="${_rolEsc(String(c.pers||''))}" data-eid="${_rolEsc(String(c.eid))}" data-idx="${c.idx}" title="${tip}" aria-label="${tip}" onclick="event.stopPropagation();pkCapturarPedir(this)">${SVG_POKEBOLA_CAPT}</button>`;
 }
 function pkCaptModal(titulo, htmlMsg, okTxt, bolas){
   return new Promise(resolve=>{
@@ -14496,8 +14496,48 @@ function pkCaptModal(titulo, htmlMsg, okTxt, bolas){
     const ok=ov.querySelector('[data-r="1"]'); if(ok) ok.focus();
   });
 }
+// Marca/desmarca a pokébola de um Pokémon da rolagem (todas as cópias do botão na tela)
+function pkCaptMarcar(eid,idx,on){
+  document.querySelectorAll('.hp-cap').forEach(b=>{ if(b.dataset.eid===String(eid)&&parseInt(b.dataset.idx,10)===idx){
+    b.classList.toggle('capt',on); b.disabled=false;
+    b.title=on?'Capturado — toque para desfazer a captura':'Capturar: adicionar à ficha'; b.setAttribute('aria-label',b.title); } });
+}
+// Toque na pokébola preenchida: pergunta se quer desfazer. Só atualiza a tela depois que o servidor confirmar.
+// Servidor: POST /api/ficha-salvar {action:'desfazer_captura', token, slug, op:'rol:<id>:<pos>'} → {ok, inventario?}
+async function pkDesfazerCaptura(btn){
+  if(!btn||btn.classList.contains('busy')) return;
+  const eid=btn.dataset.eid, idx=parseInt(btn.dataset.idx,10);
+  const e=historico.find(h=>String(h.id)===String(eid));
+  const pk=e&&Array.isArray(e.pokes)?e.pokes[idx]:null;
+  if(!pk||!pk.nome){ imgToast('Pokémon inválido.'); return; }
+  const sess=sessaoFichaNova();
+  const ficha=fichaIntegradaDoPersonagem(e.personagem);
+  if(!ficha||!sess){
+    alert('Sua sessão das fichas expirou. Entre novamente para desfazer a captura.');
+    const ov=document.getElementById('player-login-overlay'); if(ov) ov.style.display='flex';
+    return;
+  }
+  const nm=_rolEsc(pk.nome), lv=(pk.nivel!=null&&niveisAtivo())?` (lvl ${pk.nivel})`:'';
+  const ok=await pkCaptModal('Desfazer a captura?',`<b>${nm}</b>${lv}${pk.isShiny?' ✨':''} vai sair da ficha. Deseja mesmo desfazer a captura?`,'Desfazer captura');
+  if(!ok) return;
+  const origem=pkCaptOrigem(eid,idx);
+  btn.classList.add('busy');
+  try{
+    const r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      action:'desfazer_captura', token:sess.token, slug:ficha.slug, op:origem, por:sess.nome||undefined })});
+    const j=await r.json().catch(()=>null);
+    if(!r.ok) throw new Error(j?.error||'Não foi possível desfazer a captura.');
+    if(ficha._origens) ficha._origens.delete(origem);
+    if(Array.isArray(j&&j.inventario)) aplicarInventarioNovo(ficha,j.inventario);
+    pkCaptMarcar(eid,idx,false);
+    imgToast(`Captura de ${pk.nome} desfeita.`);
+  }catch(err){
+    alert((err.message||'Falha ao desfazer a captura.')+'\nO Pokémon continua na ficha.');
+  }finally{ btn.classList.remove('busy'); }
+}
 async function pkCapturarPedir(btn){
-  if(!btn||btn.disabled||btn.classList.contains('busy')) return;
+  if(!btn||btn.classList.contains('busy')) return;
+  if(btn.classList.contains('capt')) return pkDesfazerCaptura(btn);
   const eid=btn.dataset.eid, idx=parseInt(btn.dataset.idx,10);
   const e=historico.find(h=>String(h.id)===String(eid));
   const pk=e&&Array.isArray(e.pokes)?e.pokes[idx]:null;
@@ -14520,7 +14560,7 @@ async function pkCapturarPedir(btn){
   const origem=pkCaptOrigem(eid,idx);
   const marcar=on=>{
     document.querySelectorAll('.hp-cap').forEach(b=>{ if(b.dataset.eid===String(eid)&&parseInt(b.dataset.idx,10)===idx){
-      b.classList.toggle('capt',on); b.disabled=on; b.title=on?'Já está na ficha':'Capturar: adicionar à ficha'; b.setAttribute('aria-label',b.title); } });
+      b.classList.toggle('capt',on); b.disabled=false; b.title=on?'Capturado — toque para desfazer a captura':'Capturar: adicionar à ficha'; b.setAttribute('aria-label',b.title); } });
   };
   (ficha._origens=ficha._origens||new Set()).add(origem);
   marcar(true);
@@ -19906,7 +19946,7 @@ function _contarUsoItens(rows, ev){
     if(!_noMesAtual(e.criado_em)) return;
     const lote = Array.isArray(e.lote) ? e.lote : null;
     if(lote){
-      lote.forEach(function(r){ if(r && r.item) uso[r.item] = (uso[r.item]||0) + 1; });
+      lote.forEach(function(r){ if(r && r.item && !r.anulada) uso[r.item] = (uso[r.item]||0) + 1; });   // dado anulado (ex.: Escape Rope) não conta
       return;
     }
     // Rolagem antiga (feita antes do `lote` existir): só tem o número sorteado.
@@ -20066,7 +20106,7 @@ function _dadoCardBodyHtml(o){
   } else if(o.temPool){
     itemHtml = `<div style="padding:0 14px 10px;font-size:11px;color:var(--muted);font-style:italic">Nenhum item para o resultado ${res}.</div>`;
   }
-  return `<div style="display:flex;align-items:center;gap:16px;padding:8px 14px">
+  const _corpo = `<div style="display:flex;align-items:center;gap:16px;padding:8px 14px">
     <div style="font-family:var(--font-title);font-size:36px;font-weight:700;color:${cor};line-height:1;min-width:48px;text-align:center">${res}</div>
     <div style="flex:1;min-width:0">
       <div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px">${o.personagem} rolou <strong>1d${max}</strong> para <strong>${_pickupMotivoDisplay(o.motivo)||'—'}</strong> e obteve: <strong style="color:${cor}">${res}</strong></div>
@@ -20074,6 +20114,8 @@ function _dadoCardBodyHtml(o){
       <div style="font-size:11px;color:var(--muted)">${res} de ${max} (${pct}%)</div>
     </div>
   </div>` + itemHtml;
+  // rolagem anulada (ex.: refeita com Escape Rope): continua no histórico, mas opaca e sem valer
+  return o.anulada ? '<div style="opacity:.42" title="Rolagem anulada: não é mais considerada"><div style="padding:6px 14px 0;font-size:10px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--muted)">⊘ Anulada</div>' + _corpo + '</div>' : _corpo;
 }
 
 // ── Bônus de Criador/Breeder em eventos específicos (+1 dado na rolagem em lote) ──
@@ -20319,7 +20361,8 @@ document.addEventListener('visibilitychange', function(){ if(!document.hidden) _
 const EVENTO_ITENS_ROLAGEM = {
   escavacao: [
     {nome:'Camping Gear', dica:'Rolagem do item durante o evento Escavação'},
-    {nome:'Explorer Kit', dica:'Rolagem na última lista antes da atual da Escavação'}
+    {nome:'Explorer Kit', dica:'Rolagem na última lista antes da atual da Escavação'},
+    {nome:'Escape Rope', dica:'Refaz a sua última rolagem da lista: a antiga fica opaca e a nova vale no lugar', unidade:'re-rolagem'}
   ]
 };
 function _eventoItensRolagemCfg(ev){ return (ev && EVENTO_ITENS_ROLAGEM[ev.slug]) || []; }
@@ -20345,7 +20388,7 @@ function atualizarItensEvento(){
   wrap.style.display = 'flex';
   wrap.innerHTML = itens.map(function(c){
     return '<label class="evt-item-uso" title="'+c.dica+'"><input type="checkbox" data-item="'+c.nome+'"'+(marcados.has(c.nome)?' checked':'')+'/>'
-      + '<span>'+c.nome+'</span><small>1 rolagem'+(c.nome==='Explorer Kit'&&rotuloLista?' · lista anterior '+rotuloLista:'')+' · '+c.qtd+' na ficha</small></label>';
+      + '<span>'+c.nome+'</span><small>1 '+(c.unidade||'rolagem')+(c.nome==='Explorer Kit'&&rotuloLista?' · lista anterior '+rotuloLista:'')+' · '+c.qtd+' na ficha</small></label>';
   }).join('');
 }
 setInterval(function(){ try{ atualizarItensEvento(); }catch(_){} }, 2000);   // pega o personagem restaurado/trocado sem evento de change
@@ -20362,7 +20405,7 @@ async function rolarDadoEvento(){
   finally{ _rolandoEvento = false; if(btn) btn.disabled = _antes; }
 }
 // Eventos com itens de rolagem (Escavação): cada personagem tem UMA rolagem base por lista (mês).
-// Rolagens extras só vêm do uso de Camping Gear / Explorer Kit (que consomem o item da ficha).
+// Rolagens extras só vêm do uso de Camping Gear / Explorer Kit / Escape Rope (que consomem o item da ficha).
 async function _jaRolouBaseNoMes(ev, personagem){
   const k = normalizarNome(personagem || '');
   if(!k) return false;
@@ -20382,6 +20425,62 @@ async function _jaRolouBaseNoMes(ev, personagem){
     return r && normalizarNome(r.personagem || '') === k && _noMesAtual(r.criado_em)
       && Array.isArray(r.lote) && r.lote.some(function(x){ return x && !x.fonte; });   // rolagem sem item = rolagem base
   });
+}
+// ── Escape Rope: refaz a última rolagem VÁLIDA do personagem neste evento/mês ──
+// Acha o último dado não anulado (o mais recente do histórico completo do banco). Devolve {id, idx, r, lote} ou null.
+async function _ultimaRolagemValida(ev, personagem){
+  const k = normalizarNome(personagem || '');
+  if(!k) return null;
+  let rows = null;
+  try{
+    const res = await fetch(`${SUPA_URL}/rest/v1/historico_dados?evento_slug=eq.${encodeURIComponent(ev.slug)}&criado_em=gte.${encodeURIComponent(_inicioDoMes().toISOString())}&lote=not.is.null&select=id,personagem,lote,criado_em&order=criado_em.desc`, {
+      headers:{ 'apikey':SUPA_KEY, 'Authorization':`Bearer ${SUPA_KEY}`, 'Range-Unit':'items', 'Range':'0-9999' }
+    });
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    rows = await res.json();
+    if(!Array.isArray(rows)) throw new Error('resposta inválida');
+  }catch(e){
+    console.warn('[escape rope] não consegui ler o histórico do banco; usando o da tela:', e);
+    rows = eventoHistorico || [];
+  }
+  for(const e of rows){
+    if(!e || e.id == null || !Array.isArray(e.lote)) continue;
+    if(normalizarNome(e.personagem || '') !== k || !_noMesAtual(e.criado_em)) continue;
+    for(let i = e.lote.length - 1; i >= 0; i--){
+      const r = e.lote[i];
+      if(r && !r.anulada) return { id: e.id, idx: i, r: r, lote: e.lote };
+    }
+  }
+  return null;
+}
+// Deixa o dado antigo opaco (anulada:true) — mesmo marcador do botão ⊘ do histórico. Lê o lote atual do banco antes
+// de gravar, para não sobrescrever mudança feita nesse meio tempo. Devolve true/false (em falha, avisa).
+async function _anularDadoAntigo(alvo){
+  try{
+    const H = { 'apikey':SUPA_KEY, 'Authorization':`Bearer ${SUPA_KEY}` };
+    let lote = null;
+    try{
+      const g = await fetch(`${SUPA_URL}/rest/v1/historico_dados?id=eq.${encodeURIComponent(alvo.id)}&select=lote`, { headers:H });
+      if(g.ok){ const j = await g.json(); if(Array.isArray(j) && j[0] && Array.isArray(j[0].lote)) lote = j[0].lote; }
+    }catch(_){}
+    if(!lote) lote = alvo.lote;
+    if(!lote || !lote[alvo.idx]) throw new Error('rolagem antiga não encontrada');
+    const novoLote = lote.map(function(x, k){ return k === alvo.idx ? Object.assign({}, x, { anulada:true, anuladaPor:'Escape Rope' }) : x; });
+    const res = await fetch(`${SUPA_URL}/rest/v1/historico_dados?id=eq.${encodeURIComponent(alvo.id)}`, {
+      method:'PATCH', headers:Object.assign({ 'Content-Type':'application/json', 'Prefer':'return=representation' }, H),
+      body: JSON.stringify({ lote: novoLote })
+    });
+    const text = await res.text(); let json = null;
+    try{ json = text ? JSON.parse(text) : null; }catch(_){}
+    if(!res.ok || !Array.isArray(json) || !json.length) throw new Error((json && (json.message||json.hint||json.details)) || (res.ok ? 'nenhuma linha atualizada' : 'HTTP '+res.status));
+    const ent = eventoHistorico.find(function(x){ return String(x.id) === String(alvo.id); });
+    if(ent) ent.lote = novoLote;
+    return true;
+  }catch(e){
+    console.error('[escape rope] anular rolagem antiga:', e);
+    alert('A nova rolagem foi salva, mas não consegui deixar a antiga opaca ('+e.message+').\nPeça ao ADM para anulá-la (botão ⊘ no histórico).');
+    return false;
+  }
 }
 async function _rolarDadoEventoImpl(){
   const ev = eventoAtual;
@@ -20424,13 +20523,15 @@ async function _rolarDadoEventoImpl(){
     if(_eventoItensRolagemCfg(ev).length){ qtd = 1; bonusCriador = false; }
   }
 
-  // Camping Gear / Explorer Kit marcados: conferem a ficha, descontam o item e rolam só o dado de cada item (sem o dado base)
+  // Camping Gear / Explorer Kit / Escape Rope marcados: conferem a ficha, descontam o item e rolam só o dado de cada item (sem o dado base)
   const itensUsados = [];
+  let alvoRope = null, fichaRope = null;   // Escape Rope: rolagem que será anulada / ficha que gastou a corda
   if(poolAtiva){
     const marcados = Array.from(document.querySelectorAll('#evento-itens-uso input[type=checkbox]:checked')).map(function(i){ return i.dataset.item; });
     let validos = _eventoItensRolagemCfg(ev).map(function(c){ return c.nome; }).filter(function(n){ return marcados.includes(n); });
     if(!validos.length && _eventoItensRolagemCfg(ev).length && await _jaRolouBaseNoMes(ev, personagem)){
-      alert(`${personagem} já fez a rolagem desta lista. Para rolar de novo, use Camping Gear ou Explorer Kit.`);
+      const _nomesItens = _eventoItensRolagemCfg(ev).map(function(c){ return c.nome; });
+      alert(`${personagem} já fez a rolagem desta lista. Para rolar de novo, use ${_nomesItens.length > 1 ? _nomesItens.slice(0,-1).join(', ') + ' ou ' + _nomesItens[_nomesItens.length-1] : _nomesItens[0]}.`);
       return;
     }
     if(validos.length){
@@ -20440,7 +20541,14 @@ async function _rolarDadoEventoImpl(){
         if(qtdItemInv(fichaItens.inventario, n) < 1){ alert(`${fichaItens.nome} não possui ${n} no inventário.`); return; }
       }
       if(validos.includes('Explorer Kit') && !_eventoListaAnterior(ev)){ alert('Não há uma lista anterior à atual para o Explorer Kit. O item não foi consumido.'); return; }
+      if(validos.includes('Escape Rope')){   // precisa de uma rolagem anterior (válida) para refazer — confere ANTES de gastar a corda
+        alvoRope = await _ultimaRolagemValida(ev, personagem);
+        if(!alvoRope){ alert(`${personagem} não tem uma rolagem anterior nesta lista para refazer. O Escape Rope não foi consumido.`); return; }
+        const _antes = alvoRope.r;
+        if(!confirm(`Usar o Escape Rope?\n\nA sua rolagem anterior (${_antes.resultado}${_antes.item ? ' — ' + _antes.item : ''}) ficará anulada (opaca no histórico) e a nova rolagem vale no lugar.`)) return;
+      }
       if(!await consumirItensNovo(fichaItens, validos)) return;   // não rola se não conseguiu descontar
+      fichaRope = fichaItens;
       itensUsados.push(...validos);
       qtd = validos.length;   // usar o item = rolar só o dado dele (o dado base não é rolado)
       document.querySelectorAll('#evento-itens-uso input[type=checkbox]').forEach(function(c){ c.checked = false; });
@@ -20453,6 +20561,7 @@ async function _rolarDadoEventoImpl(){
 
   const rolagens = [];
   const uso = await _usoItensAtual(ev); // estoque dos itens limitados (vazio se não há limite)
+  if(alvoRope && alvoRope.r && alvoRope.r.item && uso[alvoRope.r.item] > 0) uso[alvoRope.r.item]--;   // o dado antigo vai ser anulado: o item dele volta ao estoque
   // Explorer Kit: o dado dele sai da última lista antes da atual (ex.: em dezembro, a de novembro), não da lista ativa
   const listaKit = itensUsados.includes('Explorer Kit') ? _eventoListaAnterior(ev) : null;
   const listaKitRotulo = listaKit ? (_poolMesAno(listaKit)||{}).rotulo || null : null;
@@ -20472,6 +20581,8 @@ async function _rolarDadoEventoImpl(){
   // os dados vindos de itens ficam no fim do lote; o do bônus de Criador vem logo antes deles
   if(bonusCriador && rolagens.length > itensUsados.length + 1) rolagens[rolagens.length-1-itensUsados.length].extra = true;   // aparece como "(extra)"
   itensUsados.forEach(function(n,k){ if(rolagens[k]) rolagens[k].fonte = n; });                                          // aparece como "(Camping Gear)"
+  const _kRope = itensUsados.indexOf('Escape Rope');
+  if(_kRope >= 0 && alvoRope && rolagens[_kRope]) rolagens[_kRope].substitui = alvoRope.id + ':' + alvoRope.idx;           // este dado refaz aquele
   const itensGanhos = rolagens.map(r=>r.item).filter(Boolean);
   const soma = rolagens.reduce((s,r)=>s+r.resultado,0);
 
@@ -20515,6 +20626,15 @@ async function _rolarDadoEventoImpl(){
     lote: rolagens
   };
   const savedRow = await _postHistoricoColetivo(entryColetiva);
+  if(alvoRope){
+    if(!savedRow){   // nada foi gravado: devolve a corda e a rolagem antiga continua valendo
+      try{ await itensDaFichaNova('adicionar', fichaRope, [{nome:'Escape Rope', qtd:1}], 0); alert('O Escape Rope foi devolvido à ficha e a sua rolagem anterior continua valendo.'); }
+      catch(_){ alert('Não consegui devolver o Escape Rope automaticamente. Peça ao ADM para devolver o item.'); }
+      if(section) section.innerHTML = '';
+      return;
+    }
+    if(await _anularDadoAntigo(alvoRope)) imgToast('Rolagem anterior anulada. A nova vale no lugar.');
+  }
   eventoHistorico.unshift(savedRow ? {...savedRow, tipo:'dado'} : {...entryColetiva, id: Date.now()+Math.random(), tipo:'dado'});
   eventoHistPagina = 0;
   renderHistoricoEvento();
@@ -20809,7 +20929,7 @@ function renderHistoricoEvento(){
           </div>
           <span style="display:flex;align-items:center;gap:8px"><span style="font-size:11px;color:var(--muted)">${e.hora||''} · ${e.data||''}</span>${_btnExtraRoll(e)}${_btnDelRoll(e)}${_btnShareRoll(e)}</span>
         </div>
-        ${_dadoCardBodyHtml({personagem:e.personagem, lados:max, motivo:e.motivo, resultado:r.resultado, item:r.item, raridade:r.raridade, sabor:r.sabor, subDe:r.subDe, fonte:r.fonte, lista:r.lista, temPool:true})}
+        ${_dadoCardBodyHtml({personagem:e.personagem, lados:max, motivo:e.motivo, resultado:r.resultado, item:r.item, raridade:r.raridade, sabor:r.sabor, subDe:r.subDe, fonte:r.fonte, lista:r.lista, anulada:!!r.anulada, temPool:true})}
       </div>`;
       }
       return `<div class="hist-entry">
@@ -20825,7 +20945,7 @@ function renderHistoricoEvento(){
           ${lote.map(function(r, _i){
             const _bx = _btnDelBerry(e, _i);
             if(r.item){ const _an = !!r.anulada; const _h = _lootCardHtml(r.item, String(r.resultado), r.raridade, _an?'anulada':(r.fonte?(r.fonte+(r.lista?' '+r.lista:'')):r.extra?(r.extra===true?'extra':'extra · '+r.extra+(r.lista?' '+r.lista:'')):(r.bonus3?'berry extra':null)), _an, r.sabor, !!r.bonus3 && !_an); return _bx ? _h.replace(/<\/div>$/, _bx+'</div>') : _h; }
-            return '<div class="loot-item-card"><span class="loot-dice-badge" style="background:#9aa5b1">'+r.resultado+'</span><span class="loot-item-name" style="color:var(--muted);font-style:italic">Nada</span>'+_bx+'</div>';
+            return '<div class="loot-item-card"'+(r.anulada?' style="opacity:.45"':'')+'><span class="loot-dice-badge" style="background:#9aa5b1">'+r.resultado+'</span><span class="loot-item-name" style="color:var(--muted);font-style:italic">Nada</span>'+(r.anulada?'<span style="font-size:9px;color:var(--muted);font-style:italic;text-align:center">(anulada)</span>':'')+_bx+'</div>';
           }).join('')}
         </div>
       </div>`;
