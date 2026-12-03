@@ -2950,17 +2950,24 @@
     salvar(); desenharPainel();
     toast(novos || kms ? `${novos} trecho(s) criados, ${kms} com km das fichas` : 'Nenhuma ligação nova encontrada nas fichas');
   }
+  // o JSON exportado leva junto uma foto dos locais (id, nome, tipo, posição no mapa atual e biomas
+  // da ficha), só para referência: a importação ignora esse bloco.
+  function comLocais() {
+    const F = typeof _mapaFichas !== 'undefined' ? _mapaFichas : {};
+    return Object.assign({}, RT, { _locais: locais().filter(l => !l._excluido).map(l => { const f = F[l.id] || {}; return { id: l.id, nome: l.nome, tipo: l.tipo, x: l.x, y: l.y, biomas: [f.bioma1, f.bioma2, f.bioma3].filter(Boolean), resumo: f.resumo || '' }; }) });
+  }
   function exportar() {
-    const blob = new Blob([JSON.stringify(RT, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(comLocais(), null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rede_rotas_nendo.json'; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
-  function copiar() { navigator.clipboard.writeText(JSON.stringify(RT, null, 2)).then(() => toast('JSON copiado'), () => toast('Não foi possível copiar')); }
+  function copiar() { navigator.clipboard.writeText(JSON.stringify(comLocais(), null, 2)).then(() => toast('JSON copiado'), () => toast('Não foi possível copiar')); }
   function importar(arq) {
     if (!arq) return;
     arq.text().then(txt => {
       const d = JSON.parse(txt);
       if (!d || !Array.isArray(d.trechos)) throw new Error('formato');
+      delete d._locais;
       const conv = !(d.mapa >= MAPA_ATUAL);
       RT = Object.assign(vazio(), migrarRT(d)); salvar(); desenharPainel(); toast('Rede importada: ' + RT.trechos.length + ' trechos' + (conv ? ' (convertida para o mapa novo)' : ''));
     }).catch(() => toast('Arquivo inválido'));
