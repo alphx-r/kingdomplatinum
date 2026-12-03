@@ -8,7 +8,8 @@
 //   POST { action:'torneio_salvar',  adm_nome, adm_senha, torneio, base?, novo?, de? }   (ADM) cria/edita/renomeia
 //   POST { action:'torneio_salvar',  token, slug, torneio, base?, novo?, de?, por }      (MODERADOR liberado pelo ADM)
 //   POST { action:'torneio_excluir', adm_nome, adm_senha, id }                           (só ADM)
-//   POST { action:'torneio_inscrever', token, slug, torneio, por }   (dono da ficha ou ADM)
+//   POST { action:'torneio_obter',     torneio, adm_nome+adm_senha | token+slug }   torneio completo com `pk` (organizador) ou só o próprio `pk` (player), se pkVis=false
+//   POST { action:'torneio_inscrever', token, slug, torneio, por, pokemon? }   (dono da ficha ou ADM) `pokemon` obrigatório se o torneio tem pkObrig; recusado após inscAte
 //   POST { action:'torneio_sair',      token, slug, torneio, por }   (dono da ficha ou ADM)
 //   POST { action:'torneio_amigo_sortear', torneio, adm_nome+adm_senha | token+slug+por }   (ADM ou moderador do torneio) sorteia e guarda CIFRADO
 //   POST { action:'torneio_amigo_ver',     token, slug, torneio }   (dono da ficha) devolve SÓ o par daquela ficha
@@ -37,14 +38,44 @@ const I = (v, a, b, d) => { const x = Math.floor(Number(v)); return Number.isFin
 const num = v => { const x = Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(x) ? x : 0; };
 
 // ---------- sanitização (nada que vem do navegador é gravado sem passar por aqui) ----------
+// Pokémon escolhido na inscrição (só quando o torneio exige: t.pkObrig)
+function cleanPk(x) {
+  if (!x || typeof x !== 'object') return undefined;
+  const nome = S(x.nome, 60).trim();
+  if (!nome) return undefined;
+  const o = { nome };
+  const ap = S(x.apelido, 60).trim(); if (ap) o.apelido = ap;
+  if (/^(https?:\/\/|\/)/i.test(x.foto || '')) o.foto = S(x.foto, 500);
+  const lvl = S(x.lvl, 10).trim(); if (lvl) o.lvl = lvl;
+  const tipos = (Array.isArray(x.tipos) ? x.tipos : []).slice(0, 2).map(v => S(v, 20).trim()).filter(Boolean);
+  if (tipos.length) o.tipos = tipos;
+  if (x.shiny) o.shiny = true;
+  return o;
+}
 function cleanPart(p) {
   if (!p || typeof p !== 'object' || !p.id) return null;
-  return {
+  const o = {
     id: S(p.id, 80), pid: p.pid == null ? undefined : S(p.pid, 40), nome: S(p.nome, 80),
     foto: /^https?:\/\//i.test(p.foto || '') ? S(p.foto, 500) : '',
     cor: /^#[0-9a-f]{3,8}$/i.test(p.cor || '') ? p.cor : '',
     ranking: Number(p.ranking) || 0, player: S(p.player, 60),
   };
+  const pk = cleanPk(p.pk); if (pk) o.pk = pk;
+  return o;
+}
+// prazo de inscrições: o campo vem de <input datetime-local> (sem fuso) → vale o horário de Brasília (UTC-3, sem horário de verão)
+function prazoVencido(t) {
+  const s = t && t.inscAte; if (!s) return false;
+  const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + '-03:00');
+  return Number.isFinite(ms) && ms <= Date.now();
+}
+// pk de quem não é organizador: só aparece se o torneio libera (pkVis) ou se é o próprio player
+function publico(t, pid) {
+  if (!t || t.pkVis || !Array.isArray(t.part) || !t.part.some(p => p.pk)) return t;
+  return { ...t, part: t.part.map(p => {
+    if (!p.pk || (pid != null && String(p.pid) === String(pid))) return p;
+    const { pk, ...resto } = p; return resto;
+  }) };
 }
 const sc = v => (v === null || v === undefined || v === '') ? null : I(v, 0, 999, null);
 const cm = m => ({ a: m && m.a ? S(m.a, 80) : null, b: m && m.b ? S(m.b, 80) : null, sa: sc(m && m.sa), sb: sc(m && m.sb) });
@@ -92,7 +123,13 @@ function limpar(t, id, at, cur, podeMods, criadorNovo) {
     md: [1, 3, 5].includes(+t.md) ? +t.md : 1, aberta: !!t.aberta,
     part: (Array.isArray(t.part) ? t.part : []).slice(0, 256).map(cleanPart).filter(Boolean),
     m, champ: t.champ ? S(t.champ, 80) : null, at,
+    pkObrig: !!t.pkObrig, pkVis: !!t.pkVis, pkEsp: S(t.pkEsp, 300).trim(), inscAte: S(t.inscAte, 32),
   };
+  // quem edita pode receber o torneio sem os `pk` (pkVis falso); o que já está gravado nunca se perde por isso
+  if (cur && Array.isArray(cur.part)) {
+    const antes = new Map(cur.part.filter(p => p && p.pk).map(p => [p.id, p.pk]));
+    o.part.forEach(p => { if (!p.pk && antes.has(p.id)) p.pk = antes.get(p.id); });
+  }
   if (nEq >= 2) {
     o.nEquipes = nEq;
     o.eq = (Array.isArray(t.eq) ? t.eq : []).slice(0, 64).map(cleanEq).filter(Boolean);
@@ -118,7 +155,7 @@ function resumo(t) {
   const c = (t.part || []).find(p => p.id === t.champ) || (t.eq || []).find(e => e.id === t.champ);
   return {
     id: t.id, nome: t.nome, formato: t.formato, nEquipes: t.nEquipes || undefined, status: t.status,
-    desc: t.desc.slice(0, 200), data: t.data, fim: t.fim || '', vagas: t.vagas, aberta: t.aberta,
+    desc: t.desc.slice(0, 200), data: t.data, fim: t.fim || '', inscAte: t.inscAte || '', vagas: t.vagas, aberta: t.aberta,
     nPart: t.part.length, avs: t.part.slice(0, 4).map(p => ({ nome: p.nome, foto: p.foto, cor: p.cor })),
     champ: t.champ, champNome: c ? c.nome : '',
     nomes: t.part.map(p => p.nome + ' ' + p.player).join(' ').slice(0, 3000), at: t.at,
@@ -161,11 +198,8 @@ async function fichaDoToken(b, sbRpc) {
 
 // ---------- ADM (nome+senha) OU moderador liberado em config.torneio_organizadores ----------
 // devolve { adm:true } ou { adm:false, pid } para o moderador
-async function orgOk(b, sbRpc) {
-  if (b.adm_nome || b.adm_senha) { const a = await admOk(b); return { adm: true, nome: a.nome }; }
-  const f = await donoDoToken(b, sbRpc);
-  const pid = f.player_id;
-  if (pid == null || pid === 'admin') throw err(403, 'Você não tem permissão de organizador.');
+async function ehModerador(pid) {
+  if (pid == null || pid === 'admin') return false;
   const IU = process.env.INDEX_SUPA_URL, IK = process.env.INDEX_SUPA_KEY;
   if (!IU || !IK) throw err(500, 'Servidor sem configuração (INDEX_SUPA_URL ou INDEX_SUPA_KEY).');
   const r = await fetch(`${IU}/rest/v1/config?chave=eq.torneio_organizadores&select=valor`, {
@@ -175,7 +209,13 @@ async function orgOk(b, sbRpc) {
   let v = j && j[0] && j[0].valor;
   if (typeof v === 'string') v = parse(v);
   const L = Array.isArray(v) ? v : [];
-  if (!L.some(o => o && String(o.id) === String(pid))) throw err(403, 'Você não tem permissão de organizador.');
+  return L.some(o => o && String(o.id) === String(pid));
+}
+async function orgOk(b, sbRpc) {
+  if (b.adm_nome || b.adm_senha) { const a = await admOk(b); return { adm: true, nome: a.nome }; }
+  const f = await donoDoToken(b, sbRpc);
+  const pid = f.player_id;
+  if (!(await ehModerador(pid))) throw err(403, 'Você não tem permissão de organizador.');
   return { adm: false, pid: String(pid), nome: b.por || (f.d && f.d.player) || '' };
 }
 
@@ -188,9 +228,29 @@ async function obter(id, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   id = String(id || '');
   if (!ID.test(id)) return res.status(400).json({ error: 'Torneio inválido.' });
-  const t = await readFile(DIR + id + '.json');
-  if (t == null) return res.status(404).json({ error: 'Torneio não encontrado.' });
-  return res.status(200).send(t);
+  const txt = await readFile(DIR + id + '.json');
+  if (txt == null) return res.status(404).json({ error: 'Torneio não encontrado.' });
+  // GET é anônimo: com pkVis falso o Pokémon dos inscritos não sai daqui (organizadores e o próprio player usam 'torneio_obter')
+  const t = parse(txt);
+  if (!t || t.pkVis || !(t.part || []).some(p => p.pk)) return res.status(200).send(txt);
+  return res.status(200).send(JSON.stringify(publico(t, null)));
+}
+// POST { action:'torneio_obter', torneio, adm_nome+adm_senha | token+slug }
+// organizador do torneio (ADM, criador ou `mods`) recebe tudo; o player recebe só o próprio pk quando pkVis é falso
+async function obterAuth(b, res, sbRpc) {
+  const id = String(b.torneio || '');
+  if (!ID.test(id)) throw err(400, 'Torneio inválido.');
+  const t = parse(await readFile(DIR + id + '.json'));
+  if (!t) throw err(404, 'Torneio não encontrado.');
+  let org = false, pid = null;
+  if (b.adm_nome || b.adm_senha) { await admOk(b); org = true; }
+  else {
+    const f = await donoDoToken(b, sbRpc);
+    pid = f.player_id;
+    if (await ehModerador(pid)) org = String(t.criador) === String(pid) || (t.mods || []).map(String).includes(String(pid));
+  }
+  if (t.status === 'rascunho' && !org) throw err(404, 'Torneio não encontrado.');
+  return res.json(org ? t : publico(t, pid));
 }
 
 // ---------- ADM / moderador: criar / editar / renomear ----------
@@ -257,16 +317,19 @@ async function inscrever(b, res, sbRpc) {
     if (t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
     if (t.status !== 'inscricao') throw err(409, 'As inscrições deste torneio já foram encerradas.');
     if (!t.aberta) throw err(403, 'As inscrições deste torneio estão fechadas.');
+    if (prazoVencido(t)) throw err(409, 'O prazo de inscrições deste torneio terminou.');
     if (t.vagas && t.part.length >= t.vagas) throw err(409, 'Torneio cheio.');
+    const pk = t.pkObrig ? cleanPk(b.pokemon) : undefined;
+    if (t.pkObrig && !pk) throw err(400, 'Escolha o Pokémon para se inscrever neste torneio.');
     const pid = f.player_id;
     if (pid != null && pid !== 'admin' && t.part.filter(p => String(p.pid) === String(pid)).length >= (t.porPlayer || 1))
       throw err(409, `Você já inscreveu o limite de ${t.porPlayer || 1} personagem(ns) neste torneio.`);
     const d = f.d || {};
-    t.part.push(cleanPart({ id: f.slug, pid, nome: f.nome, foto: f.thumb || f.foto || '', cor: d.cor_pri, ranking: num(d.pts_ranking), player: d.player }));
+    t.part.push(cleanPart({ id: f.slug, pid, nome: f.nome, foto: f.thumb || f.foto || '', cor: d.cor_pri, ranking: num(d.pts_ranking), player: d.player, pk }));
     t.at = Date.now();
     return [{ path: DIR + id + '.json', content: JSON.stringify(t) }, gravar(parseIdx(await readFile(IDX, parent)), t)];
   }, `torneio: inscrever ${f.slug} em ${id}`);
-  return res.json({ ok: true, torneio: saida });
+  return res.json({ ok: true, torneio: publico(saida, f.player_id) });
 }
 async function sair(b, res, sbRpc) {
   const f = await fichaDoToken(b, sbRpc);
@@ -279,10 +342,11 @@ async function sair(b, res, sbRpc) {
     if (!t.part.some(p => p.id === f.slug)) return [];
     if (t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto já foi feito: não dá mais para sair.');
     if (t.status !== 'inscricao') throw err(409, 'O torneio já começou. Fale com a organização para sair.');
+    if (prazoVencido(t)) throw err(409, 'O prazo de inscrições terminou. Fale com a organização para sair.');
     t.part = t.part.filter(p => p.id !== f.slug); t.at = Date.now();
     return [{ path: DIR + id + '.json', content: JSON.stringify(t) }, gravar(parseIdx(await readFile(IDX, parent)), t)];
   }, `torneio: sair ${f.slug} de ${id}`);
-  return res.json({ ok: true, torneio: saida });
+  return res.json({ ok: true, torneio: publico(saida, f.player_id) });
 }
 
 // ---------- Amigo secreto ----------
@@ -368,6 +432,7 @@ async function acao(nome, b, res, sbRpc) {
   if (nome === 'torneio_excluir') return excluir(b, res);
   if (nome === 'torneio_inscrever') return inscrever(b, res, sbRpc);
   if (nome === 'torneio_sair') return sair(b, res, sbRpc);
+  if (nome === 'torneio_obter') return obterAuth(b, res, sbRpc);
   if (nome === 'torneio_amigo_sortear') return sortearAmigo(b, res, sbRpc);
   if (nome === 'torneio_amigo_ver') return verAmigo(b, res, sbRpc);
   throw err(400, 'Ação desconhecida.');
