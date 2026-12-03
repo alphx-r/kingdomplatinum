@@ -24,6 +24,7 @@ const PV = require('./_provas');     // Provas de Valor (página editável) em J
 //   POST {action:'consumir',  token, slug, itens:[{nome,qtd}], op}          -> desconta itens do inventário (index: captura)
 //   POST {action:'adicionar', token, slug, itens:[{nome,qtd}], custo?, op}  -> soma itens (e debita `custo` do dinheiro) (loja)
 //   POST {action:'capturar', token, slug, pokemon:{nome,nivel,gender,nature,habilidade,shiny,moves}, op, por} -> põe o Pokémon capturado no 1º slot vazio do time (ou da box)
+//   POST {action:'desfazer_captura', token, slug, op:'rol:<id>:<pos>', por} -> remove da ficha o Pokémon capturado por aquela `op` (desfaz o toque na pokébola do index). Não mexe na Bag.
 //   POST {action:'torneio_*', ...}      -> torneios (ver api/_torneios.js)
 
 const SB_URL = process.env.SUPABASE_URL || 'https://whomhpxzkhsdhsxlccvl.supabase.co';
@@ -462,6 +463,49 @@ module.exports = async (req, res) => {
         catch (e) { console.warn('ficha-salvar: espelho Supabase falhou:', e.message); }
       }
       return res.json({ ok: true, repetida: saida.repetida, onde: saida.onde || null, inventario: saida.f?.d?.inventario || [], slot: saida.slot ?? null, atualizado_em: saida.f.atualizado_em });
+    }
+
+    if (action === 'desfazer_captura') {
+      // Só desfaz capturas feitas pela rolagem (origem 'rol:<id>:<pos>'); nunca apaga Pokémon criado/editado na ficha.
+      const op = String(b.op || '').slice(0, 80);
+      if (!/^rol:.+:\d+$/.test(op)) return res.status(400).json({ error: 'Operação inválida.' });
+      const caminho = `data/fichas/${slug}.json`;
+      const atual = await readFile(caminho);
+      if (atual == null) return res.status(404).json({ error: 'Ficha não encontrada.' });
+      const f0 = JSON.parse(atual);
+      // o Supabase confere token/permissão (mesma regra de 'capturar'); aqui regrava os dados iguais, sem mudar nada
+      await sbRpc('ficha_salvar', { p_token: token, p_slug: slug, p_nome: f0.nome, p_foto: f0.foto ?? null, p_banner: f0.banner ?? null, p_d: await dAtual(f0) });
+      let saida = null;
+      await commit(async parent => {
+        const t = await readFile(caminho, parent);
+        if (t == null) throw Object.assign(new Error('Ficha não encontrada.'), { status: 404 });
+        const f = JSON.parse(t);
+        const d = f.d = f.d || {};
+        let onde = null, slot = -1, pk = null;
+        for (const K of ['time', 'box']) {
+          const arr = Array.isArray(d[K]) ? d[K] : [];
+          const k = arr.findIndex(x => x && x.origem === op);
+          if (k >= 0) { onde = K; slot = k; pk = arr[k]; arr[k] = {}; d[K] = arr; break; }   // slot volta a ficar vazio
+        }
+        if (!onde) { saida = { removida: false, f }; return []; }   // já não está na ficha: nada a fazer
+        f.atualizado_em = new Date().toISOString();
+        saida = { removida: true, f, onde, slot };
+        const ch = [{ path: caminho, content: JSON.stringify(f) }];
+        try {
+          const nomePk = String(pk.nome || 'Pokémon');
+          const hist = await mudancaHist(readFile, parent, marca(entradas(f, b.por, [{ cat: 'pokemon', txt: `Desfez a captura de ${nomePk}${pk.level ? ' lvl ' + pk.level : ''} (${onde === 'time' ? 'time' : 'box'})` }]), { auto: true }));
+          if (hist) ch.push(hist);
+        } catch (e) { console.warn('ficha-salvar: histórico (desfazer_captura) falhou:', e.message); }
+        const idx = parseIdx(await readFile('data/index.json', parent)).filter(x => x.slug !== slug);
+        idx.push(indexEntry(f));
+        ch.push({ path: 'data/index.json', content: JSON.stringify(sortIdx(idx)) });
+        return ch;
+      }, `ficha: desfazer captura (${slug})`);
+      if (saida.removida) {
+        try { await sbRpc('ficha_salvar', { p_token: token, p_slug: slug, p_nome: saida.f.nome, p_foto: saida.f.foto ?? null, p_banner: saida.f.banner ?? null, p_d: saida.f.d }); }
+        catch (e) { console.warn('ficha-salvar: espelho Supabase falhou:', e.message); }
+      }
+      return res.json({ ok: true, removida: saida.removida, onde: saida.onde || null, slot: saida.slot ?? null, inventario: saida.f?.d?.inventario || [], atualizado_em: saida.f.atualizado_em });
     }
 
     if (action === 'consumir' || action === 'adicionar') {
