@@ -2479,16 +2479,11 @@
   function consultarClima(v) { rtClimaOn = !!v; if (!v) rtClimaPt = null; barra(); desenharPainel(); rtRender(); }
   function htmlClima() {
     if (!WC()) return '<div class="rt-vazio">O motor do Weather Cast (weathercast_calc.js) não carregou.</div>';
-    const zs = RT.climas || [];
-    const opZ = opcoesZona;
-    const ed = z => rtVert && rtVert.tipo === 'clima' && rtVert.id === z.id;
     const legenda = [-20, -5, 5, 15, 24, 32, 42].map(t => `<span style="background:rgb(${corTemp(t).join(',')})">${t}°</span>`).join('');
     return `
-      <div class="rt-dica">Desenhe o contorno de cada zona (ex.: o deserto do centro). O clima de <b>qualquer ponto</b> sai da zona em que ele está; perto da borda de outra zona os dois climas se misturam pela distância. Os vértices grudam nas bordas vizinhas. Protótipo: o Weather Cast real ainda não usa isto.</div>
-      <div class="rt-row"><select onchange="RTRotas.setZonaSel(this.value)">${opZ(rtZonaSel)}</select>
-        <button class="rt-btn rt-btn-pri" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'clima'})">${ic('mais', 15)}Desenhar zona</button></div>
-      <label class="rt-lbl">Faixa de transição entre zonas <small>(km; na borda é meio a meio, no fim da faixa a vizinha não influencia mais)</small></label>
-      <input type="number" min="1" step="1" value="${RT.clima_faixa_km || 30}" onchange="RTRotas.setFaixaClima(this.value)">
+      ${htmlZonas()}
+      ${htmlMicro()}
+      ${htmlLugares()}
       <div class="rt-row rt-wrap" style="margin-top:10px">
         <button class="rt-btn${rtClimaOn ? ' rt-btn-pri' : ''}" onclick="RTRotas.consultarClima(${!rtClimaOn})">${ic('alvo', 15)}${rtClimaOn ? 'Consultando… (clique no mapa)' : 'Consultar clima no mapa'}</button>
       </div>
@@ -2504,15 +2499,24 @@
       </select>
       <div class="rt-dica">A trava foi feita para o sistema antigo (clima pela posição norte/sul) e corta, por exemplo, o calor do deserto no meio do mapa. Os pins norte/sul continuam valendo.</div>
       ${htmlClimaRota()}
-      ${htmlEventos()}
-      ${htmlMicro()}
-      ${htmlLugares()}
-      <label class="rt-lbl">Zonas desenhadas (${zs.length}) <small>· onde duas se sobrepõem, vale a de baixo na lista (desenhada por último)</small></label>
+      ${htmlEventos()}`;
+  }
+  function htmlZonas() {
+    const zs = RT.climas || [];
+    const opZ = opcoesZona;
+    const ed = z => rtVert && rtVert.tipo === 'clima' && rtVert.id === z.id;
+    return sec('cl-zona', 'Zonas climáticas', zs.length, `
+      <div class="rt-dica">Desenhe o contorno de cada zona (ex.: o deserto do centro). O clima de <b>qualquer ponto</b> sai da zona em que ele está; perto da borda de outra zona os dois climas se misturam pela distância. Os vértices grudam nas bordas vizinhas. Protótipo: o Weather Cast real ainda não usa isto.</div>
+      <div class="rt-row"><select onchange="RTRotas.setZonaSel(this.value)">${opZ(rtZonaSel)}</select>
+        <button class="rt-btn rt-btn-pri" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'clima'})">${ic('mais', 15)}Desenhar zona</button></div>
+      <label class="rt-lbl">Faixa de transição entre zonas <small>(km; na borda é meio a meio, no fim da faixa a vizinha não influencia mais)</small></label>
+      <input type="number" min="1" step="1" value="${RT.clima_faixa_km || 30}" onchange="RTRotas.setFaixaClima(this.value)">
+      <label class="rt-lbl">Zonas desenhadas <small>· onde duas se sobrepõem, vale a de baixo na lista (desenhada por último)</small></label>
       ${zs.length ? `<ul class="rt-lista">${zs.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corZona(z.zona)}"></span>
         <div class="rt-li-txt"><b>${esc(z.nome || z.zona)}</b><small>${z.nome ? esc(z.zona) + ' · ' : ''}${z.pts.length} vértices${temAjuste(z) ? ' · faixa própria' : ''}${ed(z) ? ' · ajustando' : ''}</small></div>
         <button class="rt-ib" onclick="RTRotas.editarZona('${esc(z.id)}')" title="Nome, tipo e faixa de temperatura">${ic('ajustes', 14)}</button>
         <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'clima',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
-        ${btnDel(`RTRotas.apagarZona('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhuma zona ainda.</div>'}`;
+        ${btnDel(`RTRotas.apagarZona('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhuma zona ainda.</div>'}`);
   }
   // ── Clima na rota + eventos climáticos (forçados) ──
   // Eventos reais vêm do Weather Cast (weathercast_overrides, só leitura). Os "de teste" ficam só neste
@@ -2744,8 +2748,8 @@
   function htmlMicro() {
     const ms = RT.microclimas || [];
     const ed = z => rtVert && rtVert.tipo === 'micro' && rtVert.id === z.id;
-    return `<div class="rt-cl-sec">
-      <label class="rt-lbl">Microclimas <small>(ajustam o clima da zona por baixo: o mesmo Pântano serve na Tropical ou na Temperada)</small></label>
+    return sec('cl-micro', 'Microclimas', ms.length, `
+      <div class="rt-dica">Ajustam o clima da zona por baixo: o mesmo Pântano serve na Tropical ou na Temperada.</div>
       <div class="rt-row"><select onchange="RTRotas.setMicroSel(this.value)">${MICROS().map(k => `<option value="${k}"${k === rtMicroSel ? ' selected' : ''}>${esc(microLabel(k))}</option>`).join('')}</select>
         <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'micro'})">${ic('mais', 15)}Pintar</button></div>
       <div class="rt-grid2">
@@ -2757,21 +2761,19 @@
         <div class="rt-li-txt"><b>${esc(z.nome || microLabel(z.tipo))}</b><small>${z.nome ? esc(microLabel(z.tipo)) + ' · ' : ''}${z.tipo === 'montanha' ? 'altitude ' + fmtAlt(z.alt) + ' · ' : ''}${z.pts.length} vértices</small></div>
         <button class="rt-ib" onclick="RTRotas.editarMicro('${esc(z.id)}')" title="Nome, tipo e altitude">${ic('ajustes', 14)}</button>
         <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'micro',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
-        ${btnDel(`RTRotas.apagarMicro('${esc(z.id)}')`)}</li>`).join('')}</ul>` : ''}
-    </div>`;
+        ${btnDel(`RTRotas.apagarMicro('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhum microclima ainda.</div>'}`);
   }
   function htmlLugares() {
     const ls = Object.keys(RT.lugares_clima || {}).filter(id => loc(id));
     const minis = []; Object.keys(RT.pontos || {}).forEach(l => (RT.pontos[l] || []).forEach(q => { if (q.camada === 'subterraneo' || (q.altitude != null && q.altitude !== '')) minis.push({ l, q }); }));
     const desc = g => [g.camada === 'subterraneo' ? 'Subterrâneo' : 'Superfície', g.altitude != null && g.altitude !== '' ? 'altitude ' + fmtAlt(g.altitude) : ''].filter(Boolean).join(' · ');
-    return `<div class="rt-cl-sec">
-      <label class="rt-lbl">Camada e altitude dos locais <small>(caverna sob o pico: cada um com o seu clima)</small></label>
+    return sec('cl-alt', 'Camada e altitude dos locais', ls.length + minis.length, `
+      <div class="rt-dica">Caverna sob o pico: cada um com o seu clima.</div>
       <div class="rt-row"><select id="rtLugSel">${opcoesLocais('')}</select>
         <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.editarLugar({tipo:'local',id:document.getElementById('rtLugSel').value})">${ic('lapis', 15)}Definir</button></div>
       <div class="rt-dica">Mini-locais: na visão da área, abra o mini-local e defina ali. Com <b>Consultar clima</b> ligado, clique num pin ou mini-local para ver o clima dele.</div>
       ${ls.length || minis.length ? `<ul class="rt-lista">${ls.map(id => `<li><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${desc(RT.lugares_clima[id])}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'local',id:'${esc(id)}'})`)}</li>`).join('')}
-        ${minis.map(({ l, q }) => `<li><span class="rt-dot" style="background:${corTipo((loc(l) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(nomeDe(l))} · ${desc(q)}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'mini',id:'${esc(q.id)}'})`)}</li>`).join('')}</ul>` : ''}
-    </div>`;
+        ${minis.map(({ l, q }) => `<li><span class="rt-dot" style="background:${corTipo((loc(l) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(nomeDe(l))} · ${desc(q)}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'mini',id:'${esc(q.id)}'})`)}</li>`).join('')}</ul>` : ''}`);
   }
   function editarMicro(id) {
     const z = (RT.microclimas || []).find(x => x.id === id); if (!z || !WC()) return;
