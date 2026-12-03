@@ -2467,9 +2467,12 @@ function mapaAdmRenderCards(filtro) {
   const TIPO_COR = {}; const TIPO_BG = {}; const TIPO_LABEL = {};
   MAPA_TIPOS.forEach(t => { TIPO_COR[t.id]=t.cor; TIPO_BG[t.id]=t.bg; TIPO_LABEL[t.id]=t.label_plural||t.label; });
   const ordem = MAPA_TIPOS.map(t => t.id);
+  // locais cujo tipo não existe mais em map_tipos (renomeado/excluído): ficam num grupo próprio para poder editar
+  const SEM = '__semtipo__';
+  if (MAPA_LOCAIS.some(l => !ordem.includes(l.tipo))) { ordem.push(SEM); TIPO_COR[SEM] = '#8a8f98'; TIPO_BG[SEM] = '#eceef1'; TIPO_LABEL[SEM] = 'Sem tipo (clique em Editar e escolha um)'; }
   let html = '';
   ordem.forEach(tipo => {
-    const lista = MAPA_LOCAIS.filter(l => l.tipo === tipo && (!q || l.nome.toLowerCase().includes(q) || l.id.toLowerCase().includes(q)));
+    const lista = MAPA_LOCAIS.filter(l => (tipo === SEM ? !ordem.includes(l.tipo) : l.tipo === tipo) && (!q || l.nome.toLowerCase().includes(q) || l.id.toLowerCase().includes(q)));
     if (!lista.length) return;
     html += `<div class="mapa-adm-tipo-label" style="color:${TIPO_COR[tipo]}">${TIPO_LABEL[tipo]}</div>`;
     html += `<div class="mapa-adm-cards-grid">`;
@@ -2506,6 +2509,10 @@ function mapaAdmEditarLocal(id) {
   document.getElementById('mapaLocalEditNome').value       = loc.nome;
   popularSelectTipos('mapaLocalEditTipo');
   document.getElementById('mapaLocalEditTipo').value       = loc.tipo;
+  if (!MAPA_TIPOS.some(t => t.id === loc.tipo)) { // tipo que não existe mais: pede para escolher um
+    const sel = document.getElementById('mapaLocalEditTipo');
+    sel.insertAdjacentHTML('afterbegin', '<option value="">— escolha um tipo —</option>'); sel.value = '';
+  }
   document.getElementById('mapaLocalEditDesc').value       = loc.desc || '';
   document.getElementById('mapaLocalEditFb').textContent   = '';
   document.getElementById('mapaLocalEditOverlay').classList.add('open');
@@ -3586,7 +3593,7 @@ async function salvarMapaLocalEdit() {
   const payload = {
     local_id: id,
     nome: document.getElementById('mapaLocalEditNome').value.trim(),
-    tipo: document.getElementById('mapaLocalEditTipo').value,
+    tipo: document.getElementById('mapaLocalEditTipo').value || ((MAPA_LOCAIS.find(l => l.id === id) || {}).tipo || ''),
     descricao: document.getElementById('mapaLocalEditDesc').value.trim(),
     excluido: false,
   };
