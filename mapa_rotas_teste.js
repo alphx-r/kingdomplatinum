@@ -211,11 +211,30 @@
   let rtEstAtiva = null;      // estação ativa lida do Supabase (config.estacao_ativa)
   let rtMicroSel = 'pantano'; // microclima escolhido para pintar
 
-  function vazio() { return { versao: 1, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {}, juncoes: {}, climas: [], clima_faixa_km: 30, microclimas: [], micro_entrada_km: 8, micro_terrenos: false, lugares_clima: {} }; }
+  // Mapa novo (dez/2026): tudo que foi desenhado no mapa antigo tem o y convertido uma vez
+  // (mesma escala; 174 px a mais em cima). Vale também para JSON exportado antes da troca.
+  function yV2(y) { return typeof window.yNovo === 'function' ? window.yNovo(Number(y)) : Number(y); }
+  function ptV2(p) { return Array.isArray(p) && p.length >= 2 ? [p[0], yV2(p[1])].concat(p.slice(2)) : p; }
+  function ptsV2(o) { if (o && Array.isArray(o.pts)) o.pts = o.pts.map(ptV2); }
+  function migrarRT(d) {
+    if (!d || d.mapa >= 2) return d;
+    (d.trechos || []).forEach(ptsV2);
+    Object.values(d.territorios || {}).forEach(ptsV2);
+    (d.terrenos || []).forEach(ptsV2); (d.climas || []).forEach(ptsV2); (d.microclimas || []).forEach(ptsV2);
+    Object.values(d.juncoes || {}).forEach(j => { if (j && j.y != null) j.y = yV2(j.y); });
+    Object.values(d.pontos || {}).forEach(l => (l || []).forEach(q => { if (q && q.y != null) q.y = yV2(q.y); }));
+    d.mapa = 2; return d;
+  }
+  function migrarVJ(d) {
+    if (!d || d.mapa >= 2) return d;
+    (d.viagens || []).forEach(v => { v.destPt = ptV2(v.destPt); if (v.fimPt) v.fimPt = ptV2(v.fimPt); (v.pecas || []).forEach(ptsV2); });
+    d.mapa = 2; return d;
+  }
+  function vazio() { return { versao: 1, mapa: 2, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {}, juncoes: {}, climas: [], clima_faixa_km: 30, microclimas: [], micro_entrada_km: 8, micro_terrenos: false, lugares_clima: {} }; }
   function carregar() {
     try {
       const d = JSON.parse(localStorage.getItem(RT_LS) || 'null');
-      if (d && Array.isArray(d.trechos)) return Object.assign(vazio(), d);
+      if (d && Array.isArray(d.trechos)) { const m = !(d.mapa >= 2), r = Object.assign(vazio(), migrarRT(d)); if (m) try { localStorage.setItem(RT_LS, JSON.stringify(r)); } catch (e) {} return r; }
     } catch (e) {}
     return vazio();
   }
@@ -253,7 +272,7 @@
 
   function imgTam() {
     const img = $('mapaImg');
-    return { W: (img && img.naturalWidth) || 1400, H: (img && img.naturalHeight) || 674 };
+    return { W: (img && img.naturalWidth) || 1400, H: (img && img.naturalHeight) || 963 };
   }
   // % da imagem ↔ px da imagem
   function px(p) { const { W, H } = imgTam(); return [p[0] / 100 * W, p[1] / 100 * H]; }
@@ -1437,7 +1456,7 @@
   // No teste tudo fica neste navegador ('mapa_rotas_viagens_v1'); no site real o registro da
   // partida iria para o armazenamento escolhido (kpfichas_db ou Supabase).
   const VJ_LS = 'mapa_rotas_viagens_v1', VJ_PREF = 'mapa_rotas_ver_outros';
-  let VJ = (() => { try { const d = JSON.parse(localStorage.getItem(VJ_LS)); if (d && Array.isArray(d.viagens)) return d; } catch (e) {} return { viagens: [] }; })();
+  let VJ = (() => { try { const d = JSON.parse(localStorage.getItem(VJ_LS)); if (d && Array.isArray(d.viagens)) { if (!(d.mapa >= 2)) { migrarVJ(d); try { localStorage.setItem(VJ_LS, JSON.stringify(d)); } catch (e) {} } return d; } } catch (e) {} return { viagens: [], mapa: 2 }; })();
   let vjOffset = (() => { try { return +sessionStorage.getItem('mapa_rotas_relogio') || 0; } catch (e) { return 0; } })(); // relógio de teste (ms adiantados)
   let vjVerOutros = (() => { try { return localStorage.getItem(VJ_PREF) === '1'; } catch (e) { return false; } })();
   let vjSel = null;           // ficha com o cartão aberto no mapa
@@ -2371,7 +2390,7 @@
         dbGet('weathercast_config', 'select=chave,valor'), dbGet('weathercast_overrides', 'select=*&ativo=is.true'),
       ]);
       const acha = id => (pins || []).find(p => (p.nome || p.nota) === id);
-      const pin = r => r ? { x: Number(r.x), y: Number(r.y), ajuste: Number(r.ajuste) } : null;
+      const pin = r => r ? { x: Number(r.x), y: yV2(r.y), ajuste: Number(r.ajuste) } : null; // pins do banco: sistema do mapa antigo
       const c = {}; (cfg || []).forEach(r => { c[r.chave] = r.valor; });
       rtEstAtiva = est && est[0] && est[0].valor || null;
       rtOvrReais = ovr || [];
@@ -2771,7 +2790,7 @@
   function htmlAjustes() {
     return `
       <div class="rt-sub">Escala do mapa</div>
-      <div class="rt-dica">Quantos km vale um trecho de 100 px da imagem original (1400×674). Padrão: 25 km (equivale ao cálculo antigo, agora sem a distorção vertical).</div>
+      <div class="rt-dica">Quantos km vale um trecho de 100 px da imagem do mapa (1400×963). Padrão: 25 km (equivale ao cálculo antigo, agora sem a distorção vertical).</div>
       <div class="rt-row"><input id="rtEscala" type="number" step="0.5" min="0.1" value="${+(RT.km_por_px * 100).toFixed(2)}" style="max-width:110px"> <span>km por 100 px</span>
         <button class="rt-btn" onclick="RTRotas.salvarEscala()">Aplicar</button></div>
       <div class="rt-dica">Ou calibre por um trecho conhecido (ex.: “a Rota 1 tem 12 km”):</div>
@@ -2876,7 +2895,8 @@
     arq.text().then(txt => {
       const d = JSON.parse(txt);
       if (!d || !Array.isArray(d.trechos)) throw new Error('formato');
-      RT = Object.assign(vazio(), d); salvar(); desenharPainel(); toast('Rede importada: ' + RT.trechos.length + ' trechos');
+      const conv = !(d.mapa >= 2);
+      RT = Object.assign(vazio(), migrarRT(d)); salvar(); desenharPainel(); toast('Rede importada: ' + RT.trechos.length + ' trechos' + (conv ? ' (convertida para o mapa novo)' : ''));
     }).catch(() => toast('Arquivo inválido'));
   }
   async function limpar() { if (!await confirmar('Apagar toda a rede de teste deste navegador?')) return; RT = vazio(); rtOpcoes = null; rtVert = null; salvar(); desenharPainel(); }

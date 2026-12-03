@@ -1528,7 +1528,7 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
     </div>
     <div class="mapa-canvas" id="mapaCanvas">
       <img class="mapa-img" id="mapaImg"
-        data-src="https://raw.githubusercontent.com/alphx-r/kingdomplatinum/refs/heads/main/mapa_nendo.png"
+        data-src="/mapa_nendo_v2.png"
         alt="Mapa da Região Nendo"
         draggable="false"
       />
@@ -1958,6 +1958,14 @@ async function carregarShinyBonusConfig(){}
    Cada local tem: id, nome, tipo, desc (descrição base), x, y
    ============================================================ */
 let MAPA_LOCAIS = []; // carregado do Supabase (map_locais) com cache localStorage
+// ── Mapa novo (dez/2026, só no teste) ─────────────────────────
+// O mapa novo é o antigo na MESMA escala, com 174 px a mais em cima e 115 px embaixo
+// (altura 674 → 963; x não muda). map_locais continua no sistema do mapa antigo enquanto o
+// mapa real não trocar: aqui o y é convertido ao carregar e desconvertido ao salvar.
+const MAPA_Y = { h0: 674, h1: 963, dy: 174 };
+function yNovo(y)   { return Math.round((y * MAPA_Y.h0 / 100 + MAPA_Y.dy) / MAPA_Y.h1 * 100 * 1000) / 1000; }
+function yAntigo(y) { return Math.round((y * MAPA_Y.h1 / 100 - MAPA_Y.dy) / MAPA_Y.h0 * 100 * 100) / 100; }
+const _locaisParaCache = () => MAPA_LOCAIS.map(l => Object.assign({}, l, { y: yAntigo(l.y) }));
 // ── Labels dos filtros (editáveis pelo ADM, salvos no DB) ─
 async function carregarMapaLocais() {
   const LS_KEY = 'mapa_teste_locais_cache';
@@ -1972,14 +1980,15 @@ async function carregarMapaLocais() {
         y: Number.isFinite(parseFloat(r.y)) ? parseFloat(r.y) : 0
       }));
       // Salva cache
-      try { localStorage.setItem(LS_KEY, JSON.stringify(MAPA_LOCAIS)); } catch(e) {}
+      try { localStorage.setItem(LS_KEY, JSON.stringify(MAPA_LOCAIS)); } catch(e) {} // cache no sistema do banco
+      MAPA_LOCAIS.forEach(l => { l.y = yNovo(l.y); });
       return;
     }
   } catch(e) { console.warn('[mapa] carregarMapaLocais erro:', e); }
   // Fallback: cache localStorage
   try {
     const cached = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
-    if (Array.isArray(cached) && cached.length > 0) { MAPA_LOCAIS = cached; return; }
+    if (Array.isArray(cached) && cached.length > 0) { MAPA_LOCAIS = cached; MAPA_LOCAIS.forEach(l => { l.y = yNovo(l.y); }); return; }
   } catch(e) {}
   MAPA_LOCAIS = [];
 }
@@ -2367,7 +2376,7 @@ async function salvarPosicoesPins() {
   try {
     // Upsert todas as posições
     const r2 = v => Math.round(v * 100) / 100;
-    const payload = MAPA_LOCAIS.map(l => ({ local_id: l.id, x: r2(l.x), y: r2(l.y) }));
+    const payload = MAPA_LOCAIS.map(l => ({ local_id: l.id, x: r2(l.x), y: r2(yAntigo(l.y)) })); // banco no sistema do mapa antigo
     // map_locais.x/y é a ÚNICA fonte de posição dos pins. fetch não lança erro em
     // 4xx/5xx, então cada resposta é checada (senão o botão mostrava ✅ sem salvar).
     const movidos = payload.filter(p => _mapaPinsMovidos.has(String(p.local_id)));
@@ -2380,7 +2389,7 @@ async function salvarPosicoesPins() {
     const falhou = resLoc.find(r => !r.ok);
     if (falhou) throw new Error('map_locais: ' + falhou.status + ' ' + await falhou.text());
     _mapaPinsMovidos.clear();
-    try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(MAPA_LOCAIS)); } catch(e) {}
+    try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(_locaisParaCache())); } catch(e) {}
     // Se algum desses pins estiver vinculado a um local do WeatherCast
     // (tabela `locais`, projeto do datadex), reflete a nova posição lá
     // também — mapa e ADM ficam sempre com a mesma posição fixa.
@@ -2577,13 +2586,13 @@ function _mapaCliqueNovoLocal(clientX, clientY) {
 
   const novoLocal = {id, nome, tipo, desc:'', x:parseFloat(xPct), y:parseFloat(yPct)};
   MAPA_LOCAIS.push(novoLocal);
-  try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(MAPA_LOCAIS)); } catch(e) {}
+  try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(_locaisParaCache())); } catch(e) {}
 
   // Salva em map_locais (tabela principal)
   fetch(`${SUPA_URL}/rest/v1/map_locais`, {
     method:'POST',
     headers:{...SUPA_HEADERS,'Prefer':'resolution=merge-duplicates'},
-    body: JSON.stringify({local_id:id, nome, tipo, descricao:'', x:parseFloat(xPct), y:parseFloat(yPct), excluido:false})
+    body: JSON.stringify({local_id:id, nome, tipo, descricao:'', x:parseFloat(xPct), y:yAntigo(parseFloat(yPct)), excluido:false})
   });
   // Cria ficha vazia (a posição já foi gravada em map_locais acima)
   fetch(`${SUPA_URL}/rest/v1/map_local_fichas`, {
@@ -3526,7 +3535,7 @@ async function carregarMapaLocaisCustom() {
         if (c.tipo)  l.tipo  = c.tipo;
         if (c.desc)  l.desc  = c.desc;
         if (c.x != null) l.x = c.x;
-        if (c.y != null) l.y = c.y;
+        if (c.y != null) l.y = yNovo(c.y);
         if (c.excluido) l._excluido = true;
       }
     });
@@ -3563,7 +3572,7 @@ async function salvarMapaLocalEdit() {
     const loc = MAPA_LOCAIS.find(l => l.id === id);
     if (loc) Object.assign(loc, { nome: payload.nome, tipo: payload.tipo, desc: payload.descricao });
     // Atualiza cache
-    try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(MAPA_LOCAIS)); } catch(e) {}
+    try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(_locaisParaCache())); } catch(e) {}
     renderMapaPins();
     renderMapaFiltros();
     mapaAdmRenderCards(document.getElementById('mapaAdmBusca')?.value || '');
@@ -3586,7 +3595,7 @@ async function excluirMapaLocal() {
       body: JSON.stringify({ excluido: true })
     });
     MAPA_LOCAIS = MAPA_LOCAIS.filter(l => l.id !== id);
-    try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(MAPA_LOCAIS)); } catch(e) {}
+    try { localStorage.setItem('mapa_teste_locais_cache', JSON.stringify(_locaisParaCache())); } catch(e) {}
     renderMapaPins();
     renderMapaFiltros();
     mapaAdmRenderCards(document.getElementById('mapaAdmBusca')?.value || '');
