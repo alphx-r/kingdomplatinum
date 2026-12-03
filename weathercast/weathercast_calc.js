@@ -551,6 +551,7 @@ const MICROCLIMAS = {
   campo:         { label:'Campo aberto / pradaria',   dTemp: 0.5, dUmid:-5,  amp: 1.1,  cond:{ vento:15, sol:5 } },
   recife:        { label:'Recife / mar raso',         dTemp: 1,   dUmid: 6,  amp: 0.6,  cond:{ sol:5 } },
   neblina_costa: { label:'Costa de neblina (deserto costeiro)', dTemp:-4, dUmid: 20, amp: 0.7, cond:{ neblina:30, sol:-15 } },
+  tundra:        { label:'Tundra',                    dTemp:-4,   dUmid:-8,  amp: 1.1,  cond:{ vento:15, neve:10, sol:-5 } },
 };
 const GRADIENTE_ALTITUDE = 6.5 / 1000; // °C por metro
 // micro: [{ tipo, alt?, pts }] · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)

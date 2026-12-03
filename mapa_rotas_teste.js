@@ -2350,12 +2350,14 @@
 
   // ── Aba Clima (zonas climáticas → Weather Cast) ───────────────────────────
   const WC = () => window.WeathercastCalc || null;
-  const ZONAS = () => WC() ? Object.keys(WC().ZONA_PERFIL).concat(Object.keys(WC().ZONA_PERFIL_EXTRA || {})) : [];
-  const perfilZ = z => WC() && (WC().ZONA_PERFIL[z] || (WC().ZONA_PERFIL_EXTRA || {})[z]);
+  // Só as zonas do Weather Cast (a variedade fica nos microclimas). Subterrânea não se
+  // desenha: caverna é a camada subterrânea do próprio local.
+  const ZONAS_FORA = ['Subterrânea'];
+  const ZONAS = () => WC() ? Object.keys(WC().ZONA_PERFIL).filter(z => !ZONAS_FORA.includes(z)) : [];
+  const perfilZ = z => WC() && (WC().ZONA_PERFIL[z] || (WC().ZONA_PERFIL_EXTRA || {})[z]); // extras: só para redes antigas
   const corZona = z => (perfilZ(z) ? perfilZ(z).bg[0] : '#888');
-  // select de zonas: as do Weather Cast atual e as novas (Köppen) separadas
-  const opcoesZona = sel => { const W = WC(); if (!W) return ''; const o = z => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(z)}${W.ZONA_PERFIL_EXTRA && W.ZONA_PERFIL_EXTRA[z] ? ' (' + W.ZONA_PERFIL_EXTRA[z].koppen + ')' : ''}</option>`;
-    return `<optgroup label="Zonas do Weather Cast atual">${Object.keys(W.ZONA_PERFIL).map(o).join('')}</optgroup>` + (W.ZONA_PERFIL_EXTRA ? `<optgroup label="Novas (Köppen-Geiger, protótipo)">${Object.keys(W.ZONA_PERFIL_EXTRA).map(o).join('')}</optgroup>` : ''); };
+  const opcoesZona = sel => { const zs = ZONAS(); if (sel && !zs.includes(sel)) zs.push(sel);
+    return zs.map(z => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(z)}${WC().ZONA_PERFIL[z] ? '' : ' (fora do Weather Cast)'}</option>`).join(''); };
   const nomeZona = z => z.nome ? z.nome + ' (' + z.zona + ')' : z.zona;
   const vazioN = v => v === '' || v == null;
   const temAjuste = z => !!(z.ajustes && Object.values(z.ajustes).some(a => a && ['tempMin', 'tempMax', 'umid'].some(k => !vazioN(a[k]))));
@@ -2363,8 +2365,11 @@
   const estAtiva = () => rtEstAtiva || (WC() ? WC().estacaoPorMesFallback() : 'primavera');
   const MICRO_COR = { pantano: '#556b2f', floresta_fria: '#1b5e20', floresta: '#2e7d32', lago: '#1e88e5', cidade: '#7c7c7c', montanha: '#6d4c41',
     litoral: '#0891b2', manguezal: '#3f6212', oasis: '#10b981', geotermal: '#dc2626', vale: '#6366f1', canion: '#c2410c', geleira: '#7dd3fc', campo: '#a3a635', recife: '#06b6d4', neblina_costa: '#94a3b8' };
-  const MICROS = () => WC() && WC().MICROCLIMAS ? Object.keys(WC().MICROCLIMAS) : [];
-  const microLabel = t => (WC() && WC().MICROCLIMAS && WC().MICROCLIMAS[t] ? WC().MICROCLIMAS[t].label : t);
+  // lista enxuta de microclimas que o mapa oferece (a ordem é a do menu)
+  const MICROS_MAPA = ['pantano', 'floresta', 'floresta_fria', 'tundra', 'lago', 'litoral', 'cidade', 'montanha', 'geotermal', 'campo'];
+  const MICROS = () => WC() && WC().MICROCLIMAS ? MICROS_MAPA.filter(k => WC().MICROCLIMAS[k]) : [];
+  const MICRO_NOMES = { floresta_fria: 'Taiga (floresta fria)' }; // nomes do mapa (o Weather Cast não muda)
+  const microLabel = t => MICRO_NOMES[t] || (WC() && WC().MICROCLIMAS && WC().MICROCLIMAS[t] ? WC().MICROCLIMAS[t].label : t);
   const fmtAlt = a => (Number(a) || 0).toLocaleString('pt-BR') + ' m';
   // terrenos pintados que também contam como microclima (opção da aba Clima)
   const TERRENO_MICRO = { pantano: 'pantano', floresta: 'floresta', montanha: 'montanha' };
@@ -2519,15 +2524,15 @@
   // A administração cancela um evento ou força um modelo. efeito = velocidade que sobra (como CLIMA_VIAGEM).
   const EV_NATURAIS = [
     { tipo: 'furacao', nome: 'Furacão', ico: '🌀', condicao: 'tempestade', chance: 0.08, dur: [2, 4], est: ['verao', 'outono'],
-      zonas: ['Oceânica', 'Tropical', 'Monções', 'Equatorial', 'Subtropical úmida'], efeito: { terra: null, fly: null, taxi: null, surf: null, balsa: null } },
+      zonas: ['Oceânica', 'Tropical'], efeito: { terra: null, fly: null, taxi: null, surf: null, balsa: null } },
     { tipo: 'areia', nome: 'Tempestade de areia', ico: '🏜️', condicao: 'vento', chance: 0.12, dur: [1, 2], est: ['primavera', 'verao', 'outono'],
-      zonas: ['Desértica', 'Semiárida', 'Desértica fria', 'Savana'], efeito: { terra: 0.5, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
+      zonas: ['Desértica'], efeito: { terra: 0.5, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
     { tipo: 'calor', nome: 'Onda de calor', ico: '🔥', condicao: 'sol', dT: 7, chance: 0.10, dur: [3, 5], est: ['verao'],
-      zonas: ['Tropical', 'Temperada', 'Desértica', 'Savana', 'Mediterrânea', 'Subtropical úmida', 'Semiárida', 'Continental'], efeito: { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1 } },
+      zonas: ['Tropical', 'Temperada', 'Desértica'], efeito: { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1 } },
     { tipo: 'frio', nome: 'Onda de frio', ico: '🥶', condicao: 'nublado', dT: -9, chance: 0.10, dur: [3, 5], est: ['inverno'],
-      zonas: ['Temperada', 'Fria', 'Continental', 'Subártica (taiga)', 'Mediterrânea', 'Subtropical úmida'], efeito: { terra: 0.85, fly: 0.85, taxi: 1, surf: 0.9, balsa: 1 } },
+      zonas: ['Temperada', 'Fria'], efeito: { terra: 0.85, fly: 0.85, taxi: 1, surf: 0.9, balsa: 1 } },
     { tipo: 'nevasca', nome: 'Nevasca', ico: '🌨️', condicao: 'neve', chance: 0.12, dur: [1, 3], est: ['inverno', 'outono'],
-      zonas: ['Polar', 'Fria', 'Tundra', 'Subártica (taiga)', 'Alta montanha', 'Continental'], efeito: { terra: 0.35, fly: null, taxi: null, surf: 0.5, balsa: 0.6 } },
+      zonas: ['Polar', 'Fria'], efeito: { terra: 0.35, fly: null, taxi: null, surf: 0.5, balsa: 0.6 } },
     { tipo: 'erupcao', nome: 'Erupção', ico: '🌋', condicao: 'cinzas', chance: 0.05, dur: [1, 3], est: ['primavera', 'verao', 'outono', 'inverno'],
       zonas: ['Vulcânica'], efeito: { terra: 0.6, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
   ];
@@ -2777,7 +2782,7 @@
         <label class="rt-lbl">Nome</label>
         <input id="rtUNome" value="${esc(z.nome || '')}" placeholder="Ex.: Monte Olimpo" maxlength="60">
         <label class="rt-lbl">Tipo</label>
-        <select id="rtUTipo" onchange="document.getElementById('rtUAltBox').style.display=this.value==='montanha'?'':'none'">${MICROS().map(k => `<option value="${k}"${k === z.tipo ? ' selected' : ''}>${esc(microLabel(k))}</option>`).join('')}</select>
+        <select id="rtUTipo" onchange="document.getElementById('rtUAltBox').style.display=this.value==='montanha'?'':'none'">${MICROS().concat(MICROS().includes(z.tipo) ? [] : [z.tipo]).map(k => `<option value="${k}"${k === z.tipo ? ' selected' : ''}>${esc(microLabel(k))}</option>`).join('')}</select>
         <div id="rtUAltBox" style="${z.tipo === 'montanha' ? '' : 'display:none'}">
           <label class="rt-lbl">Altitude do cume <small>(metros; −6,5 °C a cada 1.000 m, diminuindo até a borda)</small></label>
           <input id="rtUAlt" type="number" min="0" step="50" value="${esc(z.alt != null ? z.alt : 1500)}">
