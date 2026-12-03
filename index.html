@@ -20426,11 +20426,22 @@ async function _jaRolouBaseNoMes(ev, personagem){
       && Array.isArray(r.lote) && r.lote.some(function(x){ return x && !x.fonte; });   // rolagem sem item = rolagem base
   });
 }
-// ── Escape Rope: refaz a última rolagem VÁLIDA do personagem neste evento/mês ──
-// Acha o último dado não anulado (o mais recente do histórico completo do banco). Devolve {id, idx, r, lote} ou null.
-async function _ultimaRolagemValida(ev, personagem){
+// Escape Rope: o dado novo sai da MESMA lista do dado que ele refaz. Se o antigo veio de uma lista com rótulo
+// (ex.: Explorer Kit → lista anterior, "11/36"), acha essa pool pelo rótulo MM/AA. Sem achar, devolve null.
+function _poolDaLista(ev, rotulo){
+  if(!rotulo || !ev || !Array.isArray(ev.pool_pools)) return null;
+  return ev.pool_pools.find(function(p){
+    const k = _poolMesAno(p);
+    return !!p && Array.isArray(p.itens) && p.itens.length && !!k && k.rotulo === rotulo;
+  }) || null;
+}
+// ── Escape Rope: refaz uma rolagem VÁLIDA do personagem neste evento/mês ──
+// Lista os dados não anulados (histórico completo do banco, do mais recente para o mais antigo).
+// Cada item: {id, idx, r, lote, quando}. Vazio = não há o que refazer.
+async function _rolagensValidas(ev, personagem){
   const k = normalizarNome(personagem || '');
-  if(!k) return null;
+  const out = [];
+  if(!k) return out;
   let rows = null;
   try{
     const res = await fetch(`${SUPA_URL}/rest/v1/historico_dados?evento_slug=eq.${encodeURIComponent(ev.slug)}&criado_em=gte.${encodeURIComponent(_inicioDoMes().toISOString())}&lote=not.is.null&select=id,personagem,lote,criado_em&order=criado_em.desc`, {
@@ -20448,10 +20459,50 @@ async function _ultimaRolagemValida(ev, personagem){
     if(normalizarNome(e.personagem || '') !== k || !_noMesAtual(e.criado_em)) continue;
     for(let i = e.lote.length - 1; i >= 0; i--){
       const r = e.lote[i];
-      if(r && !r.anulada) return { id: e.id, idx: i, r: r, lote: e.lote };
+      if(r && !r.anulada) out.push({ id: e.id, idx: i, r: r, lote: e.lote, quando: e.criado_em || null });
     }
   }
-  return null;
+  return out;
+}
+function _rotuloRolagemRope(r){
+  if(r.fonte) return r.fonte + (r.lista ? ' ' + r.lista : '');
+  if(r.extra) return 'Rolagem extra';
+  if(r.bonus3) return 'Berry extra';
+  return 'Rolagem base';
+}
+// Pergunta qual das rolagens será anulada. Devolve a opção escolhida ou null (cancelou).
+function _escolherRolagemRope(opcoes){
+  return new Promise(function(resolve){
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:100010;background:rgba(10,15,25,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+    const lista = opcoes.map(function(o, i){
+      const d = o.quando ? new Date(o.quando) : null;
+      const quando = d && !isNaN(d) ? d.toLocaleString('pt-BR', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : '';
+      const item = o.r.item ? ' — ' + _rolEsc(String(o.r.item)) : ' — Nada';
+      return '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1.5px solid var(--border);border-radius:10px;cursor:pointer;font-size:13px">'
+        + '<input type="radio" name="rope-alvo" value="' + i + '"' + (i === 0 ? ' checked' : '') + '>'
+        + '<span style="flex:1;min-width:0"><b>' + _rolEsc(_rotuloRolagemRope(o.r)) + '</b> · ' + _rolEsc(String(o.r.resultado)) + item
+        + (quando ? '<small style="display:block;color:var(--muted);font-weight:600">' + quando + '</small>' : '') + '</span></label>';
+    }).join('');
+    ov.innerHTML = '<div role="dialog" aria-modal="true" style="background:var(--surface);color:var(--text);border-radius:14px;max-width:380px;width:100%;padding:20px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-family:var(--font-body)">'
+      + '<div style="font-family:var(--font-title);font-size:16px;font-weight:700;margin-bottom:6px;text-align:center">Qual rolagem refazer?</div>'
+      + '<div style="font-size:13px;line-height:1.5;text-align:center;color:var(--muted);margin-bottom:10px">Escolha a rolagem que o Escape Rope vai anular. Ela fica opaca no histórico e a nova vale no lugar.</div>'
+      + '<div class="rope-opcoes" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;margin-bottom:16px">' + lista + '</div>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn" data-r="0">Cancelar</button><button type="button" class="btn btn-primary" data-r="1">Usar Escape Rope</button></div></div>';
+    const fim = function(v){ document.removeEventListener('keydown', kd); ov.remove(); resolve(v); };
+    const kd = function(e){ if(e.key === 'Escape') fim(null); };
+    document.addEventListener('keydown', kd);
+    ov.addEventListener('click', function(e){
+      if(e.target === ov) return fim(null);
+      const b = e.target.closest('button[data-r]');
+      if(!b) return;
+      if(b.dataset.r !== '1') return fim(null);
+      const r = ov.querySelector('input[name="rope-alvo"]:checked');
+      fim(r ? (opcoes[parseInt(r.value, 10)] || null) : null);
+    });
+    document.body.appendChild(ov);
+    const ok = ov.querySelector('[data-r="1"]'); if(ok) ok.focus();
+  });
 }
 // Deixa o dado antigo opaco (anulada:true) — mesmo marcador do botão ⊘ do histórico. Lê o lote atual do banco antes
 // de gravar, para não sobrescrever mudança feita nesse meio tempo. Devolve true/false (em falha, avisa).
@@ -20542,10 +20593,20 @@ async function _rolarDadoEventoImpl(){
       }
       if(validos.includes('Explorer Kit') && !_eventoListaAnterior(ev)){ alert('Não há uma lista anterior à atual para o Explorer Kit. O item não foi consumido.'); return; }
       if(validos.includes('Escape Rope')){   // precisa de uma rolagem anterior (válida) para refazer — confere ANTES de gastar a corda
-        alvoRope = await _ultimaRolagemValida(ev, personagem);
-        if(!alvoRope){ alert(`${personagem} não tem uma rolagem anterior nesta lista para refazer. O Escape Rope não foi consumido.`); return; }
-        const _antes = alvoRope.r;
-        if(!confirm(`Usar o Escape Rope?\n\nA sua rolagem anterior (${_antes.resultado}${_antes.item ? ' — ' + _antes.item : ''}) ficará anulada (opaca no histórico) e a nova rolagem vale no lugar.`)) return;
+        const _opc = await _rolagensValidas(ev, personagem);
+        if(!_opc.length){ alert(`${personagem} não tem uma rolagem anterior nesta lista para refazer. O Escape Rope não foi consumido.`); return; }
+        if(_opc.length === 1){   // só há uma rolagem válida: confirma direto
+          const _antes = _opc[0].r;
+          if(!confirm(`Usar o Escape Rope?\n\nA sua rolagem anterior (${_antes.resultado}${_antes.item ? ' — ' + _antes.item : ''}) ficará anulada (opaca no histórico) e a nova rolagem vale no lugar.`)) return;
+          alvoRope = _opc[0];
+        } else {                 // base + Camping Gear / Explorer Kit...: pergunta qual substituir
+          alvoRope = await _escolherRolagemRope(_opc);
+          if(!alvoRope) return;
+        }
+        // o dado novo sai da mesma lista do antigo (ex.: Explorer Kit = lista anterior): confere ANTES de gastar a corda
+        if(alvoRope.r && alvoRope.r.lista && !_poolDaLista(ev, alvoRope.r.lista)){
+          alert(`A lista ${alvoRope.r.lista} dessa rolagem não foi encontrada no evento. O Escape Rope não foi consumido.`); return;
+        }
       }
       if(!await consumirItensNovo(fichaItens, validos)) return;   // não rola se não conseguiu descontar
       fichaRope = fichaItens;
@@ -20567,15 +20628,24 @@ async function _rolarDadoEventoImpl(){
   const listaKitRotulo = listaKit ? (_poolMesAno(listaKit)||{}).rotulo || null : null;
   const kitEhAtiva = !!listaKit && _eventoPoolsAtivas(ev).includes(listaKit);
   const usoKit = kitEhAtiva ? uso : {};   // lista de mês anterior: o estoque limitado do mês atual não se aplica
+  // Escape Rope: o dado novo sai da MESMA lista do dado que ele anula (antigo do Explorer Kit -> lista anterior; senão, lista ativa)
+  const listaRope = (alvoRope && alvoRope.r && alvoRope.r.lista) ? _poolDaLista(ev, alvoRope.r.lista) : null;
+  const listaRopeRotulo = listaRope ? alvoRope.r.lista : null;
+  const usoRope = (!!listaRope && _eventoPoolsAtivas(ev).includes(listaRope)) ? uso : {};
   for(let i=0;i<qtd;i++){
     const resultado = Math.floor(Math.random() * lados) + 1;
     const idxItem = i - (qtd - itensUsados.length);   // >= 0 nos dados que vieram de itens
     const ehKit = idxItem >= 0 && itensUsados[idxItem] === 'Explorer Kit' && !!listaKit;
+    const ehRope = idxItem >= 0 && itensUsados[idxItem] === 'Escape Rope' && !!listaRope;
+    const ehLista = ehKit || ehRope;                       // dado que sai de uma lista específica, não da ativa
+    const listaDado = ehKit ? listaKit : listaRope;
+    const usoDado = ehKit ? usoKit : usoRope;
     const itemObj = !poolAtiva ? null
-      : (ehKit ? _itemObjDoResultadoNaPool(listaKit, resultado, usoKit) : _itemObjDoResultado(ev, resultado, uso));
-    if(itemObj){ const u = ehKit ? usoKit : uso; u[itemObj.nome] = (u[itemObj.nome]||0) + 1; } // já conta nas próximas rolagens do lote
+      : (ehLista ? _itemObjDoResultadoNaPool(listaDado, resultado, usoDado) : _itemObjDoResultado(ev, resultado, uso));
+    if(itemObj){ const u = ehLista ? usoDado : uso; u[itemObj.nome] = (u[itemObj.nome]||0) + 1; } // já conta nas próximas rolagens do lote
     const reg = {resultado, item: itemObj?itemObj.nome:null, raridade: itemObj?itemObj.raridade:null, sabor: itemObj?(itemObj.sabor||null):null, subDe: itemObj?(itemObj.substituidoDe||null):null};
     if(ehKit && listaKitRotulo) reg.lista = listaKitRotulo;
+    if(ehRope && listaRopeRotulo) reg.lista = listaRopeRotulo;   // aparece como "(Escape Rope 11/36)"
     rolagens.push(reg);
   }
   // os dados vindos de itens ficam no fim do lote; o do bônus de Criador vem logo antes deles
