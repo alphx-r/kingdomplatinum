@@ -348,17 +348,25 @@ function sortearCondicao(condPesos, seed){
 }
 
 /* ── EVENTOS FORÇADOS (weathercast_overrides) ───────────────── */
+// Protótipo do mapa de rotas: evento natural de UMA área desenhada (zona ou microclima),
+// passado em opts.eventosArea do climaNoPonto. Vale só se nenhum outro evento vale ali.
+function eventoDaArea(local, dataStr){
+  const l = local && local._eventosArea;
+  if (!l || !l.length) return null;
+  return l.find(o => o.ativo !== false && o.data_inicio <= dataStr && dataStr <= o.data_fim) || null;
+}
 function overrideParaLocalData(local, data){
-  if (!WEATHER_OVERRIDES.length) return null;
+  if (!WEATHER_OVERRIDES.length && !(local && local._eventosArea && local._eventosArea.length)) return null;
   const dataStr = fmtData(data);
   const zona = zonaDoLocal(local);
   const ativos = WEATHER_OVERRIDES.filter(o =>
     o.ativo !== false && o.data_inicio <= dataStr && dataStr <= o.data_fim
   );
-  if (!ativos.length) return null;
+  if (!ativos.length) return eventoDaArea(local, dataStr);
   return ativos.find(o => o.escopo === 'local' && o.escopo_valor === local.nome)
       || ativos.find(o => o.escopo === 'zona' && o.escopo_valor === zona)
       || ativos.find(o => o.escopo === 'global')
+      || eventoDaArea(local, dataStr)
       || null;
 }
 
@@ -587,7 +595,7 @@ function aplicarMicro(faixa, micros, altitudeLocal){
   return f;
 }
 // Clima de um ponto qualquer do mapa (x,y em %).
-// opts: { zonas, escala, faixaKm, estacao, micro, microEntradaKm, altitude, camada:'superficie'|'subterraneo',
+// opts: { zonas, escala, faixaKm, estacao, micro, microEntradaKm, altitude, camada:'superficie'|'subterraneo', eventosArea,
 //         trava:'zona'|'fora'|'nunca', nomeLocal }
 // nomeLocal (opcional): nome do local onde o ponto fica, para valerem os eventos forçados de escopo 'local'.
 // Sem zona por perto (e na superfície) → null.
@@ -604,7 +612,7 @@ function climaNoPonto(ponto, data, opts){
   const micro = microNoPonto(ponto, opts.micro, opts.escala, opts.microEntradaKm);
   const comMicro = micro.length || (opts.altitude != null && opts.altitude !== '');
   const local = {
-    nome: opts.nomeLocal || 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona,
+    nome: opts.nomeLocal || 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona, _eventosArea: opts.eventosArea || null,
     _faixaFn: est => {
       let f = faixaPorMistura(ponto, mistura, est);
       if (comMicro) f = aplicarMicro(f, micro, opts.altitude);

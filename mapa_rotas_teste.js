@@ -817,7 +817,7 @@
     if (rtClimaCache.has(k)) return rtClimaCache.get(k);
     let c = null;
     try {
-      const pp = pct(q), r = WC().climaNoPonto({ x: pp[0], y: pp[1] }, data, Object.assign(optsClima(), { nomeLocal: nome }));
+      const pp = pct(q), r = climaPt({ x: pp[0], y: pp[1] }, data, Object.assign(optsClima(), { nomeLocal: nome }));
       if (r) c = { icon: r.condicao.icon, nome: r.condicao.nome, ev: (r._debug && r._debug.forcado) || null };
     } catch (e) {}
     if (rtClimaCache.size > 3000) rtClimaCache.clear();
@@ -1677,7 +1677,7 @@
     if (!WC() || !pPct) return null;
     try {
       const T = terrEm(px(pPct)), nomeLocal = ref && ref.tipo === 'local' ? nomeDe(ref.id) : T ? nomeDe(T) : undefined;
-      const c = WC().climaNoPonto({ x: pPct[0], y: pPct[1] }, data, Object.assign(optsClima(undefined, ref), { nomeLocal }));
+      const c = climaPt({ x: pPct[0], y: pPct[1] }, data, Object.assign(optsClima(undefined, ref), { nomeLocal }));
       if (!c) return null;
       return { ev: (c._debug && c._debug.forcado) || null, temp: c.temp, sens: sensDe(c), cond: c.condicao, umid: c.umidade, vento: c.vento, sub: !!c.subterraneo, zona: c.mistura && c.mistura[0] ? (c.mistura[0].nome || c.mistura[0].zona) : c.zona };
     } catch (e) { return null; }
@@ -2443,7 +2443,7 @@
   function cartaoClima(cp) {
     const x = `<button class="rt-x rt-cl-x" onclick="event.stopPropagation();RTRotas.fecharClimaPt()" title="Fechar">${ic('x', 14)}</button>`;
     if (!WC()) return `<div class="rt-cl">${x}<b>Weather Cast não carregou</b></div>`;
-    const p = cp.p, pt = { x: p[0], y: p[1] }, o = optsClima(undefined, cp.ref), hoje = WC().climaNoPonto(pt, new Date(), o);
+    const p = cp.p, pt = { x: p[0], y: p[1] }, o = optsClima(undefined, cp.ref), hoje = climaPt(pt, new Date(), o);
     const terr = terrEm(px(p));
     const mini = cp.ref && cp.ref.tipo === 'mini' ? acharMini(cp.ref.id) : null;
     const titulo = mini ? mini.q.nome + ' · ' + nomeDe(mini.local) : cp.ref && cp.ref.tipo === 'local' ? nomeDe(cp.ref.id) : terr ? nomeDe(terr) : 'Ponto do mapa';
@@ -2453,7 +2453,7 @@
     const chances = Object.entries(f.condPesos).filter(e => e[1] >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 5)
       .map(([k, v]) => `<span>${esc((WC().CONDICOES[k] || {}).nome || k)} <b>${Math.round(v / Object.values(f.condPesos).reduce((s, n) => s + n, 0) * 100)}%</b></span>`).join('');
     const estacoes = ['primavera', 'verao', 'outono', 'inverno'].map(est => {
-      const fx = WC().climaNoPonto(pt, new Date(), Object.assign({}, o, { estacao: est })).faixa;
+      const fx = climaPt(pt, new Date(), Object.assign({}, o, { estacao: est })).faixa;
       return `<td${est === hoje.estacao ? ' class="on"' : ''}><small>${EST_LABEL[est]}</small>${fmtT(fx.tempMin)} a ${fmtT(fx.tempMax)}</td>`;
     }).join('');
     const microTxt = mi && (mi.micros.length || mi.altitude) ? `<div class="rt-cl-mix">${mi.micros.map(m => `<span style="--c:${MICRO_COR[m.tipo] || '#555'}" class="rt-cl-m"><i></i>${esc(m.nome || microLabel(m.tipo))}${m.peso < 0.99 ? ' ' + Math.round(m.peso * 100) + '%' : ''}</span>`).join('')}</div>
@@ -2541,29 +2541,62 @@
     return { id, tipo: m.tipo, nota: m.nome, condicao: m.condicao, escopo: 'zona', escopo_valor: zona, data_inicio: ini, data_fim: fim,
       temp_min: f ? Math.round(f.min + m.dT) : null, temp_max: f ? Math.round(f.max + m.dT) : null, fecha_trechos: !!m.fecha, efeito: m.efeito };
   }
+  // ── Eventos naturais por ÁREA: cada zona e cada microclima escolhe, no editor dele, quais
+  // eventos podem surgir ali e com que chance por semana ({ tipo: chance 0–1 } em area.eventos).
+  const evDaArea = a => (a && a.eventos) || {};
+  const nomeArea = (a, tipo) => tipo === 'micro' ? (a.nome || microLabel(a.tipo)) : (a.nome || a.zona);
+  function areasComEv() {
+    // migra a escolha antiga (um liga/desliga para o mapa todo, por tipo de zona)
+    if (RT.eventos_ativos) {
+      const at = RT.eventos_ativos;
+      (RT.climas || []).forEach(z => EV_NATURAIS.forEach(m => { if (at[m.tipo] && m.zonas.includes(z.zona)) (z.eventos = z.eventos || {})[m.tipo] = m.chance; }));
+      delete RT.eventos_ativos;
+    }
+    return (RT.climas || []).map(a => ({ a, tipo: 'zona' })).concat((RT.microclimas || []).map(a => ({ a, tipo: 'micro' })));
+  }
+  function eventoDeArea(m, a, tipo, ini, fim, id, est) {
+    let t = null;
+    if (m.dT && (a.pts || []).length >= 3) { try { const c = centroide(a.pts), f = WC().faixaNoPonto({ x: c[0], y: c[1] }, est, optsClima(est)); if (f) t = [Math.round(f.tempMin + m.dT), Math.round(f.tempMax + m.dT)]; } catch (e) {} }
+    return { id, tipo: m.tipo, nota: m.nome, condicao: m.condicao, escopo: 'area', escopo_valor: a.id, area_tipo: tipo, area_nome: nomeArea(a, tipo), data_inicio: ini, data_fim: fim,
+      temp_min: t ? t[0] : null, temp_max: t ? t[1] : null, fecha_trechos: !!m.fecha, efeito: m.efeito };
+  }
   // eventos naturais de -7 a +21 dias do relógio atual
   function eventosNaturais() {
-    const ativos = RT.eventos_ativos || {};
-    if (!WC() || !EV_NATURAIS.some(m => ativos[m.tipo])) return [];
-    const est = estAtiva(), hoje = diaNum(hojeStr()), zonas = [...new Set((RT.climas || []).map(z => z.zona))], out = [];
+    const areas = areasComEv().filter(x => Object.keys(evDaArea(x.a)).length);
+    if (!WC() || !areas.length) return [];
+    const est = estAtiva(), hoje = diaNum(hojeStr()), out = [];
     for (let w = Math.floor((hoje - 7) / 7); w <= Math.floor((hoje + 21) / 7); w++) {
-      zonas.forEach(z => {
-        const cands = EV_NATURAIS.filter(m => ativos[m.tipo] && m.zonas.includes(z) && m.est.includes(est));
-        for (const m of cands) {
-          const h = hashS(m.tipo + '|' + z + '|' + w);
-          if ((h % 1000) / 1000 >= m.chance) continue;
+      areas.forEach(({ a, tipo }) => {
+        const ev = evDaArea(a);
+        for (const m of EV_NATURAIS.filter(m => ev[m.tipo] != null && m.est.includes(est))) {
+          const h = hashS(m.tipo + '|' + a.id + '|' + w);
+          if ((h % 1000) / 1000 >= Number(ev[m.tipo])) continue;
           const ini = w * 7 + (hashS('d' + h) % 7), dur = m.dur[0] + (hashS('n' + h) % (m.dur[1] - m.dur[0] + 1));
-          out.push(eventoDeModelo(m, z, diaStr(ini), diaStr(ini + dur - 1), 'nat-' + m.tipo + '-' + nrmPk(z) + '-' + w, est));
-          break; // no máximo um por zona por semana
+          out.push(eventoDeArea(m, a, tipo, diaStr(ini), diaStr(ini + dur - 1), 'nat-' + m.tipo + '-' + a.id + '-' + w, est));
+          break; // no máximo um por área por semana
         }
       });
     }
     return out.map(e => Object.assign(e, { natural: true, cancelado: (RT.eventos_cancelados || []).includes(e.id) }));
   }
+  // eventos que valem num ponto por estar dentro de uma área (microclima antes da zona; teste antes do natural)
+  let rtAreaEv = { v: -1, l: [] };
+  function eventosAreaEm(p) {
+    if (rtAreaEv.v !== rtEvVer + '|' + rtVer) {
+      const poli = e => { const l = e.area_tipo === 'micro' ? RT.microclimas : RT.climas, a = (l || []).find(x => x.id === e.escopo_valor); return a && (a.pts || []).length >= 3 ? a.pts.map(px) : null; };
+      const teste = (RT.eventos_teste || []).filter(e => e.escopo === 'area').map(e => Object.assign({}, e, { ativo: true }));
+      const nat = eventosNaturais().filter(e => !e.cancelado).map(e => Object.assign({}, e, { ativo: true }));
+      rtAreaEv = { v: rtEvVer + '|' + rtVer, l: teste.concat(nat).map(e => ({ e, poli: poli(e) })).filter(x => x.poli).sort((x, y) => (x.e._teste ? 0 : 1) - (y.e._teste ? 0 : 1) || (x.e.area_tipo === 'micro' ? 0 : 1) - (y.e.area_tipo === 'micro' ? 0 : 1)) };
+    }
+    if (!rtAreaEv.l.length || !p) return null;
+    const q = px(p), l = rtAreaEv.l.filter(x => dentro(q, x.poli)).map(x => x.e);
+    return l.length ? l : null;
+  }
+  const climaPt = (pt, data, o) => WC().climaNoPonto(pt, data, Object.assign({}, o, { eventosArea: eventosAreaEm([pt.x, pt.y]) }));
   function aplicarEventos() {
     if (!WC()) return;
-    const teste = (RT.eventos_teste || []).map(e => Object.assign({}, e, { ativo: true, _teste: true }));
-    const nat = eventosNaturais().filter(e => !e.cancelado).map(e => Object.assign({}, e, { ativo: true }));
+    const teste = (RT.eventos_teste || []).filter(e => e.escopo !== 'area').map(e => Object.assign({}, e, { ativo: true, _teste: true }));
+    const nat = eventosNaturais().filter(e => !e.cancelado && e.escopo !== 'area').map(e => Object.assign({}, e, { ativo: true }));
     // ordem = prioridade no mesmo escopo: teste da adm › forçados do Weather Cast › naturais
     WC().configurar({ overrides: teste.concat(rtOvrReais, nat) });
     rtEvVer++; rtClimaCache.clear();
@@ -2584,7 +2617,7 @@
   function htmlEventos() {
     const W = WC(); if (!W) return '';
     const conds = Object.keys(W.CONDICOES), ev = RT.eventos_teste || [], hj = hojeStr();
-    const escTxt = e => e.escopo === 'global' ? 'mapa inteiro' : e.escopo === 'zona' ? 'zona ' + e.escopo_valor : 'local ' + e.escopo_valor;
+    const escTxt = e => e.escopo === 'global' ? 'mapa inteiro' : e.escopo === 'area' ? (e.area_tipo === 'micro' ? 'microclima ' : 'zona ') + (e.area_nome || '') : e.escopo === 'zona' ? 'todas as zonas ' + e.escopo_valor : 'local ' + e.escopo_valor;
     const li = (e, teste) => `<li><span class="rt-dot" style="background:${teste ? '#f59e0b' : '#64748b'}"></span><div class="rt-li-txt"><b>${COND_ICO[e.condicao] || ''} ${esc(nomeEvento(e))}</b>
       <small>${esc(escTxt(e))} · ${esc(e.data_inicio)} a ${esc(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${teste ? '' : ' · do Weather Cast'}</small></div>${teste ? btnDel(`RTRotas.apagarEvento('${esc(e.id)}')`) : ''}</li>`;
     return `<div class="rt-sub">Eventos climáticos</div>
@@ -2595,8 +2628,9 @@
         <label class="rt-lbl">Modelo</label><select id="rtEvMod"><option value="">Livre (escolho a condição)</option>${EV_NATURAIS.map(m => `<option value="${m.tipo}">${m.ico} ${esc(m.nome)}</option>`).join('')}</select>
         <label class="rt-lbl">Nome</label><input id="rtEvNome" placeholder="Ex.: Furacão Kaia">
         <div class="rt-grid2"><div><label class="rt-lbl">Condição</label><select id="rtEvCond">${conds.map(c => `<option value="${c}"${c === 'tempestade' ? ' selected' : ''}>${COND_ICO[c] || ''} ${esc(W.CONDICOES[c].nome)}</option>`).join('')}</select></div>
-          <div><label class="rt-lbl">Onde</label><select id="rtEvEsc" onchange="document.getElementById('rtEvZ').style.display=this.value==='zona'?'':'none';document.getElementById('rtEvL').style.display=this.value==='local'?'':'none'"><option value="zona">Uma zona</option><option value="local">Um local</option><option value="global">Mapa inteiro</option></select></div></div>
-        <select id="rtEvZ">${opcoesZona('')}</select>
+          <div><label class="rt-lbl">Onde</label><select id="rtEvEsc" onchange="document.getElementById('rtEvA').style.display=this.value==='area'?'':'none';document.getElementById('rtEvZ').style.display=this.value==='zona'?'':'none';document.getElementById('rtEvL').style.display=this.value==='local'?'':'none'"><option value="area">Uma zona ou microclima desenhado</option><option value="zona">Todas as zonas de um tipo</option><option value="local">Um local</option><option value="global">Mapa inteiro</option></select></div></div>
+        <select id="rtEvA">${areasComEv().map(({ a, tipo }) => `<option value="${tipo}:${esc(a.id)}">${tipo === 'micro' ? 'Microclima' : 'Zona'} · ${esc(nomeArea(a, tipo))}</option>`).join('')}</select>
+        <select id="rtEvZ" style="display:none">${opcoesZona('')}</select>
         <select id="rtEvL" style="display:none">${locais().filter(l => !virtual(l.id) && !ehJunc(l.id)).map(l => `<option value="${esc(l.nome)}">${esc(l.nome)}</option>`).join('')}</select>
         <div class="rt-grid2"><div><label class="rt-lbl">De</label><input id="rtEvIni" type="date" value="${hj}"></div><div><label class="rt-lbl">Até</label><input id="rtEvFim" type="date" value="${hj}"></div></div>
         <div class="rt-grid2"><div><label class="rt-lbl">Temp. mín. (opcional)</label><input id="rtEvTmin" type="number"></div><div><label class="rt-lbl">Temp. máx. (opcional)</label><input id="rtEvTmax" type="number"></div></div>
@@ -2605,24 +2639,45 @@
       </details>`;
   }
   function htmlNaturais() {
-    const at = RT.eventos_ativos || {}, on = EV_NATURAIS.some(m => at[m.tipo]), hj = hojeStr();
+    const hj = hojeStr(), areas = areasComEv().filter(x => Object.keys(evDaArea(x.a)).length);
     const l = eventosNaturais().filter(e => e.data_fim >= hj).sort((a, b) => a.data_inicio.localeCompare(b.data_inicio));
-    const fmtD = d => d.slice(8, 10) + '/' + d.slice(5, 7);
-    return `<label class="rt-lbl">Eventos naturais possíveis <small>(só os marcados podem surgir sozinhos)</small></label>
-      <div class="rt-ev-ativos">${EV_NATURAIS.map(m => `<label class="rt-ev-at${at[m.tipo] ? ' on' : ''}" title="${esc(m.zonas.join(', '))} · ${esc(m.est.map(e => EST_LABEL[e]).join(', '))}"><input type="checkbox" ${at[m.tipo] ? 'checked' : ''} onchange="RTRotas.setEvAtivo('${m.tipo}',this.checked)"><span>${m.ico} ${esc(m.nome)}<small>${Math.round(m.chance * 100)}%/semana · ${m.dur[0]}–${m.dur[1]} dias</small></span></label>`).join('')}</div>
-      <div class="rt-dica">Cada evento marcado tem uma chance por semana em cada tipo de zona onde faz sentido (passe o mouse para ver quais), sorteada igual para todos. Estação considerada: ${esc(EST_LABEL[estAtiva()] || estAtiva())}. Um evento desmarcado ainda pode ser forçado abaixo.</div>
-      ${on ? (l.length ? `<ul class="rt-lista">${l.map(e => { const m = evModelo(e.tipo), agoraEv = e.data_inicio <= hj; return `<li${e.cancelado ? ' style="opacity:.5"' : ''}><span class="rt-dot" style="background:${agoraEv ? '#dc2626' : '#0ea5e9'}"></span><div class="rt-li-txt"><b>${m.ico} ${esc(m.nome)}${e.cancelado ? ' (cancelado)' : agoraEv ? ' · agora' : ''}</b>
-        <small>zona ${esc(e.escopo_valor)} · ${fmtD(e.data_inicio)} a ${fmtD(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${e.temp_min != null ? ' · ' + e.temp_min + '° a ' + e.temp_max + '°' : ''}</small></div>
-        <button class="rt-btn rt-btn-sm" onclick="RTRotas.cancelarNatural('${esc(e.id)}',${e.cancelado})">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></li>`; }).join('')}</ul>` : '<div class="rt-dica">Nenhum evento natural nas próximas 3 semanas para as zonas desenhadas.</div>') : ''}`;
+    return `<label class="rt-lbl">Eventos naturais <small>(escolhidos no editor de cada zona e microclima)</small></label>
+      ${areas.length ? `<ul class="rt-lista rt-ev-areas">${areas.map(({ a, tipo }) => `<li><div class="rt-li-txt"><b>${esc(nomeArea(a, tipo))}</b><small>${tipo === 'micro' ? 'microclima' : 'zona ' + esc(a.zona)} · ${EV_NATURAIS.filter(m => evDaArea(a)[m.tipo] != null).map(m => m.ico + ' ' + esc(m.nome) + ' ' + Math.round(evDaArea(a)[m.tipo] * 100) + '%').join(' · ')}</small></div>${btnEd(`RTRotas.${tipo === 'micro' ? 'editarMicro' : 'editarZona'}('${esc(a.id)}')`)}</li>`).join('')}</ul>`
+        : '<div class="rt-dica">Nenhuma área com eventos naturais. Abra uma zona ou um microclima (botão de ajustes na lista) e marque os eventos que podem surgir ali.</div>'}
+      <div class="rt-dica">Estação considerada: ${esc(EST_LABEL[estAtiva()] || estAtiva())}. Sorteio igual para todos, no máximo um evento por área por semana.</div>
+      ${areas.length ? htmlListaNaturais(l) || '<div class="rt-dica">Nenhum evento natural nas próximas 3 semanas.</div>' : ''}`;
+  }
+  function htmlListaNaturais(l) {
+    const hj = hojeStr(), fmtD = d => d.slice(8, 10) + '/' + d.slice(5, 7);
+    return l.length ? `<ul class="rt-lista">${l.map(e => { const m = evModelo(e.tipo), agoraEv = e.data_inicio <= hj; return `<li${e.cancelado ? ' style="opacity:.5"' : ''}><span class="rt-dot" style="background:${agoraEv ? '#dc2626' : '#0ea5e9'}"></span><div class="rt-li-txt"><b>${m.ico} ${esc(m.nome)}${e.cancelado ? ' (cancelado)' : agoraEv ? ' · agora' : ''}</b>
+        <small>${esc(e.area_nome || e.escopo_valor)} · ${fmtD(e.data_inicio)} a ${fmtD(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${e.temp_min != null ? ' · ' + e.temp_min + '° a ' + e.temp_max + '°' : ''}</small></div>
+        <button class="rt-btn rt-btn-sm" onclick="RTRotas.cancelarNatural('${esc(e.id)}',${e.cancelado})">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></li>`; }).join('')}</ul>` : '';
+  }
+  // bloco do editor da zona / do microclima
+  function htmlEvArea(a, tipo) {
+    const ev = evDaArea(a), hj = hojeStr();
+    const prox = eventosNaturais().filter(e => e.escopo_valor === a.id && e.data_fim >= hj).sort((x, y) => x.data_inicio.localeCompare(y.data_inicio));
+    return `<label class="rt-lbl">Eventos naturais aqui <small>(os marcados podem surgir sozinhos; chance por semana)</small></label>
+      <div class="rt-ev-area" id="rtEvArea">${EV_NATURAIS.map(m => { const on = ev[m.tipo] != null, tip = tipo === 'zona' ? m.zonas.includes(a.zona) : false;
+        return `<div class="rt-ev-ar${on ? ' on' : ''}"><label><input type="checkbox" data-t="${m.tipo}" ${on ? 'checked' : ''} onchange="this.closest('.rt-ev-ar').classList.toggle('on',this.checked)"><span>${m.ico} ${esc(m.nome)}${tip ? ' <em>combina com o tipo</em>' : ''}<small>${esc(m.est.map(e => EST_LABEL[e]).join(', '))} · ${m.dur[0]}–${m.dur[1]} dias</small></span></label>
+          <span class="rt-ev-ch"><input type="number" min="0" max="100" step="1" data-c="${m.tipo}" value="${Math.round((on ? ev[m.tipo] : m.chance) * 100)}">%</span></div>`; }).join('')}</div>
+      ${prox.length ? `<div class="rt-dica">Próximos aqui:</div>${htmlListaNaturais(prox)}` : ''}`;
+  }
+  function lerEvArea() {
+    const o = {};
+    document.querySelectorAll('#rtEvArea input[type=checkbox]:checked').forEach(c => { const n = document.querySelector(`#rtEvArea input[data-c="${c.dataset.t}"]`); o[c.dataset.t] = Math.max(0, Math.min(1, num(n && n.value) / 100)); });
+    return o;
   }
   function addEvento() {
     const g = id => $(id) && $(id).value, esc_ = g('rtEvEsc');
     const mod = evModelo(g('rtEvMod') || '');
-    const e = { id: novoId('ev'), nota: (g('rtEvNome') || '').trim() || (mod ? mod.nome : ''), condicao: mod ? mod.condicao : g('rtEvCond'), escopo: esc_, escopo_valor: esc_ === 'zona' ? g('rtEvZ') : esc_ === 'local' ? g('rtEvL') : null,
+    const ar = esc_ === 'area' && (g('rtEvA') || '').split(':'), arObj = ar && ar[1] && ((ar[0] === 'micro' ? RT.microclimas : RT.climas) || []).find(x => x.id === ar[1]);
+    const e = { id: novoId('ev'), nota: (g('rtEvNome') || '').trim() || (mod ? mod.nome : ''), condicao: mod ? mod.condicao : g('rtEvCond'), escopo: esc_, escopo_valor: esc_ === 'area' ? (arObj ? arObj.id : null) : esc_ === 'zona' ? g('rtEvZ') : esc_ === 'local' ? g('rtEvL') : null,
       data_inicio: g('rtEvIni') || hojeStr(), data_fim: g('rtEvFim') || g('rtEvIni') || hojeStr(), temp_min: g('rtEvTmin') === '' ? null : Number(g('rtEvTmin')), temp_max: g('rtEvTmax') === '' ? null : Number(g('rtEvTmax')), fecha_trechos: !!($('rtEvFecha') && $('rtEvFecha').checked) };
     if (e.data_fim < e.data_inicio) { const t = e.data_fim; e.data_fim = e.data_inicio; e.data_inicio = t; }
     if (mod) { e.tipo = mod.tipo; e.efeito = mod.efeito; e.fecha_trechos = e.fecha_trechos || !!mod.fecha; if (mod.dT && e.temp_min == null && e.temp_max == null && esc_ === 'zona') { const f = faixaZonaEst(e.escopo_valor, estAtiva()); if (f) { e.temp_min = Math.round(f.min + mod.dT); e.temp_max = Math.round(f.max + mod.dT); } } }
-    if (esc_ !== 'global' && !e.escopo_valor) return toast('Escolha a zona ou o local.');
+    if (arObj) { e.area_tipo = ar[0]; e.area_nome = nomeArea(arObj, ar[0]); e._teste = true; if (mod && mod.dT && e.temp_min == null && e.temp_max == null) { const x = eventoDeArea(mod, arObj, ar[0], e.data_inicio, e.data_fim, e.id, estAtiva()); e.temp_min = x.temp_min; e.temp_max = x.temp_max; } }
+    if (esc_ !== 'global' && !e.escopo_valor) return toast('Escolha a área, a zona ou o local.');
     RT.eventos_teste = (RT.eventos_teste || []).concat(e); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes();
     toast('Evento de teste criado: ' + nomeEvento(e));
   }
@@ -2653,6 +2708,7 @@
         <label class="rt-lbl">Faixa por estação <small>(vazio = sugestão em cinza, já com os pins norte/sul)</small></label>
         <table class="rt-zt"><tr><th></th><th>Mín °C</th><th>Máx °C</th><th>Umidade %</th></tr><tbody id="rtZLinhas">${linhasZona(z)}</tbody></table>
         <div class="rt-dica">Com mínima ou máxima preenchida, a trava de latitude não corta a temperatura desta zona naquela estação. Perto das bordas, a faixa continua se misturando com as zonas vizinhas.</div>
+        ${htmlEvArea(z, 'zona')}
         <div class="rt-row rt-wrap">
           <button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarZona('${esc(z.id)}')">Salvar</button>
           <button class="rt-btn" onclick="RTRotas.preencherSugestao()" title="Copia a sugestão para os campos vazios, para ajustar a partir dela">Preencher com a sugestão</button>
@@ -2671,7 +2727,8 @@
       (aj[i.dataset.est] = aj[i.dataset.est] || {})[i.dataset.k] = Number(v);
     });
     if (Object.keys(aj).length) z.ajustes = aj; else delete z.ajustes;
-    salvar(); fecharModal(); desenharPainel(); rtRender();
+    const ev = lerEvArea(); if (Object.keys(ev).length) z.eventos = ev; else delete z.eventos;
+    salvar(); aplicarEventos(); fecharModal(); desenharPainel(); rtRender(); atualizarViajantes();
   }
   function lerAjustesModal() {
     const aj = {};
@@ -2726,6 +2783,7 @@
           <input id="rtUAlt" type="number" min="0" step="50" value="${esc(z.alt != null ? z.alt : 1500)}">
         </div>
         <div class="rt-dica">${esc(descMicro(z.tipo))}</div>
+        ${htmlEvArea(z, 'micro')}
         <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarMicro('${esc(z.id)}')">Salvar</button></div>
       </div></div>`;
     abrirModal();
@@ -2746,7 +2804,8 @@
     z.nome = $('rtUNome').value.trim(); if (!z.nome) delete z.nome;
     z.tipo = $('rtUTipo').value;
     if (z.tipo === 'montanha') z.alt = Math.max(0, num($('rtUAlt').value)); else delete z.alt;
-    salvar(); fecharModal(); desenharPainel(); rtRender();
+    const ev = lerEvArea(); if (Object.keys(ev).length) z.eventos = ev; else delete z.eventos;
+    salvar(); aplicarEventos(); fecharModal(); desenharPainel(); rtRender(); atualizarViajantes();
   }
   async function apagarMicro(id) {
     if (!await confirmar('Excluir este microclima?')) return;
@@ -3765,6 +3824,6 @@
       const el = $('rtRes'); if (el) { const top = $('rtBody').scrollTop; el.innerHTML = htmlResultado(); $('rtBody').scrollTop = top; }
       rtRender();
     },
-    _estado: () => RT, _opcoes: calcularOpcoes, _ponto: (lado, p) => definirPonto(lado, p),
+    _estado: () => RT, _naturais: () => eventosNaturais(), _climaEm: (p, d) => climaResumo(p, d || new Date(agora())), _opcoes: calcularOpcoes, _ponto: (lado, p) => definirPonto(lado, p),
   };
 })();
