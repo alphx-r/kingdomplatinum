@@ -182,7 +182,8 @@ dialog h3{font-family:var(--font-title);color:var(--brand);margin-bottom:14px}
 .lh .lhs{text-align:right}.lh .lhs span{display:block;font:800 10px var(--font-body);letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}.lh .lhs b{font:800 22px var(--font-title);color:var(--text)}
 .lh .lhm{flex-basis:100%;font-size:12.5px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;margin-top:2px}
 dialog.qm{width:min(480px,94vw)}
-dialog.qm .qg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:2px}
+dialog.qm .qg{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-height:50vh;overflow-y:auto;padding:2px}
+dialog.qm #pkl .qg{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-height:none;overflow:visible}
 dialog.qm{max-height:94vh;overflow-y:auto}
 dialog.ed{width:min(760px,96vw);max-height:92vh;overflow-y:auto}
 .pkc{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;min-width:0;border:2px solid var(--border2);border-radius:12px;background:var(--surface);color:var(--text);cursor:pointer;text-align:center;transition:border-color .15s,transform .15s}
@@ -1370,18 +1371,43 @@ function pkLista(d){
   };
   return(Array.isArray(d.time)?d.time:[]).map(x=>mk(x,false)).filter(Boolean);   /* só o time: a box fica de fora */
 }
-/* o que a ficha não traz (imagem/tipos) vem da PokeAPI pelo nome da espécie */
+/* formas regionais: "(G) Darmanitan", "Darmanitan Galar", "Darmanitan (Galar Form)" → ['G','Darmanitan'] (mesma regra do Fichário) */
+const REGC={alola:'A',galar:'G',hisui:'H',paldea:'P',nendo:'N'},REGW={A:'alola',G:'galar',H:'hisui',P:'paldea',N:'nendo'};
+const regForm=n=>{const raw=String(n||'').trim();if(!raw)return null;let m=raw.match(/^\(\s*([AGPHN])\s*\)\s*(.+)$/i);if(m)return[m[1].toUpperCase(),m[2].trim()];m=raw.match(/^(.*?)[\s(–-]+(alola|galar|hisui|paldea|nendo)\)?\s*(forma?|form)?\)?\.?$/i);if(m){const b=m[1].trim().replace(/[()\s]+$/,'').trim();if(b)return[REGC[m[2].toLowerCase()],b]}return null};
+const pkNk=n=>{const rf=regForm(n);return semAc(rf?rf[0]+' '+rf[1]:n).replace(/[^a-z0-9]+/g,'')};
+const pkIni=n=>{const rf=regForm(n);return String(rf?rf[1]:n||'?').replace(/^[^\p{L}\p{N}]+/u,'').charAt(0).toUpperCase()||'?'};
+/* 1º: pokemon.json do Fichário (oficiais, regionais e formas Nendo com sprite próprio) */
+let pkDb=null;
+function pkDbGet(){
+  return pkDb??=fetch('https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/pokemon.json').then(r=>r.ok?r.json():Promise.reject()).catch(()=>fetch('/pokemon.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null)).catch(()=>null).then(d=>{
+    const l=Array.isArray(d)?d:(d?.pokemons||d?.results||[]),m=new Map();
+    const put=(nome,p)=>{const k=pkNk(nome);if(!k||m.has(k))return;const tipos=[p.tipo1,p.tipo2].filter(Boolean);m.set(k,{foto:p.sprite||p.image||(/^\d+$/.test(String(p.id||''))?'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/'+p.id+'.png':''),tipos})};
+    l.forEach(p=>{if(!p)return;const raw=String(p.nome||p.name||'').trim();if(!raw)return;
+      const rg=/^([AGHPN])\d+$/i.exec(String(p.id||''));if(rg&&!regForm(raw))put('('+rg[1].toUpperCase()+') '+raw,p);
+      put(raw,p);
+      (Array.isArray(p.formas_alt)?p.formas_alt:[]).forEach(f=>{const fn=f&&String(f.nome||f.name||'').trim();if(fn)put(fn,f)})});
+    return m});
+}
+/* 2º: PokeAPI pelo nome da espécie (regionais viram "darmanitan-galar") */
 const pkApi={};
-async function pkApiGet(n){
-  const k=semAc(n).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-  if(!k)return null;if(k in pkApi)return pkApi[k];
+async function pkApiOne(k){
+  if(k in pkApi)return pkApi[k];
   try{const r=await fetch('https://pokeapi.co/api/v2/pokemon/'+k);if(!r.ok)throw 0;const j=await r.json();pkApi[k]={foto:j.sprites?.other?.['official-artwork']?.front_default||j.sprites?.front_default||'',tipos:(j.types||[]).map(x=>x.type.name)}}catch{pkApi[k]=null}
   return pkApi[k];
+}
+async function pkApiGet(n){
+  const db=await pkDbGet(),hit=db&&db.get(pkNk(n));
+  if(hit&&(hit.foto||hit.tipos.length))return hit;
+  const rf=regForm(n),slug=s=>semAc(s).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  if(rf&&rf[0]==='N')return null;   /* forma Nendo fora do pokemon.json: não existe na PokeAPI */
+  const tent=rf?[slug(rf[1])+'-'+REGW[rf[0]],slug(rf[1])+'-'+REGW[rf[0]]+'-standard']:[slug(n)];
+  for(const k of tent){if(!k)continue;const a=await pkApiOne(k);if(a)return a}
+  return null;
 }
 function pkCards(){
   const q=semAc(S.pkQ||''),L=S.pkOpts.map((p,i)=>[p,i]).filter(([p])=>!q||semAc(p.nome+' '+p.apelido).includes(q));
   if(!L.length)return'<p class="msg" style="text-align:center">Nenhum Pokémon do time com esse nome.</p>';
-  return`<div class="qg">${L.map(([p,i])=>`<button type="button" class="pkc${S.pkSel===i?' on':''}" data-i="${i}" onclick="pkEscolhe(${i})"><span class="pki${p.tipos.length&&tpKey(p.tipos[0])?' t':''}"${p.tipos.length&&tpKey(p.tipos[0])?` style="--tc:${TP[tpKey(p.tipos[0])][1]}"`:''}>${esc((p.nome||'?')[0].toUpperCase())}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span><b>${esc(p.nome)}</b>${p.apelido&&semAc(p.apelido)!==semAc(p.nome)?`<small>“${esc(p.apelido)}”</small>`:''}${p.lvl||p.shiny?`<small>${[p.lvl?'Nv. '+esc(p.lvl):'',p.shiny?'Shiny':''].filter(Boolean).join(' · ')}</small>`:''}${p.box?'<small>Box</small>':''}${p.tipos.length?`<span class="tps">${p.tipos.map(tpChip).join('')}</span>`:''}</button>`).join('')}</div>`;
+  return`<div class="qg">${L.map(([p,i])=>`<button type="button" class="pkc${S.pkSel===i?' on':''}" data-i="${i}" onclick="pkEscolhe(${i})"><span class="pki${p.tipos.length&&tpKey(p.tipos[0])?' t':''}"${p.tipos.length&&tpKey(p.tipos[0])?` style="--tc:${TP[tpKey(p.tipos[0])][1]}"`:''}>${esc(pkIni(p.nome))}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span><b>${esc(p.nome)}</b>${p.apelido&&semAc(p.apelido)!==semAc(p.nome)?`<small>“${esc(p.apelido)}”</small>`:''}${p.lvl||p.shiny?`<small>${[p.lvl?'Nv. '+esc(p.lvl):'',p.shiny?'Shiny':''].filter(Boolean).join(' · ')}</small>`:''}${p.box?'<small>Box</small>':''}${p.tipos.length?`<span class="tps">${p.tipos.map(tpChip).join('')}</span>`:''}</button>`).join('')}</div>`;
 }
 async function pkEnriquece(id){
   const falta=S.pkOpts.filter(p=>!p.foto||!p.tipos.length);if(!falta.length)return;
