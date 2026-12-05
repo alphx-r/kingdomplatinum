@@ -1368,7 +1368,7 @@ function pkLista(d){
     if(!x||typeof x!=='object'||!String(x.nome||'').trim())return null;
     return{nome:String(x.nome).trim(),apelido:String(x.apelido||'').trim(),foto:pkFoto(x),lvl:String(pkKey(x,/^(level|nivel|nível|lvl)$/i)),tipos:pkTipos(x),shiny:semAc(x.feature||'')==='shiny',box};
   };
-  return[...(Array.isArray(d.time)?d.time:[]).map(x=>mk(x,false)),...(Array.isArray(d.box)?d.box:[]).map(x=>mk(x,true))].filter(Boolean);
+  return(Array.isArray(d.time)?d.time:[]).map(x=>mk(x,false)).filter(Boolean);   /* só o time: a box fica de fora */
 }
 /* o que a ficha não traz (imagem/tipos) vem da PokeAPI pelo nome da espécie */
 const pkApi={};
@@ -1380,7 +1380,7 @@ async function pkApiGet(n){
 }
 function pkCards(){
   const q=semAc(S.pkQ||''),L=S.pkOpts.map((p,i)=>[p,i]).filter(([p])=>!q||semAc(p.nome+' '+p.apelido).includes(q));
-  if(!L.length)return'<p class="msg" style="text-align:center">Nenhum Pokémon da ficha com esse nome. Vale o nome digitado.</p>';
+  if(!L.length)return'<p class="msg" style="text-align:center">Nenhum Pokémon do time com esse nome.</p>';
   return`<div class="qg">${L.map(([p,i])=>`<button type="button" class="pkc${S.pkSel===i?' on':''}" data-i="${i}" onclick="pkEscolhe(${i})"><span class="pki${p.tipos.length&&tpKey(p.tipos[0])?' t':''}"${p.tipos.length&&tpKey(p.tipos[0])?` style="--tc:${TP[tpKey(p.tipos[0])][1]}"`:''}>${esc((p.nome||'?')[0].toUpperCase())}${p.foto?`<img src="${esc(p.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span><b>${esc(p.nome)}</b>${p.apelido&&semAc(p.apelido)!==semAc(p.nome)?`<small>“${esc(p.apelido)}”</small>`:''}${p.lvl||p.shiny?`<small>${[p.lvl?'Nv. '+esc(p.lvl):'',p.shiny?'Shiny':''].filter(Boolean).join(' · ')}</small>`:''}${p.box?'<small>Box</small>':''}${p.tipos.length?`<span class="tps">${p.tipos.map(tpChip).join('')}</span>`:''}</button>`).join('')}</div>`;
 }
 async function pkEnriquece(id){
@@ -1398,15 +1398,15 @@ async function inscrever(id){
   const d=$('#dlg');S.pkOpts=[];S.pkSel=-1;S.pkQ='';S.pkId=id;
   d.className='qm';
   d.innerHTML=`<h3 style="text-align:center">Qual Pokémon?</h3><p class="msg" style="margin:-6px 0 12px;text-align:center">Escolha o Pokémon de ${esc(c.nome)} para este evento.</p>
-  <input class="in" id="pkx" placeholder="Buscar Pokémon da ficha ou digitar o nome" style="display:block;width:100%;margin:0 0 12px;text-align:left" oninput="pkDigita()" onkeydown="if(event.key==='Enter')pkConfirma()" autocomplete="off">
+  <input class="in" id="pkx" placeholder="Buscar Pokémon do time" style="display:block;width:100%;margin:0 0 12px;text-align:left" oninput="pkDigita()" onkeydown="if(event.key==='Enter')pkConfirma()" autocomplete="off">
   ${t.pkEsp?`<div class="fdesc" style="margin:0 0 12px;white-space:pre-wrap"><b>Especificações do evento</b><br>${esc(t.pkEsp)}</div>`:''}
-  <div id="pkl"><p class="msg" style="text-align:center">Carregando Pokémon da ficha…</p></div>
+  <div id="pkl"><p class="msg" style="text-align:center">Carregando o time da ficha…</p></div>
   <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" onclick="$('#dlg').close()">Cancelar</button><button class="btn p" onclick="pkConfirma()">Inscrever</button></div>`;
   d.showModal();
   let j=null;try{j=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(id),{cache:'no-store'}).then(r=>r.ok?r.json():null)}catch{}
   if(S.pkId!==id||!d.open)return;
   S.pkOpts=pkLista(j?.d);
-  $('#pkl').innerHTML=S.pkOpts.length?pkCards():'<p class="msg" style="text-align:center">Nenhum Pokémon encontrado na ficha. Digite o nome abaixo.</p>';
+  $('#pkl').innerHTML=S.pkOpts.length?pkCards():'<p class="msg" style="text-align:center">Nenhum Pokémon no time desta ficha. Monte o time na ficha para se inscrever.</p>';
   pkEnriquece(id);
 }
 function pkEscolhe(i){
@@ -1415,9 +1415,11 @@ function pkEscolhe(i){
 }
 function pkDigita(){S.pkSel=-1;S.pkQ=$('#pkx').value||'';if(S.pkOpts.length)$('#pkl').innerHTML=pkCards()}
 function pkConfirma(){
-  const id=S.pkId,txt=($('#pkx').value||'').trim(),o=S.pkSel>=0?S.pkOpts[S.pkSel]:null;
-  if(!o&&!txt)return toast('Escolha ou digite o Pokémon para se inscrever');
-  const pk=o?{nome:o.nome,...(o.apelido?{apelido:o.apelido}:{}),...(o.foto?{foto:o.foto}:{}),...(o.lvl?{lvl:o.lvl}:{}),...(o.tipos.length?{tipos:o.tipos}:{}),...(o.shiny?{shiny:true}:{})}:{nome:txt};
+  const id=S.pkId,q=semAc(S.pkQ||'');
+  if(S.pkSel<0&&q){const f=S.pkOpts.map((p,i)=>[p,i]).filter(([p])=>semAc(p.nome+' '+p.apelido).includes(q));if(f.length===1)S.pkSel=f[0][1]}   /* busca com um só resultado: escolhe ele */
+  const o=S.pkSel>=0?S.pkOpts[S.pkSel]:null;
+  if(!o)return toast(S.pkOpts.length?'Escolha um Pokémon do time para se inscrever':'Nenhum Pokémon no time desta ficha');
+  const pk={nome:o.nome,...(o.apelido?{apelido:o.apelido}:{}),...(o.foto?{foto:o.foto}:{}),...(o.lvl?{lvl:o.lvl}:{}),...(o.tipos.length?{tipos:o.tipos}:{}),...(o.shiny?{shiny:true}:{})};
   $('#dlg').close();add(id,pk);
 }
 async function add(id,pk){
