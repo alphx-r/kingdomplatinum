@@ -41,6 +41,7 @@
   {k:"stores",l:"Stores",h:"/stores",m:["/stores", "/pokemart"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 9l1.5-5h15L21 9\"/><path d=\"M4 9v11h16V9\"/><path d=\"M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0\"/><path d=\"M10 20v-5h4v5\"/></svg></span>"},
   {k:"missoes",l:"Quests Guild",h:"/missoes",m:["/missoes"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4\"/><path d=\"M19 17V5a2 2 0 0 0-2-2H4\"/><path d=\"M15 8h-5\"/><path d=\"M15 12h-5\"/></svg></span>"},
   {k:"datadex",l:"Datadex",h:"/datadex",m:["/datadex", "/nationaldex", "/movedex", "/abilitydex", "/itemdex", "/npcdex"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg></span>"},
+  {k:"torneios",l:"Torneios",h:"/torneios",m:["/torneios"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 21h8\"></path><path d=\"M12 17v4\"></path><path d=\"M7 4h10v5a5 5 0 0 1-10 0z\"></path><path d=\"M17 5h3v2a3 3 0 0 1-3 3\"></path><path d=\"M7 5H4v2a3 3 0 0 0 3 3\"></path></svg></span>"},
   {k:"eventos-hub",l:"Calendário",h:"/calendario",m:["/calendario"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><line x1=\"3\" y1=\"10\" x2=\"21\" y2=\"10\"/><line x1=\"8\" y1=\"2\" x2=\"8\" y2=\"6\"/><line x1=\"16\" y1=\"2\" x2=\"16\" y2=\"6\"/></svg></span>"},
   {k:"tramas",l:"Tramas",h:"/tramas",m:["/tramas"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 6.5C10.5 5.2 8.2 4.5 6 4.5c-1 0-2 .1-3 .4v13c1-.3 2-.4 3-.4 2.2 0 4.5.7 6 2 1.5-1.3 3.8-2 6-2 1 0 2 .1 3 .4v-13c-1-.3-2-.4-3-.4-2.2 0-4.5.7-6 2z\"/><path d=\"M12 6.5v13\"/></svg></span>"},
   {k:"pokegram",l:"Pokégram",h:null,m:[],t:"pokegram",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z\"/><circle cx=\"12\" cy=\"13\" r=\"4\"/></svg></span>"}
@@ -81,7 +82,7 @@
   st.id = 'kp-nav-css';
   /* faixa do título (.pmh): mesma altura da divisória sob o hambúrguer (58px) no desktop */
   var BAND = "/* faixa do título (.pmh): no desktop tem a mesma altura (58px) da divisória sob o hambúrguer do menu */@media(min-width:769px){ .pmh,.pmh.sm{height:58px!important;padding:0 12px!important;display:flex!important;align-items:center!important;transition:none!important} .pmh .pmw{width:100%}.pmh .pmht{flex-wrap:nowrap!important} .pmh .pmb b,.pmh.sm .pmb b{font-size:24px!important;line-height:1!important} .pmh .pmb span{line-height:1.1} .pmh .pmq,.pmh.sm .pmq{padding:9px 18px!important} .pmh .pmcart,.pmh.sm .pmcart{height:38px!important} .pmh .pmlg,.pmh.sm .pmlg{width:40px!important;height:40px!important}}";
-  st.textContent = 'a.nav-drop-item,a.nav-drop-item:hover{text-decoration:none}' + BAND;
+  st.textContent = 'a.nav-drop-item,a.nav-drop-item:hover{text-decoration:none}' + BAND + 'html.kp-novato .nav-link:not([href="/fichas"]),html.kp-novato .nav-drop-item:not([href="/sistemas"]){display:none!important}';
 
   if (legacyBox) {
     /* página antiga: só a lista de links (o resto do menu é da própria página) */
@@ -211,6 +212,7 @@
     entrar: function () {
       if (typeof window.closeSidenav === 'function') window.closeSidenav();
       if (typeof window.navEntrar === 'function') return window.navEntrar();
+      if (window.KPLanding && window.KPLanding.abrir) return window.KPLanding.abrir();   /* tela de entrada (landing.js) */
       var d = g('lg'); if (d && d.showModal) return d.showModal();
       var ov = g('player-login-overlay'); if (ov) ov.style.display = 'flex';
     },
