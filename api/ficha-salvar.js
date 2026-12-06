@@ -26,6 +26,7 @@ const PV = require('./_provas');     // Provas de Valor (página editável) em J
 //   POST {action:'capturar', token, slug, pokemon:{nome,nivel,gender,nature,habilidade,shiny,moves}, op, por} -> põe o Pokémon capturado no 1º slot vazio do time (ou da box)
 //   POST {action:'desfazer_captura', token, slug, op:'rol:<id>:<pos>', por} -> remove da ficha o Pokémon capturado por aquela `op` (desfaz o toque na pokébola do index). Não mexe na Bag.
 //   POST {action:'torneio_*', ...}      -> torneios (ver api/_torneios.js)
+//   POST {action:'imagem_evento', adm_nome, adm_senha, slug, base64, por} -> grava img/eventos/<slug>-<hash>.jpg e devolve { url }
 
 const SB_URL = process.env.SUPABASE_URL || 'https://whomhpxzkhsdhsxlccvl.supabase.co';
 const SB_KEY = process.env.SUPABASE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Indob21ocHh6a2hzZGhzeGxjY3ZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA5NzcxMzQsImV4cCI6MjEwNjU1MzEzNH0.bgHV3aR3PMSgN6ZvWtC3HICHZWC_xWLmKpY7sf2UFSQ';
@@ -324,6 +325,32 @@ async function atribuir(b, res) {
   return res.json({ ok: true, slug, player_id: pid, player: nomePlayer, atualizado_em: saida.atualizado_em, supabase_linhas: Array.isArray(linhas) ? linhas.length : 0 });
 }
 
+// ---- IMAGEM DE EVENTO (index) -> GitHub ----
+// POST { action:'imagem_evento', adm_nome, adm_senha, slug, base64 (JPEG, sem o prefixo data:), por }
+// Confere o ADM no projeto do index (admin_login, igual ao 'atribuir'), grava img/eventos/<slug>-<hash>.jpg num commit
+// e devolve { ok, url }. O index guarda só a URL no campo eventos.imagem.
+async function imagemEvento(b, res) {
+  const { adm_nome, adm_senha } = b;
+  if (!adm_nome || !adm_senha) return res.status(401).json({ error: 'Informe o nome e a senha do admin.' });
+  const IU = process.env.INDEX_SUPA_URL, IK = process.env.INDEX_SUPA_KEY;
+  if (!IU || !IK) return res.status(500).json({ error: 'Servidor sem configuração (INDEX_SUPA_URL ou INDEX_SUPA_KEY).' });
+  const a = await fetch(`${IU.replace(/\/$/, '')}/rest/v1/rpc/admin_login`, { method: 'POST',
+    headers: { apikey: IK, Authorization: 'Bearer ' + IK, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_nome: adm_nome, p_senha: adm_senha }) });
+  if (!a.ok) return res.status(a.status === 400 ? 403 : 502).json({ error: a.status === 400 ? 'Nome ou senha de admin incorretos.' : 'Não consegui conferir o admin (HTTP ' + a.status + ').' });
+  let adm = await a.json().catch(() => null); adm = Array.isArray(adm) ? adm[0] : adm;
+  if (!adm || !adm.nome) return res.status(403).json({ error: 'Nome ou senha de admin incorretos.' });
+
+  const slug = String(b.slug || 'evento').toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'evento';
+  const b64 = String(b.base64 || '').replace(/^data:image\/\w+;base64,/, '');
+  if (!/^[A-Za-z0-9+/=]+$/.test(b64)) return res.status(400).json({ error: 'Imagem inválida.' });
+  const buf = Buffer.from(b64, 'base64');
+  if (!buf.length || buf.length > MAX_IMG) return res.status(400).json({ error: 'Imagem vazia ou grande demais.' });
+  if (!(buf[0] === 0xFF && buf[1] === 0xD8)) return res.status(400).json({ error: 'A imagem precisa ser JPEG.' });   // o index já converte para JPEG
+  const path = `img/eventos/${slug}-${hash(buf)}.jpg`;
+  await commit(async () => [{ path, content: buf }], `evento: imagem (${slug}) por ${String(b.por || adm.nome).slice(0, 40)}`);
+  return res.json({ ok: true, url: `${IMG_BASE}/${path}`, path });
+}
+
 // confere token/permissão do player na ficha (mesma regra de 'consumir'/'capturar') e devolve a ficha com o d atual
 async function donoOk(token, slug) {
   const t0 = await readFile(`data/fichas/${slug}.json`);
@@ -377,6 +404,7 @@ module.exports = async (req, res) => {
     const { action = 'save', token, slug } = b;
     if (action === 'staff_salvar') return await ST.salvar(b, res);   // chefe/ADM editam a equipe (nome+senha do player)
     if (action === 'atribuir') return await atribuir(b, res);   // usa nome+senha do ADM, não o token das fichas
+    if (action === 'imagem_evento') return await imagemEvento(b, res);   // imagem do evento do index (nome+senha do ADM)
     if (/^berries_/.test(action)) return await BR.acao(action, b, res);   // ADM edita as berries com nome+senha do player
     if (/^provas_/.test(action)) return await PV.acao(action, b, res);   // ADM edita as Provas de Valor com nome+senha do player
     if (/^ambrosia_galeria_/.test(action)) return await GA.acao(action, b, res);   // ADM/MOD com nome+senha do player
