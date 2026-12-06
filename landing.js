@@ -61,7 +61,7 @@
     "#kp-lp .kp-main{max-width:600px;justify-self:end;width:100%}" +
     "#kp-lp .kp-brand{display:flex;justify-content:center;margin:0 0 26px}" +
     "#kp-lp .kp-brand img{height:clamp(70px,11vw,120px);max-width:100%;object-fit:contain;display:block;filter:drop-shadow(0 6px 18px rgba(0,0,0,.45));transition:height .3s ease}" +
-    "#kp-lp .kp-info p{font-size:clamp(14px,1.35vw,17px);line-height:1.75;color:rgba(255,255,255,.88);margin:0 0 14px;text-align:justify}" +
+    "#kp-lp .kp-info p{font-size:clamp(14px,1.35vw,17px);line-height:1.75;color:rgba(255,255,255,.88);margin:0 0 14px;text-align:justify;text-justify:inter-word;hyphens:auto;-webkit-hyphens:auto}" +
     "#kp-lp .kp-info p.kp-end{margin-top:22px;text-align:center;font-family:'Minecraftia','Pixelify Sans','Courier New',monospace;font-weight:500;font-size:clamp(12px,1.5vw,17px);line-height:1.6;letter-spacing:.5px;color:#fff;-webkit-font-smoothing:none;text-shadow:2px 2px 0 rgba(0,0,0,.45)}" +
     "#kp-lp .kp-side{display:flex;justify-content:center;justify-self:start;width:100%}" +
     /* cartão de vidro */
@@ -90,7 +90,7 @@
       "#kp-lp .kp-land{grid-template-columns:1fr;align-items:start;align-content:start;gap:22px;padding-top:max(26px,env(safe-area-inset-top));padding-bottom:max(40px,env(safe-area-inset-bottom))}" +
       "#kp-lp .kp-main{justify-self:center;max-width:560px}" +
       "#kp-lp .kp-brand{margin-bottom:20px}" +
-      "#kp-lp .kp-info p{text-align:left}" +
+      "#kp-lp .kp-info p{text-align:justify}" +
       "#kp-lp .kp-side{display:none;justify-self:center}" +
       "#kp-lp.kp-form .kp-info{display:none}#kp-lp.kp-form .kp-side{display:flex}" +
       "#kp-lp.kp-form .kp-brand{margin-bottom:0}#kp-lp.kp-form .kp-brand img{height:clamp(58px,15vw,84px)}" +
@@ -156,7 +156,7 @@
   function montar() {
     if (document.getElementById('kp-lp')) return;
     var st = document.createElement('style'); st.id = 'kp-lp-css'; st.textContent = CSS; document.head.appendChild(st);
-    var ov = document.createElement('div'); ov.id = 'kp-lp'; ov.innerHTML = HTML;
+    var ov = document.createElement('div'); ov.id = 'kp-lp'; ov.lang = 'pt-BR'; ov.innerHTML = HTML;
     document.body.appendChild(ov);
 
     var $ = function (id) { return ov.querySelector('#' + id); };
