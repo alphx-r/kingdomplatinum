@@ -223,3 +223,92 @@
     }
   };
 })();
+
+/* ── CELULAR (até 768px): a pílula do player vira um botão redondo de 32px (ícone; anel verde = modo ADM/MOD ligado).
+      Tocar abre um mini-menu: nome, switch do modo, Abrir painel (staff) e Sair. No desktop nada muda.
+      Fica aqui no nav.js para valer em TODAS as páginas, mesmo as que têm uma cópia antiga do admin-player.js embutida
+      (só usa a API pública KPAdm: papel, modoOn, pode, toggle, onChange). ── */
+(function () {
+  if (window.__kpRound) return; window.__kpRound = 1;
+  var MQ = window.matchMedia ? window.matchMedia('(max-width:768px)') : { matches: false };
+  var pop = null, ligado = false;
+  var ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+  var g = function (id) { return document.getElementById(id); };
+  var esc = function (t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var A = function () { return window.KPAdm || null; };
+  var st = document.createElement('style');
+  st.textContent = '#kp-pop{display:none}' +
+    '@media(max-width:768px){' +
+    'html #main-nav #nav-player-badge{box-sizing:border-box;width:32px!important;height:32px!important;min-width:32px!important;max-width:32px!important;padding:0!important;gap:0!important;border-radius:50%!important;justify-content:center!important;align-items:center!important;overflow:visible!important;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:box-shadow .18s}' +
+    'html #main-nav #nav-player-badge #nav-player-name,html #main-nav #nav-player-badge .kp-role,html #main-nav #nav-player-badge .kp-sw,html #main-nav #nav-player-badge .player-logout-btn{display:none!important}' +
+    'html #main-nav #nav-player-badge .nav-player-ico{display:flex!important;width:18px!important;height:18px!important;align-items:center;justify-content:center}' +
+    'html #main-nav #nav-player-badge .nav-player-ico svg{width:18px!important;height:18px!important}' +
+    'html #main-nav #nav-player-badge.kp-on{box-shadow:0 0 0 2px #3bb54a}' +
+    '#kp-pop.open{display:block;position:fixed;top:58px;right:10px;z-index:9600;min-width:210px;max-width:calc(100vw - 20px);box-sizing:border-box;padding:12px;border-radius:14px;background:var(--nav-bg,var(--brand,#1a3a5c));border:1px solid rgba(255,255,255,.18);box-shadow:0 10px 30px rgba(0,0,0,.45);color:#fff;font:600 13px var(--font-body,"Nunito",system-ui,sans-serif)}' +
+    '#kp-pop .pn{font-weight:800;font-size:15px;overflow-wrap:anywhere}' +
+    '#kp-pop .pr{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)}' +
+    '#kp-pop .pb{display:block;box-sizing:border-box;width:100%;margin-top:8px;padding:9px 12px;border-radius:9px;border:1.5px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font:inherit;font-weight:700;cursor:pointer;text-align:center;text-decoration:none;-webkit-tap-highlight-color:transparent}' +
+    '#kp-pop .pb.out{border-color:rgba(255,120,120,.55)}' +
+    '#kp-pop .kp-sw{box-sizing:border-box;flex:none;position:relative;display:block!important;width:30px;height:17px;padding:0;margin:0;border-radius:99px;border:1.5px solid rgba(255,255,255,.55);background:rgba(255,255,255,.18);cursor:pointer;transition:background .18s,border-color .18s}' +
+    '#kp-pop .kp-sw i{position:absolute;top:1.5px;left:1.5px;width:11px;height:11px;border-radius:50%;background:#fff;transition:transform .18s}' +
+    '#kp-pop .kp-sw.on{background:#3bb54a;border-color:#3bb54a}#kp-pop .kp-sw.on i{transform:translateX(13px)}' +
+    '}';
+  document.head.appendChild(st);
+
+  function nome() { var e = g('nav-player-name'); return ((e && e.textContent) || '').replace(/^(ADM|MOD)\s+/, '').trim(); }
+  function papel() { try { var a = A(); return a && a.papel ? a.papel() : null; } catch (e) { return null; } }
+  function on() { try { var a = A(); return !!(a && a.pode && a.pode()); } catch (e) { return false; } }
+  function anel() {
+    var bd = g('nav-player-badge'); if (!bd) return;
+    var ic = g('nav-player-ico'); if (ic && !ic.firstChild) ic.innerHTML = ICO;
+    bd.classList.toggle('kp-on', on());
+  }
+  function sync() {
+    anel();
+    if (!pop) return;
+    var p = papel(), o = on(), tipo = p === 'mod' ? 'MOD' : 'ADM';
+    pop.innerHTML = '<div class="pn">' + esc(nome()) + '</div>' +
+      (p ? '<div class="pr"><span>Modo ' + tipo + '</span><button type="button" class="kp-sw' + (o ? ' on' : '') + '" role="switch" aria-checked="' + (o ? 'true' : 'false') + '" aria-label="Modo ' + tipo + '" data-sw><i></i></button></div>' +
+           '<a class="pb" href="/adm">Abrir painel</a>' : '') +
+      '<button type="button" class="pb out" data-out>Sair</button>';
+  }
+  function fechar() { if (pop) pop.classList.remove('open'); }
+  function abrir() {
+    if (!pop) {
+      pop = document.createElement('div'); pop.id = 'kp-pop';
+      pop.addEventListener('click', function (e) {
+        var t = e.target;
+        if (t.closest && t.closest('[data-sw]')) { e.preventDefault(); var a = A(); if (a && a.toggle) a.toggle(); setTimeout(sync, 320); return; }
+        if (t.closest && t.closest('[data-out]')) {
+          e.preventDefault(); fechar();
+          var b = document.querySelector('#nav-player-badge .player-logout-btn');
+          if (b) b.click(); else if (window.KPNav && window.KPNav.sair) window.KPNav.sair();
+        }
+      });
+      document.body.appendChild(pop);
+    }
+    if (pop.classList.contains('open')) { fechar(); return; }
+    sync(); pop.classList.add('open');
+  }
+  /* captura o toque na pílula ANTES do clique antigo (que levava direto ao /adm); fecha o menu ao tocar fora */
+  document.addEventListener('click', function (e) {
+    if (!MQ.matches) return;
+    var t = e.target;
+    if (t.closest && t.closest('#nav-player-badge')) { e.preventDefault(); e.stopImmediatePropagation(); abrir(); return; }
+    if (pop && pop.classList.contains('open') && !(t.closest && t.closest('#kp-pop'))) fechar();
+  }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') fechar(); });
+  if (MQ.addEventListener) MQ.addEventListener('change', function () { if (!MQ.matches) fechar(); });
+
+  function iniciar() {
+    anel();
+    var n = g('nav-player-name'); if (n) new MutationObserver(anel).observe(n, { childList: true, characterData: true, subtree: true });
+    var tent = 0, t = setInterval(function () {   /* o KPAdm pode chegar depois: liga o ouvinte assim que existir */
+      var a = A(); tent++;
+      if (a && a.onChange && !ligado) { ligado = true; a.onChange(function () { anel(); if (pop && pop.classList.contains('open')) sync(); }); if (a.ready && a.ready.then) a.ready.then(anel); anel(); }
+      if (ligado || tent > 40) clearInterval(t);
+    }, 250);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
+  window.addEventListener('storage', function () { anel(); });
+})();
