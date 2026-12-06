@@ -1660,6 +1660,8 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
 @media(max-width:560px){#calc-terreno-btns .calc-terr-btn,#calc-terreno-btns .calc-terr-btn:nth-child(n+4){grid-column:span 3}#calc-terreno-btns .calc-terr-btn:last-child{grid-column:span 6}}
 </style>
 <style id="kp-landing-css">
+@import url('https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500&display=swap');
+@font-face{font-family:'Minecraftia';src:url('/fonts/Minecraftia.woff2') format('woff2'),url('/fonts/Minecraftia.ttf') format('truetype');font-display:swap}
 /* ===== TELA INICIAL (deslogado): texto à esquerda, login à direita, fundo por estação ===== */
 #player-login-overlay{
   overflow-y:auto;overflow-x:hidden;backdrop-filter:none;align-items:stretch;justify-content:stretch;
@@ -1675,9 +1677,12 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
 .kp-info{max-width:600px;justify-self:end}
 .kp-info img{height:clamp(70px,11vw,120px);max-width:100%;object-fit:contain;margin:0 auto 26px;display:block}
 .kp-info p{font-size:clamp(14px,1.35vw,17px);line-height:1.75;color:rgba(255,255,255,.88);margin:0 0 14px;text-align:justify}
-.kp-info p.kp-end{margin-top:22px;text-align:center;font-family:var(--font-title);font-size:clamp(16px,1.6vw,20px);letter-spacing:.5px;color:#fff}
+.kp-info p.kp-end{margin-top:22px;text-align:center;font-family:'Minecraftia','Pixelify Sans','Courier New',monospace;font-style:normal;font-weight:500;font-size:clamp(14px,1.5vw,19px);line-height:1.6;letter-spacing:.5px;color:#fff;-webkit-font-smoothing:none;text-shadow:2px 2px 0 rgba(0,0,0,.45)}
 .kp-side{display:flex;justify-content:center;justify-self:start;width:100%}
 .kp-side .player-login-card{margin:0}
+/* player novato (recém-cadastrado): só vê Sistemas e Fichas no menu */
+html.kp-novato .nav-link:not([href="/fichas"]),
+html.kp-novato .nav-drop-item:not([onclick*="'sistemas'"]){display:none!important}
 @media(max-width:860px){
   .kp-land{grid-template-columns:1fr;align-items:start;padding-top:28px;padding-bottom:40px}
   .kp-info{justify-self:center}
@@ -1813,6 +1818,25 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
     if(v===vis) return; vis=v; if(v) ligar(); else desligar();
   }).observe(ov,{attributes:true,attributeFilter:['style']});
   
+})();
+</script>
+
+<script>
+/* Login ANTES da base: sem sessão salva, mostra a tela de entrada na hora (não espera init/Supabase).
+   Com sessão de player novato em cache, já marca o menu restrito para não piscar os outros links. */
+(function(){
+  try{
+    var s=null; try{ s=JSON.parse(localStorage.getItem('player_session')); }catch(e){}
+    if(s && s.nome){
+      var n=null; try{ n=localStorage.getItem('kp_novato'); }catch(e){}
+      if(n!=null && String(s.id)===n) document.documentElement.classList.add('kp-novato');
+      return;
+    }
+    if(location.pathname.replace(/^\//,'')==='adm') return;
+    var ov=document.getElementById('player-login-overlay'), ld=document.getElementById('loading-overlay');
+    if(ov){ window.__kpLanding=true; ov.style.display='flex'; }
+    if(ld) ld.style.display='none';
+  }catch(e){}
 })();
 </script>
 
@@ -5750,8 +5774,13 @@ document.addEventListener('change',e=>{
   <div id="nature-grid" style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px" class="nature-grid"></div>
 </div>
 
+<style>
+.evento-img{flex:none;width:130px;max-height:190px;object-fit:cover;border-radius:10px;border:2px solid rgba(255,255,255,.35);box-shadow:0 4px 14px rgba(0,0,0,.25)}
+@media(max-width:560px){#evento-header{align-items:flex-start!important}.evento-img{width:84px;max-height:130px}}
+</style>
 <div class="page" id="page-evento">
   <div id="evento-header" style="border-radius:var(--r);padding:20px 24px;margin-bottom:8px;display:flex;align-items:center;gap:16px;background:var(--brand)">
+    <img id="evento-img" class="evento-img" alt="" style="display:none" onerror="this.style.display='none'"/>
     <div style="flex:1;min-width:0">
       <div id="evento-titulo" style="font-family:var(--font-title);font-size:22px;font-weight:700;color:#fff;letter-spacing:.5px"></div>
       <div id="evento-desc" style="font-size:13px;color:rgba(255,255,255,.8);margin-top:4px"></div>
@@ -6494,6 +6523,15 @@ document.addEventListener('change',e=>{
               <label>Descrição <span style="font-size:10px;color:var(--muted);font-weight:400">(base — usada quando não há descrição do mês)</span></label>
               <textarea id="ev-desc" rows="2" placeholder="Descrição do evento..."></textarea>
             </div>
+            <div class="field">
+              <label>Imagem <span style="font-size:10px;color:var(--muted);font-weight:400">(opcional — enviada para o kpfichas_db; aparece à esquerda da descrição)</span></label>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <input type="url" id="ev-imagem" placeholder="https://... ou envie um arquivo" style="flex:1;min-width:180px" oninput="evImgPrev('ev')"/>
+                <label class="btn btn-sm" style="cursor:pointer;margin:0">⬆ Enviar imagem<input type="file" accept="image/*" style="display:none" onchange="evImgUpload('ev',this)"/></label>
+              </div>
+              <div id="ev-imagem-st" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+              <img id="ev-imagem-prev" alt="" style="display:none;margin-top:6px;max-width:110px;max-height:150px;border-radius:8px;object-fit:cover;border:1px solid var(--border)"/>
+            </div>
 
             <!-- DESCRIÇÕES POR MÊS -->
             <div style="background:var(--surface2);border:1.5px solid var(--border);border-radius:var(--r);padding:14px 16px;margin-bottom:14px">
@@ -7209,6 +7247,15 @@ document.addEventListener('change',e=>{
       <label>Descrição <span style="font-size:10px;color:var(--muted);font-weight:400">(base — usada quando não há descrição do mês)</span></label>
       <textarea id="edit-ev-desc" rows="2"></textarea>
     </div>
+    <div class="field">
+      <label>Imagem <span style="font-size:10px;color:var(--muted);font-weight:400">(opcional — URL; aparece à esquerda da descrição. Vazio = sem imagem)</span></label>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <input type="url" id="edit-ev-imagem" placeholder="https://... ou envie um arquivo" style="flex:1;min-width:180px" oninput="evImgPrev('edit-ev')"/>
+                <label class="btn btn-sm" style="cursor:pointer;margin:0">⬆ Enviar imagem<input type="file" accept="image/*" style="display:none" onchange="evImgUpload('edit-ev',this)"/></label>
+              </div>
+              <div id="edit-ev-imagem-st" style="font-size:11px;color:var(--muted);margin-top:4px"></div>
+              <img id="edit-ev-imagem-prev" alt="" style="display:none;margin-top:6px;max-width:110px;max-height:150px;border-radius:8px;object-fit:cover;border:1px solid var(--border)"/>
+    </div>
 
     <!-- DESCRIÇÕES POR MÊS (EDIT) -->
     <div style="background:var(--surface2);border:1.5px solid var(--border);border-radius:var(--r);padding:14px 16px;margin-bottom:14px">
@@ -7697,7 +7744,11 @@ async function init(){
     // Agenda verificação automática de troca de estação à meia-noite BR
     agendarVerificacaoEstacao();
 
-    const pathPage = location.pathname.replace(/^\//, '') || 'roller';
+    let pathPage = location.pathname.replace(/^\//, '') || 'roller';
+
+    // Player novato (cache): só Sistemas, Fichas e /adm
+    if(admLogado) document.documentElement.classList.remove('kp-novato');
+    if(novatoRestrito() && pathPage!=='sistemas' && pathPage!=='adm'){ pathPage='sistemas'; history.replaceState(null,'','/sistemas'); }
 
     // Rota de evento: /evento/slug
     const eventoMatch = pathPage.match(/^evento\/(.+)$/);
@@ -7767,6 +7818,33 @@ async function init(){
   }
 }
 
+// ══════════════════════════════════════
+// PLAYER NOVATO — recém-cadastrado só acessa Sistemas e Fichas até o ADM liberar
+// (coluna players.novato; ver _SQL_COL_NOVATO)
+// ══════════════════════════════════════
+let playerNovato = false;
+const PAGINAS_NOVATO = ['sistemas','adm'];   // /fichas é outra página e continua liberada
+function novatoRestrito(){ return document.documentElement.classList.contains('kp-novato'); }
+function aplicarRestricaoNovato(){
+  const staff = !!(admLogado || (window.KPAdm && KPAdm.isStaff && KPAdm.isStaff()));
+  const r = !!(playerLogado && playerNovato && !staff);
+  document.documentElement.classList.toggle('kp-novato', r);
+  try{ if(playerLogado && playerNovato) localStorage.setItem('kp_novato', String(playerLogado.id)); else localStorage.removeItem('kp_novato'); }catch(e){}
+  if(r && typeof currentPage!=='undefined' && currentPage && !PAGINAS_NOVATO.includes(currentPage)) navegarPara('sistemas', true);
+  return r;
+}
+async function carregarNovatoPlayer(){
+  if(!playerLogado){ playerNovato=false; aplicarRestricaoNovato(); return; }
+  try{
+    const r = await fetch(`${SUPA_URL}/rest/v1/players?id=eq.${encodeURIComponent(playerLogado.id)}&select=novato`,{headers:{apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY}});
+    if(r.ok){ const j = await r.json().catch(()=>[]); playerNovato = !!(Array.isArray(j) && j[0] && j[0].novato===true); }
+    else playerNovato = false;   // coluna ainda não existe: ninguém é restringido
+  }catch(e){
+    try{ playerNovato = localStorage.getItem('kp_novato')===String(playerLogado.id); }catch(_){ playerNovato=false; }   // sem rede: mantém o último estado conhecido
+  }
+  aplicarRestricaoNovato();
+}
+
 async function iniciarSessaoPlayer(){
   // Não exibe login de player na área ADM
   const path = location.pathname.replace(/^\//, '');
@@ -7779,6 +7857,7 @@ async function iniciarSessaoPlayer(){
   }
   const restaurado = await restaurarSessaoPlayer();
   if(restaurado){
+    await carregarNovatoPlayer();   // confirma no banco se é player novato (só Sistemas e Fichas)
     // Carrega personagens se necessário
     await carregarPersonagensDeFichas();
     renderPersonagensDatalist();
@@ -7802,6 +7881,7 @@ async function iniciarSessaoPlayer(){
       try{ atualizarHoneyStatus(); }catch(e){}
     }
   } else {
+    playerNovato=false; aplicarRestricaoNovato();
     // Mostra overlay de login de player
     const ov = document.getElementById('player-login-overlay');
     if(ov){ window.__kpLanding=true; ov.style.display='flex'; }
@@ -7938,6 +8018,7 @@ function kpTituloAba(page, nome){
 }
 
 async function navegarPara(page, replace=false){
+  if(novatoRestrito() && !PAGINAS_NOVATO.includes(page)){ page='sistemas'; replace=true; }   // player novato
   kpTituloAba(page);
   setTimeout(renderEstacaoFab, 0);
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
@@ -7985,6 +8066,7 @@ async function navegarPara(page, replace=false){
 }
 
 async function goTo(page,el){
+  if(novatoRestrito() && !PAGINAS_NOVATO.includes(page)){ page='sistemas'; el=null; }   // player novato
   if(page==='dados'){ page='roller'; rollerTravarEncontro(true); }
   else rollerTravarEncontro(false);
   if(!admLogado){
@@ -8711,6 +8793,7 @@ async function fazerLoginPlayer(){
   localStorage.setItem('player_session', JSON.stringify(playerLogado));
   try{ if(window.KPAdm && KPAdm.recarregar) await KPAdm.recarregar(); }catch(e){}
   sincronizarAdm();
+  await carregarNovatoPlayer();
   // Emite também a sessão do Fichário (kp_ficha_sessao) para o /fichas já abrir logado
   try{
     const rf = await fetch('/api/ficha-token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nome:nomeDigitado,senha})});
@@ -8803,6 +8886,13 @@ async function criarPerfilPlayer(){
 
   playerLogado = {nome: resultado.nome, id: resultado.id};
   localStorage.setItem('player_session', JSON.stringify(playerLogado));
+  // recém-cadastrado: só Sistemas e Fichas até o ADM liberar (precisa da coluna players.novato)
+  try{
+    const rn = await dbPatch('players',`id=eq.${resultado.id}`,{novato:true});
+    playerNovato = !!(rn && rn.length);
+    if(!playerNovato) console.warn('[novato] coluna players.novato ausente. Rode no SQL Editor:', _SQL_COL_NOVATO);
+  }catch(e){ playerNovato=false; }
+  aplicarRestricaoNovato();
   await carregarPersonagensDeFichas();
   renderPersonagensDatalist();
   mostrarBadgePlayer();
@@ -8859,6 +8949,7 @@ function mostrarBadgePlayer(){
 
 async function fazerLogoutPlayer(){
   playerLogado = null;
+  playerNovato = false; aplicarRestricaoNovato();
   _loginPlayerCache = null;
   localStorage.removeItem('player_session');
   try{ if(window.KPAdm) KPAdm.credLimpar(); }catch(e){}
@@ -9504,7 +9595,9 @@ function renderTbodyPersonagens(){
     const ativas=fs.filter(e=>e.desativada!=='true').length, desat=fs.length-ativas;
     const inativo=playersInativos.has(String(pl.id));
     const chips=[];
+    const novato=playersNovatos.has(String(pl.id));
     if(inativo) chips.push('<span class="apl-chip warn" title="Este player não consegue entrar">desativado</span>');
+    if(novato) chips.push('<span class="apl-chip warn" title="Recém-cadastrado: só acessa Sistemas e Fichas até ser liberado">novato · só Sistemas e Fichas</span>');
     if(fichasOk) chips.push(`<span class="apl-chip ${fs.length?'ok':''}">${fs.length} ficha${fs.length!==1?'s':''}</span>`);
     if(fichasOk&&ativas>2) chips.push(`<span class="apl-chip warn" title="O limite é 2 fichas ativas por player">${ativas} ativas · limite 2</span>`);
     if(fichasOk&&desat) chips.push(`<span class="apl-chip">${desat} desativada${desat!==1?'s':''}</span>`);
@@ -9517,7 +9610,7 @@ function renderTbodyPersonagens(){
         <div style="min-width:0"><div class="apl-name" title="${_fcEsc(pl.nome)}">${_fcEsc(pl.nome)}</div><div class="apl-meta">${chips.join('')||'<span class="apl-chip">sem fichas</span>'}</div></div>
         <span class="apl-arrow">▼</span>
       </div>
-      <div class="apl-body">${corpo}<div class="apl-foot"><button class="btn btn-warn btn-sm" onclick="alternarPlayerAtivo('${pl.id}','${jsq(pl.nome)}')">${inativo?'Reativar player':'Desativar player'}</button><button class="btn btn-danger btn-sm" onclick="removerPlayer('${pl.id}','${jsq(pl.nome)}')">Remover player</button></div></div>
+      <div class="apl-body">${corpo}<div class="apl-foot"><button class="btn btn-primary btn-sm" onclick="alternarPlayerNovato('${pl.id}','${jsq(pl.nome)}')">${novato?'Liberar acesso total':'Restringir (novato)'}</button><button class="btn btn-warn btn-sm" onclick="alternarPlayerAtivo('${pl.id}','${jsq(pl.nome)}')">${inativo?'Reativar player':'Desativar player'}</button><button class="btn btn-danger btn-sm" onclick="removerPlayer('${pl.id}','${jsq(pl.nome)}')">Remover player</button></div></div>
     </div>`;
   }).join('');
   // fichas sem dono (ADM) ou apontando para um player que não está cadastrado
@@ -9549,6 +9642,8 @@ function toggleAdmPlayer(k){
 }
 // ── Desativar / reativar player (coluna players.ativo; ver SQL no aviso de erro abaixo) ──
 let playersInativos = new Set();   // ids (texto) dos players com ativo = false
+let playersNovatos = new Set();    // ids (texto) dos players com novato = true
+const _SQL_COL_NOVATO = "alter table players add column if not exists novato boolean not null default false;";
 let _colAtivoOk = true;            // false quando a coluna players.ativo ainda não existe no banco
 const _SQL_COL_ATIVO = "alter table players add column if not exists ativo boolean not null default true;";
 async function carregarPlayersInativos(){
@@ -9561,6 +9656,10 @@ async function carregarPlayersInativos(){
       _colAtivoOk = true;
     }
   }catch(e){ console.warn('[players.ativo]', e); }
+  try{
+    const r2 = await fetch(`${SUPA_URL}/rest/v1/players?select=id&novato=eq.true`,{headers:{apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY}});
+    if(r2.ok){ const j2 = await r2.json().catch(()=>[]); playersNovatos = new Set((Array.isArray(j2)?j2:[]).map(x=>String(x.id))); }
+  }catch(e){ console.warn('[players.novato]', e); }
   if(document.getElementById('tbody-personagens')) renderTbodyPersonagens();
 }
 // true só quando o banco confirma ativo = false; em qualquer falha (rede, coluna inexistente) não bloqueia ninguém
@@ -9571,6 +9670,20 @@ async function playerEstaDesativado(id){
     const j = await r.json().catch(()=>[]);
     return !!(Array.isArray(j) && j[0] && j[0].ativo===false);
   }catch(e){ return false; }
+}
+async function alternarPlayerNovato(id,nome){
+  const eraNovato = playersNovatos.has(String(id));
+  const msg = eraNovato
+    ? `Liberar o acesso total para "${nome}"?\n\nEle passa a ver todas as abas do site.`
+    : `Restringir "${nome}" como novato?\n\nEle só poderá acessar Sistemas e Fichas até você liberar.`;
+  if(!confirm(msg)) return;
+  const r = await dbPatch('players',`id=eq.${id}`,{novato: !eraNovato});
+  if(!r || !r.length){
+    alert('Não foi possível salvar. Se a coluna ainda não existe, rode no SQL Editor do Supabase (projeto do index):\n\n'+_SQL_COL_NOVATO);
+    return;
+  }
+  if(eraNovato) playersNovatos.delete(String(id)); else playersNovatos.add(String(id));
+  renderTbodyPersonagens();
 }
 async function alternarPlayerAtivo(id,nome){
   const desat = playersInativos.has(String(id));
@@ -19072,6 +19185,8 @@ async function criarEvento(){
   if(eventos.find(e=>e.slug===slug)){ errEl.textContent='Já existe um evento com este slug.'; errEl.style.display='block'; return; }
 
   const payload = {nome, slug, cor, emoji, descricao, ativo:true, tipo, data_inicio:dataInicio, data_fim:dataFim};
+  const _imgNova = (document.getElementById('ev-imagem')?.value||'').trim();
+  if(_imgNova) payload.imagem = _imgNova;   // exige a coluna eventos.imagem
 
   // campos de encontro (tipo encontro ou ambos)
   if(tipo==='encontro' || tipo==='ambos'){
@@ -19108,6 +19223,7 @@ async function criarEvento(){
   document.getElementById('ev-nome').value='';
   document.getElementById('ev-slug').value='';
   document.getElementById('ev-desc').value='';
+  { const _i=document.getElementById('ev-imagem'); if(_i) _i.value=''; evImgPrev('ev'); const _s=document.getElementById('ev-imagem-st'); if(_s) _s.textContent=''; }
   document.getElementById('ev-jogabilidade').value='';
   document.getElementById('ev-adicionais').value='0';
   evQtdPreencher('ev', {});
@@ -19398,6 +19514,8 @@ function abrirEditarEvento(id){
   document.getElementById('edit-ev-data-inicio').value = ev.data_inicio||'';
   document.getElementById('edit-ev-data-fim').value    = ev.data_fim||'';
   document.getElementById('edit-ev-desc').value  = ev.descricao||'';
+  document.getElementById('edit-ev-imagem').value = ev.imagem||'';
+  evImgPrev('edit-ev'); { const _s=document.getElementById('edit-ev-imagem-st'); if(_s) _s.textContent=''; }
   document.getElementById('edit-ev-jogabilidade').value = ev.jogabilidade||'';
 
   // tipo
@@ -19474,6 +19592,8 @@ async function salvarEdicaoEvento(){
   if(conflict){ errEl.textContent='Outro evento já usa este slug.'; errEl.style.display='block'; return; }
 
   const payload = {nome, slug, descricao, tipo, data_inicio:dataInicio, data_fim:dataFim};
+  { const _evAnt = eventos.find(e=>String(e.id)===String(id)), _imgE = (document.getElementById('edit-ev-imagem').value||'').trim();
+    if(_imgE || (_evAnt && _evAnt.imagem)) payload.imagem = _imgE || null; }   // exige a coluna eventos.imagem
   if(tipo==='encontro' || tipo==='ambos'){
     payload.bioma            = document.getElementById('edit-ev-bioma').value;
     payload.adicionais       = parseInt(document.getElementById('edit-ev-adicionais').value)||0;
@@ -19551,6 +19671,44 @@ async function salvarEdicaoEvento(){
 }
 
 // ─── PÁGINA DO EVENTO ───
+// ── Imagem do evento: redimensiona no navegador e envia ao kpfichas_db (via /api/ficha-salvar, action 'imagem_salvar') ──
+function evImgPrev(pref){
+  const u=(document.getElementById(pref+'-imagem').value||'').trim(), im=document.getElementById(pref+'-imagem-prev');
+  if(!im) return; if(u){ im.src=u; im.style.display=''; } else { im.removeAttribute('src'); im.style.display='none'; }
+}
+function _evImgRedimensionar(file, max=900){
+  return new Promise((ok,err)=>{
+    const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{
+      const k=Math.min(1, max/Math.max(img.width,img.height));
+      const c=document.createElement('canvas'); c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg',0.86).split(',')[1]);
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); err(new Error('Arquivo de imagem inválido.')); };
+    img.src=url;
+  });
+}
+async function evImgUpload(pref, input){
+  const f=input.files&&input.files[0]; input.value=''; if(!f) return;
+  const st=document.getElementById(pref+'-imagem-st'), campo=document.getElementById(pref+'-imagem');
+  const setSt=(t,erro)=>{ if(st){ st.textContent=t; st.style.color=erro?'var(--red,#c0392b)':'var(--muted)'; } };
+  try{
+    const c=await admCred('Confirme a senha do seu player para enviar a imagem.');
+    if(!c) return;
+    setSt('Enviando…');
+    const slug=((document.getElementById(pref+'-slug')||{}).value||'evento').trim().replace(/[^a-z0-9-]/gi,'-').toLowerCase()||'evento';
+    const caminho=`imagens/eventos/${slug}-${Date.now().toString(36)}.jpg`;
+    const b64=await _evImgRedimensionar(f);
+    const r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'imagem_salvar', nome:c.n, senha:c.s, por:c.n, caminho, base64:b64})});
+    const j=await r.json().catch(()=>null);
+    if(!r.ok){ if(r.status===401||r.status===403) KPAdm.credLimpar(); throw new Error((j&&j.error)||'HTTP '+r.status); }
+    campo.value=DB_RAW+caminho; evImgPrev(pref);
+    setSt('✓ Enviada para o kpfichas_db. Salve o evento para aplicar.');
+  }catch(e){ setSt('Falha no envio: '+e.message, true); }
+}
+
 async function iniciarPaginaEvento(slug){
   loading(true);
   try{
@@ -19614,6 +19772,11 @@ async function iniciarPaginaEvento(slug){
     // configura header
     const tit = document.getElementById('evento-titulo');
     if(tit) tit.textContent = ev.nome;
+    const imgEv = document.getElementById('evento-img');
+    if(imgEv){
+      const _u = (ev.imagem||'').trim();
+      if(_u){ imgEv.src = _u; imgEv.style.display = ''; } else { imgEv.removeAttribute('src'); imgEv.style.display = 'none'; }
+    }
     const descEl = document.getElementById('evento-desc');
     if(descEl){
       // Um badge por pool ativa
@@ -21771,6 +21934,7 @@ async function consumirForcado(personagem){
 
 window.addEventListener('popstate', async ()=>{
   const pathPage = location.pathname.replace(/^\//, '') || 'roller';
+  if(novatoRestrito() && !PAGINAS_NOVATO.includes(pathPage)){ carregarAba('sistemas').then(()=>navegarPara('sistemas', true)); return; }
   const eventoMatch = pathPage.match(/^evento\/(.+)$/);
   if(eventoMatch){
     carregarAba('roller').then(()=>iniciarPaginaEvento(eventoMatch[1]));
