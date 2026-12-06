@@ -84,7 +84,15 @@
     "#kp-lp .msg{display:none;font-size:12px;font-weight:700;border-radius:6px;padding:7px 12px;margin-top:8px;text-align:center}" +
     "#kp-lp .msg.err{background:rgba(255,80,80,.2);color:#ffcccc;border:1px solid rgba(255,100,100,.35)}" +
     "#kp-lp .msg.ok{background:rgba(90,200,120,.18);color:#c9f5d4;border:1px solid rgba(110,220,150,.35)}" +
-    "@media(max-width:860px){#kp-lp .kp-land{grid-template-columns:1fr;align-items:start;padding-top:28px;padding-bottom:40px}#kp-lp .kp-info{justify-self:center}#kp-lp .kp-side{justify-self:center}}";
+    "#kp-lp{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}#kp-lp .card{max-width:100%}" +
+    "#kp-lp .kp-go,#kp-lp .kp-back{display:none}" +
+    "@media(max-width:860px){#kp-lp .kp-land{grid-template-columns:1fr;align-items:start;gap:28px;padding-top:max(28px,env(safe-area-inset-top));padding-bottom:max(40px,env(safe-area-inset-bottom))}" +
+      "#kp-lp .kp-info{justify-self:center}#kp-lp .kp-info p{text-align:left}#kp-lp .kp-side{display:none;justify-self:center}" +
+    "#kp-lp.kp-form .kp-info{display:none}#kp-lp.kp-form .kp-side{display:flex}" +
+    "#kp-lp .kp-go{display:block;width:100%;max-width:380px;margin:26px auto 0;padding:14px;border-radius:10px;border:none;background:#2563a8;color:#fff;font-family:'Cinzel',serif;font-size:16px;letter-spacing:1px;cursor:pointer;-webkit-tap-highlight-color:transparent}" +
+    "#kp-lp .kp-back{display:block;margin:0 0 14px;padding:4px 0;background:none;border:none;color:rgba(255,255,255,.75);font:700 13px 'Nunito',sans-serif;cursor:pointer}}" +
+    "@media(max-width:520px){#kp-lp .kp-land{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}" +
+      "#kp-lp .card{width:100%;max-width:380px;padding:26px 20px 22px}#kp-lp .field input{font-size:16px}#kp-lp .tab{padding:11px 8px;font-size:13px}#kp-lp .btn{padding:14px}}";
 
   var HTML =
     '<canvas id="kp-lp-fx"></canvas>' +
@@ -94,8 +102,10 @@
         '<p>Olá! Seja bem-vindo ao site oficial do PKMN Kingdom Platinum RPG. Aqui você terá acesso a todos os sistemas, assim como mapas, missões, lojas, etc.</p>' +
         '<p>Caso não conheça o RPG: o KPRPG se passa em Nendo, uma região de paisagens diversas, cidades distintas e comunidades que guardam suas próprias histórias. Em meio a descobertas, novas relações e desafios, treinadores têm a oportunidade de explorar a região.</p>' +
         '<p class="kp-end">Dê asas à sua imaginação.</p>' +
+        '<button type="button" class="kp-go" id="lp-open">Entrar / Cadastrar</button>' +
       '</div>' +
       '<div class="kp-side"><div class="card">' +
+        '<button type="button" class="kp-back" id="lp-back">← Voltar</button>' +
         '<div class="card-logo"><img src="' + LOGO + '" alt="Kingdom Platinum"></div>' +
         '<div class="ttl">Kingdom Platinum</div>' +
         '<div class="tabs"><button type="button" class="tab active" data-tab="entrar">Entrar</button><button type="button" class="tab" data-tab="criar">Cadastro</button></div>' +
@@ -139,6 +149,13 @@
     document.body.appendChild(ov);
 
     var $ = function (id) { return ov.querySelector('#' + id); };
+
+    /* celular: começa no texto de boas-vindas; o botão troca o texto pelo formulário (e o voltar faz o inverso).
+       Se a tela foi forçada por KPLanding.abrir() (ex.: sessão expirada), já abre direto no formulário. */
+    function verForm(on) { ov.classList.toggle('kp-form', !!on); ov.scrollTop = 0; }
+    $('lp-open').addEventListener('click', function () { verForm(true); });
+    $('lp-back').addEventListener('click', function () { verForm(false); });
+    if (forcado) verForm(true);
     function erro(el, m) { el.textContent = m; el.style.display = 'block'; }
     function limpa() { ['lp-err', 'lc-err', 'lc-ok'].forEach(function (i) { $(i).style.display = 'none'; }); }
 
