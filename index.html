@@ -5833,6 +5833,7 @@ document.addEventListener('change',e=>{
               <input type="text" class="apl-q" id="apl-q" placeholder="Buscar player ou personagem..." oninput="renderTbodyPersonagens()" autocomplete="off"/>
               <button type="button" class="btn btn-warn btn-sm" onclick="aplToggleAll()">Expandir / recolher tudo</button>
               <button type="button" class="btn btn-warn btn-sm" onclick="admFichasInit(true)">↻ Recarregar</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="abrirModalNovatos(true)">👥 Novos players</button>
             </div>
             <div class="apl-count" id="apl-count"></div>
             <div id="tbody-personagens"></div>
@@ -22169,6 +22170,75 @@ W.addEventListener('scroll',()=>{
     </div>
   </div>
 </div>
+
+<div class="modal-overlay" id="modal-novatos-overlay" style="display:none;z-index:100001" onclick="fecharModalNovatos()">
+  <div class="modal-box" onclick="event.stopPropagation()" style="max-width:460px;max-height:86vh;display:flex;flex-direction:column">
+    <div style="font-family:var(--font-title);font-size:17px;color:var(--brand);margin-bottom:4px">Novos players</div>
+    <div id="nov-sub" style="font-size:12.5px;color:var(--muted);margin-bottom:14px;line-height:1.5">Recém-cadastrados: só acessam Sistemas e Fichas até você liberar.</div>
+    <div id="nov-lista" style="overflow:auto;flex:1;min-height:60px"></div>
+    <div id="nov-rodape" style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"></div>
+  </div>
+</div>
+<script>
+// ── Modal dos players novos (ADM/MOD): liberar o acesso total sem ir até Administração › Players ──
+function _novH(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+let _novLista=[];
+function fecharModalNovatos(){ const o=document.getElementById('modal-novatos-overlay'); if(o) o.style.display='none'; }
+function _novDesenha(){
+  const L=_novLista, el=document.getElementById('nov-lista'), rod=document.getElementById('nov-rodape'), sub=document.getElementById('nov-sub');
+  if(!el) return;
+  sub.textContent = L.length ? (L.length+' player'+(L.length===1?'':'s')+' aguardando liberação. Eles só acessam Sistemas e Fichas até você liberar.') : 'Nenhum player novo aguardando liberação.';
+  el.innerHTML = L.map(p=>`<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--border,#e3e8f0)"><div style="flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${_novH(p.nome)}">${_novH(p.nome)}</div><button type="button" class="btn btn-primary btn-sm" onclick="novatoLiberar('${String(p.id).replace(/[^\w-]/g,'')}',this)">Liberar acesso total</button></div>`).join('');
+  rod.innerHTML = (L.length>1?'<button type="button" class="btn btn-primary btn-sm" onclick="novatoLiberarTodos(this)">Liberar todos</button>':'')+'<button type="button" class="btn btn-sm" style="margin-left:auto" onclick="fecharModalNovatos()">Fechar</button>';
+}
+async function abrirModalNovatos(manual){
+  if(typeof admLogado==='undefined' || !admLogado) return;
+  const ov=document.getElementById('modal-novatos-overlay'); if(!ov) return;
+  try{
+    const r=await fetch(`${SUPA_URL}/rest/v1/players?select=id,nome&novato=eq.true&order=nome.asc`,{headers:{apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY}});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const j=await r.json(); _novLista=Array.isArray(j)?j:[];
+  }catch(e){
+    if(!manual) return;
+    _novLista=[]; ov.style.display='flex';
+    document.getElementById('nov-lista').innerHTML='<div style="color:#c0392b;font-size:13px">Não foi possível carregar ('+_novH(e.message)+'). Se a coluna ainda não existe, rode no SQL Editor do Supabase:<br><code>'+_novH(typeof _SQL_COL_NOVATO!=='undefined'?_SQL_COL_NOVATO:'')+'</code></div>';
+    document.getElementById('nov-rodape').innerHTML='<button type="button" class="btn btn-sm" style="margin-left:auto" onclick="fecharModalNovatos()">Fechar</button>';
+    return;
+  }
+  if(!_novLista.length && !manual) return;
+  _novDesenha(); ov.style.display='flex';
+}
+async function _novLibera(id){
+  const r=await dbPatch('players',`id=eq.${id}`,{novato:false});
+  if(!r || !r.length) throw new Error('não salvou');
+  try{ if(typeof playersNovatos!=='undefined') playersNovatos.delete(String(id)); }catch(e){}
+  _novLista=_novLista.filter(p=>String(p.id)!==String(id));
+}
+async function novatoLiberar(id,btn){
+  if(btn){ btn.disabled=true; btn.textContent='Liberando...'; }
+  try{ await _novLibera(id); }
+  catch(e){ if(btn){ btn.disabled=false; btn.textContent='Liberar acesso total'; } alert('Não foi possível liberar. Se a coluna ainda não existe, rode no SQL Editor do Supabase (projeto do index):\n\n'+(typeof _SQL_COL_NOVATO!=='undefined'?_SQL_COL_NOVATO:'')); return; }
+  _novDesenha(); try{ if(document.getElementById('tbody-personagens')) renderTbodyPersonagens(); }catch(e){}
+}
+async function novatoLiberarTodos(btn){
+  if(!_novLista.length) return;
+  if(!confirm('Liberar o acesso total para os '+_novLista.length+' players da lista?')) return;
+  if(btn){ btn.disabled=true; btn.textContent='Liberando...'; }
+  for(const p of _novLista.slice()){ try{ await _novLibera(p.id); }catch(e){ alert('Parou em "'+p.nome+'": não foi possível salvar.'); break; } }
+  _novDesenha(); try{ if(document.getElementById('tbody-personagens')) renderTbodyPersonagens(); }catch(e){}
+}
+/* abre sozinho 1x por sessão do navegador quando o ADM/MOD entra e há players novos (espera o login do staff ser reconhecido) */
+(function(){
+  let n=0; const t=setInterval(function(){
+    n++;
+    if(n>80){ clearInterval(t); return; }
+    if(typeof admLogado==='undefined' || !admLogado) return;
+    clearInterval(t);
+    try{ if(sessionStorage.getItem('kp_novatos_auto')==='1') return; sessionStorage.setItem('kp_novatos_auto','1'); }catch(e){}
+    setTimeout(function(){ abrirModalNovatos(false); }, 1500);
+  },500);
+})();
+</script>
 
 <script>
 // ── Modal "já tem personagem?" exibido logo após a criação do perfil ──
