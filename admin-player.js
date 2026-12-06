@@ -172,7 +172,7 @@
   var st2 = document.createElement('style');
   st2.textContent = '#kp-pop{display:none}' +
     '@media(max-width:768px){' +
-    'html #main-nav #nav-player-badge{box-sizing:border-box;width:34px!important;height:34px!important;min-width:34px!important;max-width:34px!important;padding:0!important;gap:0!important;border-radius:50%!important;justify-content:center!important;align-items:center!important;overflow:visible!important;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:box-shadow .18s}' +
+    'html #main-nav #nav-player-badge{box-sizing:border-box;width:32px!important;height:32px!important;min-width:32px!important;max-width:32px!important;padding:0!important;gap:0!important;border-radius:50%!important;justify-content:center!important;align-items:center!important;overflow:visible!important;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:box-shadow .18s}' +
     'html #main-nav #nav-player-badge #nav-player-name,html #main-nav #nav-player-badge .kp-role,html #main-nav #nav-player-badge .kp-sw,html #main-nav #nav-player-badge .player-logout-btn{display:none!important}' +
     'html #main-nav #nav-player-badge .nav-player-ico{display:flex!important;width:18px!important;height:18px!important;align-items:center;justify-content:center}' +
     'html #main-nav #nav-player-badge .nav-player-ico svg{width:18px!important;height:18px!important}' +
