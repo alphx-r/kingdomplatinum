@@ -1032,6 +1032,16 @@ body.edit-mode [data-editing="1"] :is(.ed-inserted-col,.ed-inserted-split-box)::
 .ev-tipo-btn{flex:1;padding:10px 14px;border-radius:var(--r);border:2px solid var(--border);background:var(--surface);font-family:var(--font-body);font-size:13px;font-weight:700;color:var(--muted);cursor:pointer;transition:all .2s;text-align:center}
 .ev-tipo-btn.active{border-color:var(--brand-mid);background:var(--brand-light);color:var(--brand-mid)}
 .ev-tipo-btn:hover:not(.active){border-color:var(--brand-mid);color:var(--brand)}
+/* Indicação Premiada: escolha da lista + parceiro, dentro do rolador de dados do evento */
+.ev-ip{margin:0 0 14px;display:flex;flex-direction:column;gap:12px}
+.ev-ip-lbl{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px}
+.ev-ip-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
+.ev-ip-opt{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:2px solid var(--border);border-radius:var(--r);background:var(--surface);cursor:pointer;transition:border-color .15s,background .15s}
+.ev-ip-opt:has(input:checked){border-color:var(--brand-mid);background:var(--brand-light)}
+.ev-ip-opt input{margin-top:3px;accent-color:var(--brand-mid);cursor:pointer}
+.ev-ip-opt b{display:block;font-size:13px;color:var(--text)}
+.ev-ip-opt small{display:block;font-size:11px;color:var(--muted);line-height:1.4;margin-top:2px;font-weight:600}
+.ev-ip-aviso{font-size:12px;color:var(--muted);line-height:1.5}
 .ev-pool-btn{padding:7px 14px;border-radius:20px;border:1.5px solid var(--border);background:var(--surface);font-family:var(--font-body);font-size:12px;font-weight:700;color:var(--muted);cursor:pointer;transition:all .2s}
 .ev-pool-btn.active{border-color:var(--brand-mid);background:var(--brand-light);color:var(--brand-mid)}
 .ev-pool-btn:hover:not(.active){border-color:var(--brand-mid);color:var(--brand)}
@@ -19655,6 +19665,8 @@ async function iniciarPaginaEvento(slug){
       }
     }
 
+    try{ _indicacaoUI(ev); }catch(e){ console.warn('[indicação]', e); }   // Indicação Premiada: escolha da lista + parceiro
+
     // carrega historico do evento
     try{
       const [resEnc, resDado] = await Promise.all([
@@ -20371,6 +20383,186 @@ function atualizarItensEvento(){
 }
 setInterval(function(){ try{ atualizarItensEvento(); }catch(_){} }, 2000);   // pega o personagem restaurado/trocado sem evento de change
 
+// ══════════════════════════════════════
+// EVENTO: INDICAÇÃO PREMIADA
+// ══════════════════════════════════════
+// Evento de dados (d10) com DUAS listas de prêmios, cadastrado em ADM > Eventos com o slug abaixo,
+// tipo "Rolador de Dados" e duas pools tituladas "Lista 1" e "Lista 2" (10 itens cada, o item N sai no resultado N).
+//  • Lista 1: quem entrou por indicação (só o indicado) rola 1d10.
+//  • Lista 2: na 1ª interação com quem indicou / foi indicado, os DOIS rolam 1d10.
+// Lista 1: uma vez por player (vale para qualquer personagem dele). Lista 2: uma vez por INDICAÇÃO (par player + parceiro),
+// porque quem indica vários players tem uma 1ª interação com cada um. Se o ADM anular a rolagem no histórico (⊘), libera de novo. O resultado fica no histórico do evento, com o parceiro informado.
+const EVENTO_INDICACAO_SLUG = 'indicacaopremiada';
+const _ehIndicacao = ev => !!ev && ev.slug === EVENTO_INDICACAO_SLUG;
+const INDIC_LISTAS = {
+  '1': {nome:'Lista 1', dica:'Quem entrou por indicação (só o indicado rola)',
+        parceiroLbl:'Quem indicou você', parceiroPh:'Nome do player ou do personagem de quem indicou'},
+  '2': {nome:'Lista 2', dica:'1ª interação entre indicado e indicador (os dois rolam)',
+        parceiroLbl:'Com quem foi a 1ª interação', parceiroPh:'Nome do player ou do personagem do seu par'}
+};
+function _indicPool(ev, n){
+  const re = new RegExp('lista\\s*' + n + '(?!\\d)', 'i');
+  return ((ev && ev.pool_pools) || []).find(function(p){ return p && Array.isArray(p.itens) && p.itens.length && re.test(String(p.titulo||'')); }) || null;
+}
+function _indicLista(){ return (typeof personagens !== 'undefined' && Array.isArray(personagens)) ? personagens : []; }
+function _indicDono(nome){
+  const k = normalizarNome(nome);
+  const p = k ? _indicLista().find(function(x){ return normalizarNome(x.nome) === k; }) : null;
+  return p && p.player ? normalizarNome(p.player) : '';
+}
+// O parceiro precisa ser um player/personagem que existe. Sem a lista carregada, aceita o que foi digitado.
+function _indicResolveParceiro(txt){
+  const k = normalizarNome(txt);
+  if(!k) return null;
+  const lista = _indicLista();
+  if(!lista.length) return {nome: String(txt).trim(), dono: ''};
+  const p = lista.find(function(x){ return normalizarNome(x.nome) === k; }) || lista.find(function(x){ return normalizarNome(x.player||'') === k; });
+  return p ? {nome: String(txt).trim(), dono: normalizarNome(p.player||'')} : null;
+}
+function _indicPreencherDatalist(){
+  const dl = document.getElementById('ev-ip-dl');
+  if(!dl) return;
+  const eu = (typeof playerLogado !== 'undefined' && playerLogado && playerLogado.nome) ? normalizarNome(playerLogado.nome) : '';
+  const nomes = new Set();
+  _indicLista().forEach(function(p){
+    if(eu && normalizarNome(p.player||'') === eu) return;   // não sugere os seus próprios
+    if(p.player) nomes.add(String(p.player).trim());
+    if(p.nome) nomes.add(String(p.nome).trim());
+  });
+  dl.innerHTML = Array.from(nomes).sort(function(a,b){ return a.localeCompare(b,'pt-BR'); })
+    .map(function(n){ return '<option value="' + n.replace(/"/g,'&quot;') + '"></option>'; }).join('');
+}
+// Já rolou esta lista? Olha o histórico inteiro do evento no banco (não só o mês) e conta por personagem OU por dono.
+// Chave do parceiro: o dono (player) quando dá para descobrir, senão o nome digitado. Player e personagem dele geram a mesma chave.
+function _indicChaveParc(txt){
+  const r = _indicResolveParceiro(txt);
+  return r ? (r.dono || normalizarNome(r.nome)) : normalizarNome(txt);
+}
+async function _indicJaRolou(ev, personagem, n, parcTxt){
+  const kP = normalizarNome(personagem), dono = _indicDono(personagem);
+  const kParc = (String(n) === '2' && parcTxt) ? _indicChaveParc(parcTxt) : '';
+  let rows = null;
+  try{
+    const res = await fetch(`${SUPA_URL}/rest/v1/historico_dados?evento_slug=eq.${encodeURIComponent(ev.slug)}&lote=not.is.null&select=personagem,lote`, {
+      headers:{ 'apikey':SUPA_KEY, 'Authorization':`Bearer ${SUPA_KEY}`, 'Range-Unit':'items', 'Range':'0-9999' }
+    });
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    rows = await res.json();
+    if(!Array.isArray(rows)) throw new Error('resposta inválida');
+  }catch(e){
+    console.warn('[indicação] não consegui ler o histórico do banco; usando o da tela:', e);
+    rows = eventoHistorico || [];
+  }
+  return rows.some(function(r){
+    if(!r || !Array.isArray(r.lote)) return false;
+    if(!r.lote.some(function(x){
+      if(!x || x.indic !== String(n) || x.anulada) return false;
+      return !kParc || _indicChaveParc(x.parceiro || '') === kParc;   // Lista 2: só conta a rolagem feita com este mesmo parceiro
+    })) return false;
+    return normalizarNome(r.personagem||'') === kP || (!!dono && _indicDono(r.personagem) === dono);
+  });
+}
+function _indicListaAtual(){ return (document.querySelector('input[name="ev-ip-lista"]:checked') || {}).value || '1'; }
+function _indicSincUI(){
+  const n = _indicListaAtual(), cfg = INDIC_LISTAS[n];
+  const lbl = document.getElementById('ev-ip-parc-lbl'), inp = document.getElementById('evento-ip-parceiro');
+  const btn = document.getElementById('evento-dado-roll-btn');
+  if(lbl) lbl.textContent = cfg.parceiroLbl;
+  if(inp) inp.placeholder = cfg.parceiroPh;
+  if(btn) btn.textContent = 'Rolar 1d10 · ' + cfg.nome;
+}
+// Monta (ou desmonta) a tela do evento. Chamada pelo carregador do evento, a cada abertura.
+function _indicacaoUI(ev){
+  const ctr = document.getElementById('evento-dice-controls');
+  if(!ctr) return;
+  let box = document.getElementById('evento-ip-box');
+  const esconder = ['evento-dado-lados-wrap','evento-dado-motivo-wrap'];
+  if(!_ehIndicacao(ev)){
+    if(box) box.remove();
+    esconder.forEach(function(id){ const e = document.getElementById(id); if(e) e.style.display = ''; });
+    return;
+  }
+  ['evento-dado-lados-wrap','evento-dado-motivo-wrap','evento-qtd-roll-wrap','evento-dados-sides-wrap'].forEach(function(id){
+    const e = document.getElementById(id); if(e) e.style.display = 'none';
+  });
+  const la = document.getElementById('evento-dice-lados'), mo = document.getElementById('evento-dice-motivo');
+  if(la) la.value = 10;
+  if(mo) mo.value = 'Indicação Premiada';
+  if(!box){
+    box = document.createElement('div');
+    box.id = 'evento-ip-box';
+    box.className = 'ev-ip';
+    box.innerHTML =
+      '<div><div class="ev-ip-lbl">Qual rolagem?</div><div class="ev-ip-opts">'
+      + ['1','2'].map(function(n, i){
+          return '<label class="ev-ip-opt"><input type="radio" name="ev-ip-lista" value="' + n + '"' + (i===0?' checked':'') + ' onchange="_indicSincUI()">'
+               + '<span><b>' + INDIC_LISTAS[n].nome + '</b><small>' + INDIC_LISTAS[n].dica + '</small></span></label>';
+        }).join('')
+      + '</div></div>'
+      + '<div class="ctrl-group"><label id="ev-ip-parc-lbl"></label>'
+      + '<input type="text" id="evento-ip-parceiro" list="ev-ip-dl" autocomplete="off"><datalist id="ev-ip-dl"></datalist></div>'
+      + '<div class="ev-ip-aviso"><b>Lista 1:</b> uma única vez por player. <b>Lista 2:</b> uma única vez <b>por indicação</b> — quem indicou mais de um player rola uma vez com cada um. Em caso de dúvida, fale com um moderador.</div>';
+    ctr.insertAdjacentElement('afterend', box);
+  }
+  _indicSincUI();
+  _indicPreencherDatalist();
+  try{ carregarPersonagensDeFichas().then(_indicPreencherDatalist); }catch(_){}
+}
+async function _rolarIndicacaoImpl(){
+  const ev = eventoAtual;
+  if(!ev){ alert('Evento não carregado.'); return; }
+  const persEl = document.getElementById('evento-dice-personagem');
+  const personagem = (persEl && persEl.value || '').trim();
+  if(!personagem){ alert('Selecione o personagem!'); if(persEl) persEl.focus(); return; }
+  const n = _indicListaAtual(), cfg = INDIC_LISTAS[n];
+  const pool = _indicPool(ev, n);
+  if(!pool){ alert('A ' + cfg.nome + ' ainda não foi cadastrada neste evento. Avise um moderador.'); return; }
+
+  const teste = personagem === 'ADM' && isAdminConectado();   // ADM testando: sem as travas do jogador
+  const parcEl = document.getElementById('evento-ip-parceiro');
+  const parcTxt = (parcEl && parcEl.value || '').trim();
+  let parc = null;
+  if(!teste){
+    if(!parcTxt){ alert('Informe: ' + cfg.parceiroLbl + '.'); if(parcEl) parcEl.focus(); return; }
+    parc = _indicResolveParceiro(parcTxt);
+    if(!parc){ alert('Não encontrei esse player ou personagem. Escolha um nome da lista de sugestões.'); if(parcEl) parcEl.focus(); return; }
+    const eu = _indicDono(personagem) || ((typeof playerLogado !== 'undefined' && playerLogado && playerLogado.nome) ? normalizarNome(playerLogado.nome) : '');
+    if((parc.dono && eu && parc.dono === eu) || normalizarNome(parcTxt) === normalizarNome(personagem)){
+      alert('O parceiro precisa ser outro player.'); return;
+    }
+    if(await _indicJaRolou(ev, personagem, n, parcTxt)){
+      alert(n === '2'
+        ? personagem + ' já rolou a Lista 2 com ' + parcTxt + '. Ela vale uma única vez por indicação.'
+        : personagem + ' já usou a rolagem da Lista 1. Ela só pode ser feita uma única vez.');
+      return;
+    }
+  }
+
+  const uso = await _usoItensAtual(ev);   // estoque dos itens limitados (vazio se não há limite)
+  const resultado = Math.floor(Math.random() * 10) + 1;
+  const itemObj = _itemObjDoResultadoNaPool(pool, resultado, uso);
+  const reg = {
+    resultado, item: itemObj ? itemObj.nome : null, raridade: itemObj ? itemObj.raridade : null,
+    sabor: itemObj ? (itemObj.sabor || null) : null, subDe: itemObj ? (itemObj.substituidoDe || null) : null,
+    fonte: cfg.nome, indic: n, parceiro: parc ? parc.nome : (parcTxt || null)
+  };
+  const agora = new Date();
+  const entry = {
+    personagem, lados: 10,
+    motivo: 'Indicação Premiada — ' + cfg.nome + (reg.parceiro ? ' · com ' + reg.parceiro : ''),
+    resultado, hora: agora.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}),
+    data: agora.toLocaleDateString('pt-BR'), evento_slug: ev.slug, lote: [reg]
+  };
+  const saved = await _postHistoricoColetivo(entry);
+  if(!saved) return;   // não gravou: não vale (senão daria para rolar de novo)
+  eventoHistorico.unshift({...saved, tipo:'dado'});
+  eventoHistPagina = 0;
+  renderHistoricoEvento();
+  if(loaded.rolagens) renderRolagens();
+  if(reg.item){ try{ _lootFetchSprites([reg.item]); }catch(_){} }
+  if(typeof imgToast === 'function') imgToast(reg.item ? ('Você ganhou: ' + reg.item) : 'Rolagem registrada.');
+}
+
 // Trava: enquanto uma rolagem está em andamento (várias chamadas assíncronas ao banco), ignora novos cliques.
 let _rolandoEvento = false;
 async function rolarDadoEvento(){
@@ -20379,7 +20571,7 @@ async function rolarDadoEvento(){
   const btn = document.getElementById('evento-dado-roll-btn');
   const _antes = btn ? btn.disabled : false;
   if(btn) btn.disabled = true;
-  try{ await _rolarDadoEventoImpl(); }
+  try{ await (_ehIndicacao(eventoAtual) ? _rolarIndicacaoImpl() : _rolarDadoEventoImpl()); }
   finally{ _rolandoEvento = false; if(btn) btn.disabled = _antes; }
 }
 // Eventos com itens de rolagem (Escavação): cada personagem tem UMA rolagem base por lista (mês).
