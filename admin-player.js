@@ -183,7 +183,8 @@
     '#kp-pop .pb{display:block;box-sizing:border-box;width:100%;margin-top:8px;padding:9px 12px;border-radius:9px;border:1.5px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font:inherit;font-weight:700;cursor:pointer;text-align:center;text-decoration:none;-webkit-tap-highlight-color:transparent}' +
     '#kp-pop .pb.out{border-color:rgba(255,120,120,.55)}' +
     '}';
-  document.head.appendChild(st2);
+  var RONDO = !window.__kpRound; window.__kpRound = 1;   /* o nav.js também instala o botão redondo; quem chegar primeiro vale */
+  if (RONDO) document.head.appendChild(st2);
 
   function popNome() {
     var e = document.getElementById('nav-player-name');
@@ -224,7 +225,7 @@
   }
   /* captura o toque na pílula ANTES do clique antigo (que levava direto ao /adm) e fecha o menu ao tocar fora */
   document.addEventListener('click', function (e) {
-    if (!MQ.matches) return;
+    if (!RONDO || !MQ.matches) return;
     var t = e.target;
     if (t.closest && t.closest('#nav-player-badge')) { e.preventDefault(); e.stopImmediatePropagation(); popAbrir(); return; }
     if (pop && pop.classList.contains('open') && !(t.closest && t.closest('#kp-pop'))) popFechar();
