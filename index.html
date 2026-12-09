@@ -379,6 +379,16 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:non
 .apl-card.sem .apl-av{background:#fff8e0;color:#7a5010}
 .apl-mv{width:78px;padding:4px 2px;font-size:11px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);font-family:var(--font-body);color:var(--muted);cursor:pointer;flex-shrink:0}
 .apl-mv:hover{border-color:var(--brand-mid)}
+.apl-filtros{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.apl-f{font-family:var(--font-body);font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;border:1.5px solid var(--border);background:var(--surface);color:var(--muted);cursor:pointer;transition:all .15s;white-space:nowrap}
+.apl-f:hover{border-color:var(--brand-mid);color:var(--brand-mid)}
+.apl-f.active{background:var(--brand-mid);border-color:var(--brand-mid);color:#fff}
+.apl-f b{font-weight:800;margin-left:4px;opacity:.85}
+.apl-dias{padding:7px 8px;border-radius:8px;border:1.5px solid var(--border);background:var(--surface);font-family:var(--font-body);font-size:12px;color:var(--muted);cursor:pointer}
+.apl-gt{display:flex;align-items:baseline;gap:8px;margin:16px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--border);font-family:var(--font-title);font-size:13px;font-weight:700;color:var(--brand);letter-spacing:.4px}
+.apl-gt small{font-family:var(--font-body);font-size:11px;font-weight:600;color:var(--muted)}
+.apl-gt .n{margin-left:auto;font-family:var(--font-body);font-size:11px;font-weight:800;background:var(--surface2);color:var(--muted);border-radius:999px;padding:1px 9px}
+.apl-chip.sub{background:var(--surface2);color:var(--muted);font-weight:600}
 .apl-note{margin-top:10px;font-size:12px;color:var(--muted);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
 .apl-note summary{cursor:pointer;font-weight:700}
 @media(max-width:600px){.apl-grid{grid-template-columns:1fr}}
@@ -6005,7 +6015,11 @@ document.addEventListener('change',e=>{
               <button type="button" class="btn btn-warn btn-sm" onclick="aplToggleAll()">Expandir / recolher tudo</button>
               <button type="button" class="btn btn-warn btn-sm" onclick="admFichasInit(true)">↻ Recarregar</button>
               <button type="button" class="btn btn-primary btn-sm" onclick="abrirModalNovatos(true)">👥 Novos players</button>
+              <select class="apl-dias" id="apl-dias" onchange="aplSetDias(this.value)" title="Quantos dias sem atividade até o player ser considerado parado">
+                <option value="15">Parado após 15 dias</option><option value="30" selected>Parado após 30 dias</option><option value="60">Parado após 60 dias</option><option value="90">Parado após 90 dias</option>
+              </select>
             </div>
+            <div class="apl-filtros" id="apl-filtros"></div>
             <div class="apl-count" id="apl-count"></div>
             <div id="tbody-personagens"></div>
             <div class="fb fb-ok" id="adm-fichas-fb">✓ Ficha atribuída!</div>
@@ -9347,10 +9361,24 @@ function renderTbodyPersonagens(){
     </div>`;
   };
   let totalFichas=0, exibidos=0;
-  const cards=players.slice().sort((a,b)=>pt(a.nome,b.nome)).map(pl=>{
+  const diasLim=Number(window._aplDias||30), agora=Date.now();
+  const atv=window._aplAtiv||{};
+  const filtro=window._aplFiltro||'todos';
+  const ultimaAtiv=fs=>{ let m=0; fs.forEach(e=>{ const t=e.atualizado_em?new Date(e.atualizado_em).getTime():0; if(t>m)m=t; const h=atv[nk(e.nome)]||0; if(h>m)m=h; }); return m; };
+  const haTxt=t=>{ if(!t) return 'sem atividade registrada'; const d=Math.floor((agora-t)/86400000); return d<=0?'ativo hoje':d===1?'há 1 dia':'há '+d+' dias'; };
+  const porGrupo={ativo:[],parado:[],novato:[],semficha:[],desativado:[]};
+  const cards0=players.slice().sort((a,b)=>pt(a.nome,b.nome)).map(pl=>{
     const fs=fichas.filter(e=>nk(fichaDonoNome(e))===nk(pl.nome)).sort((a,b)=>pt(a.nome,b.nome));
     totalFichas+=fs.length;
-    if(q && !(nk(pl.nome).includes(q)||fs.some(e=>nk(e.nome).includes(q)))) return '';
+    // grupo do player (uma categoria só, nesta ordem de prioridade)
+    const _ult=fichasOk?ultimaAtiv(fs):0;
+    const _grp=playersInativos.has(String(pl.id))?'desativado'
+      :playersNovatos.has(String(pl.id))?'novato'
+      :!fichasOk?'ativo'
+      :!fs.length?'semficha'
+      :(_ult && (agora-_ult)<=diasLim*86400000)?'ativo':'parado';
+    pl._grp=_grp;
+    if(q && !(nk(pl.nome).includes(q)||fs.some(e=>nk(e.nome).includes(q)))) return null;
     exibidos++;
     const k='pl-'+String(pl.id).replace(/[^\w-]/g,'');
     const ativas=fs.filter(e=>e.desativada!=='true').length, desat=fs.length-ativas;
@@ -9362,10 +9390,11 @@ function renderTbodyPersonagens(){
     if(fichasOk) chips.push(`<span class="apl-chip ${fs.length?'ok':''}">${fs.length} ficha${fs.length!==1?'s':''}</span>`);
     if(fichasOk&&ativas>2) chips.push(`<span class="apl-chip warn" title="O limite é 2 fichas ativas por player">${ativas} ativas · limite 2</span>`);
     if(fichasOk&&desat) chips.push(`<span class="apl-chip">${desat} desativada${desat!==1?'s':''}</span>`);
+    if(fichasOk&&(_grp==='ativo'||_grp==='parado')) chips.push(`<span class="apl-chip sub" title="Última edição de ficha ou rolagem">${haTxt(_ult)}</span>`);
     const corpo=!fichasOk?'<div class="apl-empty">Fichas ainda não carregadas.</div>'
       :(fs.length?fs.map(linhaFicha).join(''):'<div class="apl-empty">Nenhuma ficha atribuída.</div>');
     const aberto=q||abertos.has(k);
-    return `<div class="apl-card${aberto?' open':''}${inativo?' off':''}" id="apl-${k}">
+    const html0=`<div class="apl-card${aberto?' open':''}${inativo?' off':''}" id="apl-${k}">
       <div class="apl-head" onclick="toggleAdmPlayer('${k}')">
         <div class="apl-av">${_fcEsc(String(pl.nome||'?').trim().charAt(0).toUpperCase())}</div>
         <div style="min-width:0"><div class="apl-name" title="${_fcEsc(pl.nome)}">${_fcEsc(pl.nome)}</div><div class="apl-meta">${chips.join('')||'<span class="apl-chip">sem fichas</span>'}</div></div>
@@ -9373,6 +9402,24 @@ function renderTbodyPersonagens(){
       </div>
       <div class="apl-body">${corpo}<div class="apl-foot"><button class="btn btn-primary btn-sm" onclick="alternarPlayerNovato('${pl.id}','${jsq(pl.nome)}')">${novato?'Liberar acesso total':'Restringir (novato)'}</button><button class="btn btn-warn btn-sm" onclick="alternarPlayerAtivo('${pl.id}','${jsq(pl.nome)}')">${inativo?'Reativar player':'Desativar player'}</button><button class="btn btn-danger btn-sm" onclick="removerPlayer('${pl.id}','${jsq(pl.nome)}')">Remover player</button></div></div>
     </div>`;
+    return {g:_grp,html:html0};
+  }).filter(Boolean);
+  cards0.forEach(c=>porGrupo[c.g].push(c.html));
+  // contagem total por grupo (ignora a busca) para os filtros
+  const contGrupo={ativo:0,parado:0,novato:0,semficha:0,desativado:0};
+  players.forEach(p=>{ if(p._grp) contGrupo[p._grp]++; });
+  const GRUPOS=[
+    ['ativo','Ativos',`atividade nos últimos ${diasLim} dias`],
+    ['parado','Parados',`sem atividade há mais de ${diasLim} dias`],
+    ['novato','Novatos','recém-cadastrados, acesso restrito'],
+    ['semficha','Sem ficha','cadastrados, mas sem personagem'],
+    ['desativado','Desativados','não conseguem entrar']
+  ];
+  const fb=document.getElementById('apl-filtros');
+  if(fb) fb.innerHTML=[['todos','Todos',players.length]].concat(GRUPOS.map(g=>[g[0],g[1],contGrupo[g[0]]])).map(f=>`<button type="button" class="apl-f${filtro===f[0]?' active':''}" onclick="aplSetFiltro('${f[0]}')">${f[1]}<b>${f[2]}</b></button>`).join('');
+  const cards=GRUPOS.filter(g=>filtro==='todos'||filtro===g[0]).map(g=>{
+    const l=porGrupo[g[0]]; if(!l.length) return '';
+    return `<div class="apl-gt">${g[1]}<small>${g[2]}</small><span class="n">${l.length}</span></div><div class="apl-grid">${l.join('')}</div>`;
   }).join('');
   // fichas sem dono (ADM) ou apontando para um player que não está cadastrado
   const semDono=fichasOk?fichas.filter(e=>!temDono(e)).sort((a,b)=>pt(a.nome,b.nome)):[];
@@ -9393,7 +9440,26 @@ function renderTbodyPersonagens(){
   if(cnt) cnt.textContent=`${exibidos}${q?` de ${players.length}`:''} player${exibidos!==1?'s':''}${fichasOk?` · ${totalFichas} ficha${totalFichas!==1?'s':''} atribuída${totalFichas!==1?'s':''}${semDono.length?` · ${semDono.length} sem player`:''}`:''}`;
   if(!players.length && !cardSem){ el.innerHTML='<div class="apl-empty">Nenhum player cadastrado.</div>'; return; }
   if(!exibidos && !cardSem){ el.innerHTML='<div class="apl-empty">Nada encontrado para essa busca.</div>'; return; }
-  el.innerHTML=`${cardSem}<div class="apl-grid">${cards}</div>`;
+  el.innerHTML=`${filtro==='todos'?cardSem:''}${cards||'<div class="apl-empty">Nenhum player neste grupo.</div>'}`;
+}
+function aplSetFiltro(f){ window._aplFiltro=f; renderTbodyPersonagens(); }
+function aplSetDias(v){ window._aplDias=Number(v)||30; renderTbodyPersonagens(); }
+// Atividade = última edição da ficha OU última rolagem (histórico) nos últimos 180 dias
+async function carregarAtividadePlayers(){
+  if(window._aplAtivCarregando) return; window._aplAtivCarregando=true;
+  const H={apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY};
+  const desde=encodeURIComponent(new Date(Date.now()-180*86400000).toISOString());
+  const mapa={};
+  for(const t of ['historico','historico_dados']){
+    try{
+      const r=await fetch(`${SUPA_URL}/rest/v1/${t}?select=personagem,criado_em&criado_em=gte.${desde}&order=criado_em.desc&limit=5000`,{headers:H});
+      if(!r.ok) continue;
+      const j=await r.json();
+      (Array.isArray(j)?j:[]).forEach(x=>{ const k=normalizarNome(x.personagem||''); const ts=x.criado_em?new Date(x.criado_em).getTime():0; if(k&&ts>(mapa[k]||0)) mapa[k]=ts; });
+    }catch(e){ console.warn('[atividade '+t+']',e); }
+  }
+  window._aplAtiv=mapa; window._aplAtivCarregando=false; window._aplAtivOk=true;
+  if(document.getElementById('tbody-personagens')) renderTbodyPersonagens();
 }
 function toggleAdmPlayer(k){
   const c=document.getElementById('apl-'+k); if(!c) return;
@@ -9422,6 +9488,7 @@ async function carregarPlayersInativos(){
     if(r2.ok){ const j2 = await r2.json().catch(()=>[]); playersNovatos = new Set((Array.isArray(j2)?j2:[]).map(x=>String(x.id))); }
   }catch(e){ console.warn('[players.novato]', e); }
   if(document.getElementById('tbody-personagens')) renderTbodyPersonagens();
+  if(!window._aplAtivOk) carregarAtividadePlayers();
 }
 // true só quando o banco confirma ativo = false; em qualquer falha (rede, coluna inexistente) não bloqueia ninguém
 async function playerEstaDesativado(id){
