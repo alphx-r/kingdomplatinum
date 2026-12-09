@@ -1382,11 +1382,11 @@ const PZ='playerzero',isPZ=x=>!!x&&(x.slug===PZ||nrm(x.nome)===PZ);
 const pzOk=()=>window.KPAdm?KPAdm.isAdm():!!ses&&(!!ses.admin||admPlayer());
 const pzVirtual=()=>({slug:PZ,nome:'PlayerZero',player:'PlayerZero',player_id:'zero',classe:'ADM',time:[]});
 /* nome ATUAL do player (id -> nome): renomear o player não pode deixar sessão/ficha presas ao nome antigo */
-let PLN=null;
-const plLoad=()=>PLN?Promise.resolve(PLN):fetch(IU+'/rest/v1/players?select=id,nome',{headers:{apikey:IK,Authorization:'Bearer '+IK}}).then(r=>r.ok?r.json():[]).then(l=>{const m=new Map();(Array.isArray(l)?l:[]).forEach(p=>{if(p&&p.id!=null&&p.nome)m.set(String(p.id),p.nome)});if(m.size)PLN=m;return m}).catch(()=>new Map());
+let PLN=null;const PLOFF=new Set();   /* ids dos players desativados: as fichas deles contam como desativadas */
+const plLoad=()=>PLN?Promise.resolve(PLN):fetch(IU+'/rest/v1/players?select=id,nome,ativo',{headers:{apikey:IK,Authorization:'Bearer '+IK}}).then(r=>r.ok?r:fetch(IU+'/rest/v1/players?select=id,nome',{headers:{apikey:IK,Authorization:'Bearer '+IK}})).then(r=>r.ok?r.json():[]).then(l=>{const m=new Map();(Array.isArray(l)?l:[]).forEach(p=>{if(p&&p.id!=null&&p.nome){m.set(String(p.id),p.nome);if(p.ativo===false)PLOFF.add(String(p.id))}});if(m.size)PLN=m;return m}).catch(()=>new Map());
 const plNome=id=>id!=null&&id!==''&&PLN?(PLN.get(String(id))||''):'';
 /* ficha/lista: o nome exibido é sempre o do player_id (o nome gravado na ficha pode ser o antigo) */
-const fixPl=x=>{if(!x||typeof x!=='object'||isPZ(x))return x;const n=plNome(x.player_id);if(n){x.player=n;if(x.d&&typeof x.d==='object')x.d.player=n}return x};
+const fixPl=x=>{if(!x||typeof x!=='object'||isPZ(x))return x;const n=plNome(x.player_id);if(n){x.player=n;if(x.d&&typeof x.d==='object')x.d.player=n}if(x.player_id!=null&&PLOFF.has(String(x.player_id))){x._pp=true;x.desativada='true'}return x};   /* player desativado => ficha desativada só na tela (nada é regravado) */
 const dono=()=>{if(!f||!ses)return false;if(ses.admin||admPlayer())return true;
  if(ses.player_id!=null&&f.player_id!=null&&String(ses.player_id)===String(f.player_id))return true;
  /* ficha sem player_id válido: cai no nome gravado (comparado com o nome atual) */
@@ -2328,7 +2328,7 @@ const AT=[['pwr','PWR'],['stm','STM'],['skl','SKL'],['jmp','JMP'],['spd','SPD']]
  const RT=d.rel_total!=null&&d.rel_total!==''&&!isNaN(+d.rel_total)?Math.max(0,Math.floor(+d.rel_total)):Math.max(2,(d.relacionados||[]).reduce((m,x,i)=>x&&x.nome?i+1:m,0));
  const rl=Array.from({length:RT},(_,i)=>(d.relacionados||[])[i]||{});if(ed)d.relacionados=rl;
  const RE=()=>`<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="fl">Espaços</span><input type="number" min="0" class="in" style="width:64px" value="${RT}" onchange="f.d.rel_total=Math.max(0,parseInt(this.value)||0);render()"></div><datalist id="rel-dl"></datalist><div class="rlg">${rl.map((r,i)=>`<div class="rowr"><span class="rav rf" id="ra${i}" onclick="relFoto(${i})" title="Foto (só para quem não tem ficha de player nem NPC)"${r.slug?` data-ar="${r.ref}" data-as="${esc(r.slug)}"`:''}>${r.slug?esc((r.nome||'?')[0]):r.foto?`<img src="${esc(r.foto)}" alt="">`:''}</span><input autocomplete="off" class="in" list="rel-dl" data-rel="${i}" data-k="d.relacionados.${i}.nome" value="${esc(r.nome)}" placeholder="Nome (player ou NPC)" oninput="S(this);relRes(this)" onchange="relRes(this,1)"><input autocomplete="off" class="in" data-k="d.relacionados.${i}.tipo" value="${esc(r.tipo)}" placeholder="Tipo de relação" oninput="S(this)"><span class="rbd ${r.ref==='player'?'pl':r.ref==='npc'?'np':''}" id="rb${i}">${r.nome?(r.ref==='player'?'Player':r.ref==='npc'?'NPC':'Sem vínculo'):''}</span><button type="button" class="btn rdb" onclick="relOpen(${i})" title="Informações sobre esta pessoa e a relação" aria-label="Detalhes">✎</button></div>`).join('')}</div>`;
- const HH=`<div class="wrap">${tb}${inativa()?'<div class="aviso">Esta ficha está desativada. Ela aparece só em Fichas &gt; Desativadas.</div>':''}
+ const HH=`<div class="wrap">${tb}${inativa()?(f?._pp&&!f?.d?.desativada?'<div class="aviso">Esta ficha está desativada porque o player dela está desativado. Ela aparece só em Fichas &gt; Desativadas e volta ao normal quando o ADM reativar o player.</div>':'<div class="aviso">Esta ficha está desativada. Ela aparece só em Fichas &gt; Desativadas.</div>'):''}
  <div class="hd"><div class="ph">${f.foto?`<img src="${f.foto}" alt="">`:'<div class="nf">Sem foto</div>'}${ed?`<button class="eb" onclick="img('foto',500)">Trocar foto</button>`:''}</div>
  <div class="mid"><div class="mt"><div class="av${ed?' av-ed':''}"${ed?` onclick="img('foto',500)" role="button" tabindex="0" title="Trocar foto" aria-label="Trocar foto"`:''}>${f.foto?`<img src="${f.foto}" alt="">`:ini}</div><div class="mtx"><div class="bg">${V('d.classe','')}</div><div class="tt">${V('nome','')}</div><div class="pn">${V('d.pronomes','')}</div><div class="sl">${V('d.frase','')}</div></div></div>
  ${ed||String(get('d.frase')||'').trim()?`<div class="sl sl-m">${V('d.frase','')}</div>`:''}
@@ -2375,7 +2375,7 @@ async function salvar(){imgAviso='';if(!f.nome?.trim()){drw=true;render();return
  try{const F=f,novo=!F.slug;aplicaSalvo(await salvarFicha({slug,nome:F.nome.trim(),foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d:F.d,motivo,criar:novo}),F);LST=null;
   if(f!==F){toast(novo?'Ficha criada':'Ficha salva');return}   // a tela mudou durante o salvamento (já foi gravado)
   if(novo){go('/fichas/'+slug,true);toast('Ficha criada');return}ed=false;render();toast(imgAviso?'Ficha salva — '+imgAviso:'Ficha salva',imgAviso?12000:undefined)}catch(e){if(e.cancelado)toast(e.message,3500);else alert('Erro ao salvar: '+e.message)}}
-async function desativar(on){if(!on){try{if(await atingiuLimite(f.slug))return alert(LIM_MSG)}catch{}}if(!confirm(on?'Desativar esta ficha? Ela sai da lista principal e vai para Fichas > Desativadas. Dá para reativar depois.':'Reativar esta ficha?'))return;
+async function desativar(on){if(!on&&f?._pp){alert('Esta ficha está desativada porque o player está desativado. Reative o player no /adm (Players) para liberar as fichas.');return}if(!on){try{if(await atingiuLimite(f.slug))return alert(LIM_MSG)}catch{}}if(!confirm(on?'Desativar esta ficha? Ela sai da lista principal e vai para Fichas > Desativadas. Dá para reativar depois.':'Reativar esta ficha?'))return;
  const motivo=await motivoPedir(on?'Motivo da desativação':'Motivo da reativação','Registrado no histórico da ficha.');if(!motivo)return;
  const ant=f.d.desativada;if(on)f.d.desativada=true;else delete f.d.desativada;
  try{aplicaSalvo(await salvarFicha({slug:f.slug,nome:f.nome,foto:f.foto,banner:f.banner,thumb:f.thumb,player_id:f.player_id,d:f.d,motivo}));LST=null;render();toast(on?'Ficha desativada':'Ficha reativada')}
@@ -2919,7 +2919,7 @@ async function mysteryGift(){
 }
 let DES=false;
 const off=x=>x.desativada==='true';
-const inativa=()=>!!f?.d?.desativada;
+const inativa=()=>!!f?.d?.desativada||!!f?._pp;
 /* botões do topnav: seguem o botão ADM (ligado/desligado), não só o papel da sessão */
 const admBtn=()=>window.KPAdm?KPAdm.isAdm():tagAdm();
 const histBtn=()=>window.KPAdm?KPAdm.pode():canHist();
