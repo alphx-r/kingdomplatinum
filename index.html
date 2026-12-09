@@ -4292,6 +4292,7 @@ window.calcSituSoma = function(){
     const r = await fetch('/api/ficha-salvar?lista=1', {cache:'no-store'});
     if(!r.ok) throw new Error('HTTP ' + r.status);
     const j = await r.json();
+    await kpMarcaInativos(j);
     const lista = (Array.isArray(j) ? j : []).filter(x => x && x.slug && x.nome && !x.desativada);
     preencherFichasDL(lista);
     return _fichasLista = lista;
@@ -8320,6 +8321,7 @@ async function carregarPersonagensDeFichas(force){
       const r=await fetch('/api/ficha-salvar?lista=1',{cache:'no-store'});
       if(!r.ok) throw new Error('HTTP '+r.status);
       const l=await r.json();
+      await kpMarcaInativos(l);
       const lista=(Array.isArray(l)?l:[]).filter(e=>e&&e.slug&&e.nome);
       registrarRankingFichas(lista);
       personagens=lista.filter(e=>e.desativada!=='true').map(fichaParaPersonagem);
@@ -8613,6 +8615,7 @@ async function carregarFichasNovas(){
   _fichasNovasCarregando = true; _fichasNovasTentou = true;
   try{
     const lista = await (await fetch('/api/ficha-salvar?lista=1')).json();
+    await kpMarcaInativos(lista);
     registrarRankingFichas(lista);
     const minhas = (Array.isArray(lista)?lista:[]).filter(e=>e.slug && !e.desativada && normalizarNome(fichaDonoNome(e))===dono);
     const novas = [];
@@ -9245,6 +9248,7 @@ async function admFichasInit(force){
     const r = await fetch('/api/ficha-salvar?lista=1',{cache:'no-store',signal:ctrl.signal});
     if(!r.ok) throw new Error('HTTP '+r.status);
     const l = await r.json();
+    await kpMarcaInativos(l);
     admFichasLista = (Array.isArray(l)?l:[]).filter(e=>e && e.slug);
     try{ registrarRankingFichas(admFichasLista); }catch(e){ console.warn('[ranking fichas]', e); }
   }catch(e){
@@ -9347,7 +9351,7 @@ function renderTbodyPersonagens(){
   const linhaFicha=e=>{
     const des=e.desativada==='true', sl=_fcEsc(e.slug), dono=fichaDonoNome(e);
     const chips=[
-      des?'<span class="apl-chip">desativada</span>':'',
+      des?`<span class="apl-chip" title="${e._pp?'Desativada automaticamente porque o player está desativado':'Ficha desativada'}">desativada${e._pp?' · player desativado':''}</span>`:'',
       e.ranking>0?`<span class="apl-chip ok" title="Ranking da ficha">★ Rank ${_fcEsc(e.ranking)}</span>`:'',
       (dono&&!nomesPl.has(nk(dono)))?`<span class="apl-chip warn" title="Este nome não está no cadastro de players">player “${_fcEsc(dono)}” não cadastrado</span>`:''
     ].join('');
@@ -9442,6 +9446,27 @@ function renderTbodyPersonagens(){
   if(!exibidos && !cardSem){ el.innerHTML='<div class="apl-empty">Nada encontrado para essa busca.</div>'; return; }
   el.innerHTML=`${filtro==='todos'?cardSem:''}${cards||'<div class="apl-empty">Nenhum player neste grupo.</div>'}`;
 }
+// Ficha de player DESATIVADO conta como desativada automaticamente (marca só na memória; nada é regravado na ficha).
+// Reativar o player devolve as fichas ao normal; fichas desativadas à mão continuam desativadas.
+window._kpInat=null;
+async function kpMarcaInativos(lista){
+  try{
+    if(!window._kpInat || Date.now()-window._kpInat.t>60000){
+      const ids=new Set(), nomes=new Set();
+      const r=await fetch(`${SUPA_URL}/rest/v1/players?select=id,nome&ativo=eq.false`,{headers:{apikey:SUPA_KEY,Authorization:'Bearer '+SUPA_KEY}});
+      if(r.ok){ const j=await r.json(); (Array.isArray(j)?j:[]).forEach(p=>{ ids.add(String(p.id)); nomes.add(normalizarNome(p.nome||'')); }); }
+      window._kpInat={t:Date.now(),ids,nomes};
+    }
+    const ids=window._kpInat.ids, nomes=window._kpInat.nomes;
+    if((ids.size||nomes.size) && Array.isArray(lista)) lista.forEach(x=>{
+      if(!x||typeof x!=='object') return;
+      const pid=x.player_id;
+      const hit=(pid!=null&&pid!==''&&String(pid)!=='admin')?ids.has(String(pid)):nomes.has(normalizarNome(x.player||''));
+      if(hit){ x.desativada='true'; x._pp=true; }
+    });
+  }catch(e){ console.warn('[player desativado → fichas]',e); }
+  return lista;
+}
 function aplSetFiltro(f){ window._aplFiltro=f; renderTbodyPersonagens(); }
 function aplSetDias(v){ window._aplDias=Number(v)||30; renderTbodyPersonagens(); }
 // Atividade = última edição da ficha OU última rolagem (histórico) nos últimos 180 dias
@@ -9517,7 +9542,7 @@ async function alternarPlayerAtivo(id,nome){
   const desat = playersInativos.has(String(id));
   const msg = desat
     ? `Reativar o player "${nome}"?\n\nEle volta a poder entrar no index e nas fichas.`
-    : `Desativar o player "${nome}"?\n\nEle não conseguirá mais entrar (index e fichas). Personagens e fichas ficam preservados e dá para reativar quando quiser.`;
+    : `Desativar o player "${nome}"?\n\nEle não conseguirá mais entrar (index e fichas) e todas as fichas dele passam a ficar desativadas. Nada é apagado: ao reativar o player, as fichas voltam ao normal.`;
   if(!confirm(msg)) return;
   const r = await dbPatch('players',`id=eq.${id}`,{ativo: desat});
   if(!r || !r.length){
@@ -9525,7 +9550,10 @@ async function alternarPlayerAtivo(id,nome){
     return;
   }
   if(desat) playersInativos.delete(String(id)); else playersInativos.add(String(id));
+  window._kpInat=null;   // refaz a marcação automática das fichas desse player
   renderTbodyPersonagens();
+  admFichasInit(true);
+  try{ await carregarPersonagensDeFichas(true); }catch(e){ console.warn(e); }
 }
 function aplToggleAll(){
   const cards=[...document.querySelectorAll('#tbody-personagens .apl-card')];
@@ -14227,6 +14255,7 @@ async function _pvBuscarLista(){
   if(_pvLista && Date.now()-_pvListaT < _PV_TTL) return _pvLista;
   const r = await fetch('/api/ficha-salvar?lista=1');
   const j = await r.json();
+  await kpMarcaInativos(j);
   _pvLista = Array.isArray(j) ? j : [];
   _pvListaT = Date.now();
   return _pvLista;
