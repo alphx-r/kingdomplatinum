@@ -20592,14 +20592,10 @@ const INDIC_LISTAS = {
         parceiroLbl:'Com quem foi a primeira interação', parceiroPh:'Player ou personagem do indicador ou do indicado'}
 };
 function _indicPool(ev, n){
-  // Aceita a pool titulada "Lista N" OU pelo nome que aparece no botão ("Indicado" / "Interação").
+  // Pega a pool de prêmios direto pelo título: "Indicado" ou "Interação".
   const limpa = function(t){ return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase(); };
-  const pools = ((ev && ev.pool_pools) || []).filter(function(p){ return p && Array.isArray(p.itens) && p.itens.length; });
-  const re = new RegExp('lista\\s*' + n + '(?!\\d)');
   const nome = limpa(INDIC_LISTAS[n].nome);
-  return pools.find(function(p){ return re.test(limpa(p.titulo)); })
-      || pools.find(function(p){ return limpa(p.titulo).startsWith(nome); })
-      || null;
+  return ((ev && ev.pool_pools) || []).find(function(p){ return p && Array.isArray(p.itens) && p.itens.length && limpa(p.titulo).startsWith(nome); }) || null;
 }
 function _indicLista(){ return (typeof personagens !== 'undefined' && Array.isArray(personagens)) ? personagens : []; }
 function _indicDono(nome){
@@ -20615,19 +20611,6 @@ function _indicResolveParceiro(txt){
   if(!lista.length) return {nome: String(txt).trim(), dono: ''};
   const p = lista.find(function(x){ return normalizarNome(x.nome) === k; }) || lista.find(function(x){ return normalizarNome(x.player||'') === k; });
   return p ? {nome: String(txt).trim(), dono: normalizarNome(p.player||'')} : null;
-}
-function _indicPreencherDatalist(){
-  const dl = document.getElementById('ev-ip-dl');
-  if(!dl) return;
-  const eu = (typeof playerLogado !== 'undefined' && playerLogado && playerLogado.nome) ? normalizarNome(playerLogado.nome) : '';
-  const nomes = new Set();
-  _indicLista().forEach(function(p){
-    if(eu && normalizarNome(p.player||'') === eu) return;   // não sugere os seus próprios
-    if(p.player) nomes.add(String(p.player).trim());
-    if(p.nome) nomes.add(String(p.nome).trim());
-  });
-  dl.innerHTML = Array.from(nomes).sort(function(a,b){ return a.localeCompare(b,'pt-BR'); })
-    .map(function(n){ return '<option value="' + n.replace(/"/g,'&quot;') + '"></option>'; }).join('');
 }
 // Já rolou esta lista? Olha o histórico inteiro do evento no banco (não só o mês) e conta por personagem OU por dono.
 // Chave do parceiro: o dono (player) quando dá para descobrir, senão o nome digitado. Player e personagem dele geram a mesma chave.
@@ -20690,19 +20673,17 @@ function _indicacaoUI(ev){
     box.id = 'evento-ip-box';
     box.className = 'ev-ip';
     box.innerHTML =
-      '<div><div class="ev-ip-lbl">Qual lista?</div><div class="ev-ip-opts">'
+      '<div><div class="ev-ip-lbl">Qual rolagem?</div><div class="ev-ip-opts">'
       + ['1','2'].map(function(n, i){
           return '<label class="ev-ip-opt"><input type="radio" name="ev-ip-lista" value="' + n + '"' + (i===0?' checked':'') + ' onchange="_indicSincUI()">'
                + '<span><b>' + INDIC_LISTAS[n].nome + '</b><small>' + INDIC_LISTAS[n].dica + '</small></span></label>';
         }).join('')
       + '</div></div>'
       + '<div class="ctrl-group"><label id="ev-ip-parc-lbl"></label>'
-      + '<input type="text" id="evento-ip-parceiro" list="ev-ip-dl" autocomplete="off"><datalist id="ev-ip-dl"></datalist></div>';
+      + '<input type="text" id="evento-ip-parceiro" autocomplete="off"></div>';
     ctr.insertAdjacentElement('afterend', box);
   }
   _indicSincUI();
-  _indicPreencherDatalist();
-  try{ carregarPersonagensDeFichas().then(_indicPreencherDatalist); }catch(_){}
 }
 async function _rolarIndicacaoImpl(){
   const ev = eventoAtual;
@@ -20712,18 +20693,15 @@ async function _rolarIndicacaoImpl(){
   if(!personagem){ alert('Selecione o personagem!'); if(persEl) persEl.focus(); return; }
   const n = _indicListaAtual(), cfg = INDIC_LISTAS[n];
   const pool = _indicPool(ev, n);
-  if(!pool){ alert('A lista "' + cfg.nome + '" ainda não foi cadastrada neste evento. Avise um moderador.'); return; }
 
   const teste = personagem === 'ADM' && isAdminConectado();   // ADM testando: sem as travas do jogador
   const parcEl = document.getElementById('evento-ip-parceiro');
   const parcTxt = (parcEl && parcEl.value || '').trim();
-  let parc = null;
   if(!teste){
     if(!parcTxt){ alert('Informe: ' + cfg.parceiroLbl + '.'); if(parcEl) parcEl.focus(); return; }
-    parc = _indicResolveParceiro(parcTxt);
-    if(!parc){ alert('Não encontrei esse player ou personagem. Escolha um nome da lista de sugestões.'); if(parcEl) parcEl.focus(); return; }
     const eu = _indicDono(personagem) || ((typeof playerLogado !== 'undefined' && playerLogado && playerLogado.nome) ? normalizarNome(playerLogado.nome) : '');
-    if((parc.dono && eu && parc.dono === eu) || normalizarNome(parcTxt) === normalizarNome(personagem)){
+    const donoParc = (_indicResolveParceiro(parcTxt) || {}).dono;
+    if((donoParc && eu && donoParc === eu) || normalizarNome(parcTxt) === normalizarNome(personagem)){
       alert('O parceiro precisa ser outro player.'); return;
     }
     if(await _indicJaRolou(ev, personagem, n, parcTxt)){
@@ -20740,7 +20718,7 @@ async function _rolarIndicacaoImpl(){
   const reg = {
     resultado, item: itemObj ? itemObj.nome : null, raridade: itemObj ? itemObj.raridade : null,
     sabor: itemObj ? (itemObj.sabor || null) : null, subDe: itemObj ? (itemObj.substituidoDe || null) : null,
-    fonte: cfg.nome, indic: n, parceiro: parc ? parc.nome : (parcTxt || null)
+    fonte: cfg.nome, indic: n, parceiro: parcTxt || null
   };
   const agora = new Date();
   const entry = {
