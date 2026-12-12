@@ -7764,7 +7764,7 @@ async function init(){
 
     if(pathPage==='fichario'){ location.replace('/fichas'); return; }   // Fichário antigo foi substituído por /fichas
     const validPages = ['roller','bioma','adm','npcs','nature','ganhos','sistemas','subsistemas','batalhas','tramas','berries','provasdevalor'];
-    const pageMap = {calendario:'eventos-hub', dados:'roller', porlocal:'bioma'}; // /dados (legado) abre o Rolador no modo Dados
+    const pageMap = {calendario:'eventos-hub', dados:'roller', encontro:'roller', porlocal:'bioma'}; // /dados e /encontro abrem o Rolador no modo certo
     let hash = pageMap[pathPage] || (validPages.includes(pathPage) ? pathPage : 'roller');
 
     if(hash === 'adm'){
@@ -7787,9 +7787,9 @@ async function init(){
     await restaurarSessaoAdm().catch(()=>{});
 
     await carregarAba(hash);
-    rollerEncontroTravado = (pathPage==='dados');
+    rollerModoAtual = (pathPage==='dados') ? 'dados' : 'encontro';
     await navegarPara(hash, true);
-    rollerTravarEncontro(pathPage==='dados');
+    if(hash==='roller') rollerSetModo(rollerModoAtual, true);
 
     // Restaura último nome de personagem salvo
     const ultimoPersonagem = localStorage.getItem('ultimo_personagem') || '';
@@ -8045,7 +8045,7 @@ async function navegarPara(page, replace=false){
   // Highlight Guias dropdown btn when on a guias page
   const dropBtn = document.getElementById('nav-drop-btn');
   if(dropBtn) dropBtn.classList.toggle('active', ['sistemas','subsistemas','provasdevalor','ganhos','nature','batalhas','berries'].includes(page));
-  const path = page==='roller' ? (rollerEncontroTravado ? '/dados' : '/') : page==='eventos-hub' ? '/calendario' : page==='bioma' ? '/porlocal' : '/'+page;
+  const path = page==='roller' ? (rollerModoAtual==='dados' ? '/dados' : ((replace && location.pathname==='/') ? '/' : '/encontro')) : page==='eventos-hub' ? '/calendario' : page==='bioma' ? '/porlocal' : '/'+page;
   // Sistemas/Subsistemas: mantém o #aba da URL ao abrir direto por link / voltar do navegador
   const _sisHash = (replace && (page==='sistemas'||page==='subsistemas'||page==='provasdevalor')) ? location.hash : '';
   if(replace) history.replaceState(null,'', path + _sisHash);
@@ -8058,13 +8058,13 @@ async function navegarPara(page, replace=false){
 
 async function goTo(page,el){
   if(novatoRestrito() && !PAGINAS_NOVATO.includes(page)){ page='sistemas'; el=null; }   // player novato
-  if(page==='dados'){ page='roller'; rollerTravarEncontro(true); }
-  else rollerTravarEncontro(false);
+  const modoNav = (page==='dados' || page==='encontro') ? page : null;   // /dados e /encontro abrem o Rolador no modo certo
+  if(modoNav){ page='roller'; rollerModoAtual=modoNav; }
   if(!admLogado){
     const restaurado = await restaurarSessaoAdm().catch(()=>false);
     if(!restaurado) admLogado = null;
   }
-  carregarAba(page).then(()=>navegarPara(page));
+  carregarAba(page).then(()=>{ if(modoNav) rollerSetModo(modoNav, true); navegarPara(page); });
   // Esconde todas as páginas imediatamente para não mostrar a anterior durante o carregamento
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-link').forEach(b=>b.classList.remove('active'));
@@ -8975,8 +8975,12 @@ async function checarManutencaoAba(page){
     try{ abas = JSON.parse((r||[]).find(x=>x.chave==='manutencao_abas')?.valor || '[]'); }catch(e){ abas = []; }
     if(!Array.isArray(abas)) abas = [];
     _manutencaoAbasAtivas = abas;
-    // /dados (Rolador só no modo Dados) nunca é bloqueado pela manutenção da aba Rolador
-    if(page==='roller' && (rollerEncontroTravado || location.pathname==='/dados')) return false;
+    // /dados (Rolador no modo Dados) nunca é bloqueado pela manutenção da aba Rolador; o Encontro dessa página fica travado
+    if(page==='roller'){
+      const emManut = abas.includes('roller') && !admLogado;
+      if(rollerModoAtual==='dados'){ rollerTravarEncontro(emManut); return false; }   // /dados nunca é bloqueado; só o Encontro fica travado
+      rollerTravarEncontro(false);
+    }
     if(!abas.includes(page) || admLogado) return false;
     const msg = (r||[]).find(x=>x.chave==='manutencao_msg')?.valor || MANUTENCAO_MSG_PADRAO;
     mostrarBloqueioManutencao(page, msg);
@@ -16540,7 +16544,9 @@ async function resetarEstilo(){
 // ROLADOR — seletor Encontro / Dados
 // ══════════════════════════════════════
 // Em /dados o rolador de encontros fica travado (só o modo Dados é acessível)
+// /dados e /encontro: o modo vem da URL. O Encontro só fica travado quando a aba Rolador está em manutenção (em /dados, para quem não é ADM).
 let rollerEncontroTravado = false;
+let rollerModoAtual = 'encontro';
 function rollerTravarEncontro(on){
   rollerEncontroTravado = !!on;
   const b = document.getElementById('roller-btn-encontro');
@@ -16549,10 +16555,11 @@ function rollerTravarEncontro(on){
     b.setAttribute('aria-disabled', rollerEncontroTravado ? 'true' : 'false');
     b.title = rollerEncontroTravado ? 'Rolador de encontros indisponível nesta página' : '';
   }
-  if(rollerEncontroTravado) rollerSetModo('dados');
+  if(rollerEncontroTravado) rollerSetModo('dados', true);
 }
-function rollerSetModo(modo){
+function rollerSetModo(modo, semUrl){
   if(rollerEncontroTravado) modo = 'dados';
+  rollerModoAtual = modo==='dados' ? 'dados' : 'encontro';
   const dados = modo==='dados';
   const enc = document.getElementById('roller-modo-encontro');
   const dad = document.getElementById('roller-modo-dados');
@@ -16566,6 +16573,11 @@ function rollerSetModo(modo){
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
   if(dados){ try{ renderHistDados(); }catch(e){} }
+  // clicar na aba troca a URL: /dados ou /encontro (só na página do Rolador)
+  if(!semUrl && ['/','/encontro','/dados'].includes(location.pathname)){
+    const alvo = dados ? '/dados' : '/encontro';
+    if(location.pathname !== alvo) history.pushState(null,'',alvo);
+  }
 }
 
 // ══════════════════════════════════════
@@ -22053,8 +22065,8 @@ window.addEventListener('popstate', async ()=>{
   }
   const validPages = ['roller','bioma','adm','npcs','nature','ganhos','sistemas','subsistemas','batalhas','tramas','berries','provasdevalor'];
   const page = pathPage==='porlocal' ? 'bioma' : (validPages.includes(pathPage) ? pathPage : 'roller');
-  rollerTravarEncontro(pathPage==='dados');
-  carregarAba(page).then(()=>navegarPara(page, true));
+  rollerModoAtual = (pathPage==='dados') ? 'dados' : 'encontro';
+  carregarAba(page).then(()=>{ navegarPara(page, true); if(page==='roller') rollerSetModo(rollerModoAtual, true); });
 });
 
 // ══════════════════════════════════════
