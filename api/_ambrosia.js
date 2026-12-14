@@ -1,8 +1,9 @@
 // api/_ambrosia.js — Ambrosia Academy (aulas, avisos, matrículas e inscrições) em JSON no GitHub, no mesmo molde das fichas.
 // (arquivo com "_" não conta como função na Vercel; é chamado pelo ficha-salvar.js)
-//   GET  /api/ficha-salvar?ambrosia=1   -> { aulas, avisos, alunos }
+//   GET  /api/ficha-salvar?ambrosia=1   -> { aulas, avisos, alunos, equipe, rematricula:{inicio,fim,aberta} }
 //   GET  /api/ficha-salvar?cursos=1     -> data/ambrosia/cursos.json (leitura direta da API do GitHub, sem cache do raw)
-//   POST { action:'ambrosia_matricular', token, slug, mod, curso, fmt, duracao?, inicial? }   aluno (token da ficha; vale também após recusa ou desligamento)
+//   POST { action:'ambrosia_matricular', token, slug, mod, curso, fmt, duracao?, inicial?, rematricula? }   aluno (token da ficha; vale também após recusa ou desligamento; rematricula:true só no período)
+//   POST { action:'ambrosia_rematricula_salvar', nome, senha, inicio, fim }   ADM/MOD (datas AAAA-MM-DD; as duas vazias = sem rematrícula)
 //   POST { action:'ambrosia_inscrever',  token, slug, aula_id }                              aluno
 //   POST { action:'ambrosia_desligar',   token, slug, motivo? }                              aluno (encerra a própria matrícula: status 'desligada')
 //   POST { action:'ambrosia_cancelar',   token, slug, aula_id }                              aluno
@@ -10,8 +11,8 @@
 //   POST { action:'ambrosia_aula_apagar', nome, senha, id }               só ADM/chefe
 //   POST { action:'ambrosia_aviso_salvar', nome, senha, aviso:{id?,...} } ADM/MOD
 //   POST { action:'ambrosia_aviso_apagar', nome, senha, id }              ADM/MOD
-//   POST { action:'ambrosia_matricula_status', nome, senha, slug, status, obs? }  ADM/MOD
-//   POST { action:'ambrosia_matricula_apagar', nome, senha, slug }        só ADM/chefe
+//   POST { action:'ambrosia_matricula_status', nome, senha, slug, status, obs?, rem? }  ADM/MOD  (rem:true = age sobre o pedido de rematrícula)
+//   POST { action:'ambrosia_matricula_apagar', nome, senha, slug, rem? }  só ADM/chefe (rem:true apaga só o pedido de rematrícula)
 //   POST { action:'ambrosia_equipe_salvar', nome, senha, membro:{id?,nome,cargo,npc?} }  ADM/MOD  (npc = slug no NPCdex)
 //   POST { action:'ambrosia_equipe_mover', nome, senha, id, dir:-1|1 }    ADM/MOD
 //   POST { action:'ambrosia_equipe_importar', nome, senha, itens:[{nome,cargo,npc?}] }   ADM/MOD, só com a equipe vazia
@@ -24,11 +25,12 @@
 const { readFile, commit } = require('./_gh');
 const ST = require('./_staff');
 const SITE = 'ambrosiacademy';   // nome do site na lista kp_staff (mods[SITE])
-const P = { aulas: 'data/ambrosia/aulas.json', avisos: 'data/ambrosia/avisos.json', equipe: 'data/ambrosia/equipe.json', cursos: 'data/ambrosia/cursos.json', idx: 'data/ambrosia/index.json', aluno: s => `data/ambrosia/alunos/${s}.json` };
+const P = { aulas: 'data/ambrosia/aulas.json', avisos: 'data/ambrosia/avisos.json', equipe: 'data/ambrosia/equipe.json', cursos: 'data/ambrosia/cursos.json', idx: 'data/ambrosia/index.json', remat: 'data/ambrosia/rematricula.json', aluno: s => `data/ambrosia/alunos/${s}.json` };
 const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
 const SLUG_NPC = /^[\w-]{1,80}$/;   // slug do NPC no NPCdex
 const MODS = ['Matrícula Regular', 'Matrícula Parcial', 'Matrícula Temporária', 'Matrícula Livre', 'Matrícula em Cursos'];
 const CURSOS = ['Batalha e Estratégia', 'Ecologia dos Biomas', 'Criação e Cuidados', 'Treinamento de Campo', 'Exploração', 'Agricultura e Botânica', 'Ciências Pokémon', 'Tecnologia', 'Culinária', 'Outro (informar à secretaria)'];
+const DEPTOS = ['Ecologia e Exploração', 'Treinamento e Desenvolvimento', 'Botânica e Agricultura', 'Tecnologia e Desenvolvimento Técnico', 'Artes, Cultura e Expressão', 'A escolher'];
 const FMTS = ['Presencial', 'Remoto', 'Externo (campo)', 'Híbrido'];
 const STATUS = ['pendente', 'aprovada', 'recusada', 'desligada'];
 // Regular, Parcial e Livre: departamento fixo "Todos" (veem todas as aulas). Temporária e em Cursos: só o departamento escolhido.
@@ -48,13 +50,21 @@ const txtL = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n);
 const nid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const escolha = (v, lista, rot) => { if (!lista.includes(v)) throw erro(400, rot + ' inválido.'); return v; };
 async function lerJ(path, parent) { const t = await readFile(path, parent); if (t == null) return null; try { return JSON.parse(t); } catch { return null; } }
-const entrada = a => ({ slug: a.slug, nome: a.nome, player: a.player || '', player_id: a.player_id ?? null, matricula: a.matricula || null, inscricoes: arr(a.inscricoes).map(i => i.aula_id), atualizado_em: a.atualizado_em });
+const entrada = a => ({ slug: a.slug, nome: a.nome, player: a.player || '', player_id: a.player_id ?? null, matricula: a.matricula || null, rematricula: a.rematricula || null, inscricoes: arr(a.inscricoes).map(i => i.aula_id), atualizado_em: a.atualizado_em });
 const ordena = l => l.sort((x, y) => String(x.nome).localeCompare(String(y.nome), 'pt-BR'));
 
 async function lista(res) {
   res.setHeader('Cache-Control', 'no-store');
-  const [aulas, avisos, alunos, equipe] = await Promise.all([lerJ(P.aulas), lerJ(P.avisos), lerJ(P.idx), lerJ(P.equipe)]);
-  return res.status(200).json({ aulas: arr(aulas), avisos: arr(avisos), alunos: arr(alunos), equipe: arr(equipe) });
+  const [aulas, avisos, alunos, equipe, rematricula] = await Promise.all([lerJ(P.aulas), lerJ(P.avisos), lerJ(P.idx), lerJ(P.equipe), periodo()]);
+  return res.status(200).json({ aulas: arr(aulas), avisos: arr(avisos), alunos: arr(alunos), equipe: arr(equipe), rematricula });
+}
+
+// ---- período de rematrícula (data/ambrosia/rematricula.json), datas no horário de Brasília, fim incluso ----
+const REMAT_PADRAO = { inicio: '2026-12-15', fim: '2026-12-31' };   // vale enquanto a Administração não salvar outro
+const diaBR = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+async function periodo(parent) {
+  const j = (await lerJ(P.remat, parent)) || REMAT_PADRAO, inicio = j.inicio || '', fim = j.fim || '', hoje = diaBR(new Date());
+  return { inicio, fim, aberta: !!(inicio && fim && hoje >= inicio && hoje <= fim) };
 }
 
 // ---- cursos independentes (data/ambrosia/cursos.json) ----
@@ -97,13 +107,30 @@ async function acaoAluno(action, b, res, donoOk) {
   const f0 = await donoOk(b.token, slug);
   if (action === 'ambrosia_matricular') {
     const mod = escolha(b.mod, MODS, 'Modalidade'), fmt = escolha(b.fmt, FMTS, 'Formato');
-    const curso = MODS_TODOS.includes(mod) ? 'Todos' : escolha(b.curso, CURSOS, 'Curso');
+    // departamentos do formulário e cursos independentes cadastrados na Administração também valem
+    const extras = MODS_TODOS.includes(mod) ? [] : arr(((await lerJ(P.cursos)) || {}).cursos).map(c => txt(c && c.nome, 80)).filter(Boolean);
+    const curso = MODS_TODOS.includes(mod) ? 'Todos' : escolha(b.curso, [...CURSOS, ...DEPTOS, ...extras], 'Curso');
+    const remat = b.rematricula === true;
     const duracao = mod === 'Matrícula Temporária' ? txt(b.duracao, 60) : '', inicial = txt(b.inicial, 60);
-    const r = await mexerAluno(slug, f0, async a => {
+    const r = await mexerAluno(slug, f0, async (a, parent) => {
+      const pedido = { status: 'pendente', mod, curso, fmt, duracao, inicial, obs: '', criado: new Date().toISOString() };
+      if (remat) {
+        const p = await periodo(parent);
+        if (!p.aberta) throw erro(403, 'O período de rematrícula não está aberto.');
+        pedido.rematricula = true;
+        // quem está aprovado continua aprovado: o pedido fica à parte até a secretaria decidir
+        if (a.matricula && a.matricula.status === 'aprovada') {
+          if (a.matricula.rematricula && diaBR(new Date(a.matricula.criado)) >= p.inicio) return { mudou: false, repetida: true, status: 'aprovada' };
+          if (a.rematricula && a.rematricula.status === 'pendente') return { mudou: false, repetida: true, status: 'pendente' };
+          a.rematricula = pedido;
+          return { mudou: true, status: 'pendente' };
+        }
+      }
       // recusada ou desligada pode pedir matrícula de novo; a anterior vai para o histórico
       if (a.matricula && !['recusada', 'desligada'].includes(a.matricula.status)) return { mudou: false, repetida: true, status: a.matricula.status };
       if (a.matricula && a.matricula.status === 'desligada') a.historico = [...arr(a.historico), a.matricula];
-      a.matricula = { status: 'pendente', mod, curso, fmt, duracao, inicial, obs: '', criado: new Date().toISOString() };
+      delete a.rematricula;
+      a.matricula = pedido;
       return { mudou: true, status: 'pendente' };
     }, `ambrosia: matrícula (${slug})`);
     return res.json({ ok: true, repetida: !!r.repetida, status: r.status });
@@ -116,6 +143,7 @@ async function acaoAluno(action, b, res, donoOk) {
       const aulas = arr(await lerJ(P.aulas, parent)), agora = Date.now();
       a.inscricoes = a.inscricoes.filter(i => { const au = aulas.find(x => x && x.id === i.aula_id); return au && new Date(au.data).getTime() < agora; });
       a.matricula = { ...a.matricula, status: 'desligada', desligado: new Date().toISOString(), motivo };
+      delete a.rematricula;
       return { mudou: true };
     }, `ambrosia: desligamento (${slug})`);
     return res.json({ ok: true, status: 'desligada' });
@@ -326,8 +354,33 @@ async function acaoStaff(action, b, res) {
     return res.json({ ok: true, cursos: novos.map(x => ({ id: x.id, nome: x.nome })) });
   }
 
+  if (action === 'ambrosia_rematricula_salvar') {
+    const inicio = txt(b.inicio, 10), fim = txt(b.fim, 10);
+    const data = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(new Date(s)) && new Date(s).toISOString().slice(0, 10) === s;
+    if ((inicio || fim) && !(data(inicio) && data(fim))) throw erro(400, 'Informe a data de abertura e a de encerramento.');
+    if (inicio > fim) throw erro(400, 'O encerramento não pode ser antes da abertura.');
+    await commit(async () => [{ path: P.remat, content: JSON.stringify({ inicio, fim, por: eu.nome, atualizado_em: agora }) }], 'ambrosia: período de rematrícula');
+    return res.json({ ok: true });
+  }
+
   const slug = String(b.slug || '');
   if (!SLUG.test(slug)) throw erro(400, 'Slug inválido.');
+
+  if (action === 'ambrosia_matricula_status' && b.rem === true) {
+    const status = escolha(b.status, ['pendente', 'aprovada', 'recusada'], 'Status'), obs = txt(b.obs, 300);
+    await mexerAluno(slug, null, async a => {
+      if (!a.rematricula) throw erro(404, 'Este aluno não tem pedido de rematrícula.');
+      const novo = { ...a.rematricula, status, obs, analisadoPor: eu.nome, analisadoEm: agora };
+      if (status === 'aprovada') {   // a rematrícula vira a matrícula atual; a anterior vai para o histórico
+        const velha = a.matricula;
+        if (velha) { a.historico = [...arr(a.historico), velha]; novo.desde = velha.desde || velha.criado; }
+        a.matricula = novo;
+        delete a.rematricula;
+      } else a.rematricula = novo;
+      return { mudou: true };
+    }, `ambrosia: rematrícula ${status} (${slug})`);
+    return res.json({ ok: true });
+  }
 
   if (action === 'ambrosia_matricula_status') {
     const status = escolha(b.status, STATUS, 'Status'), obs = txt(b.obs, 300);
@@ -335,7 +388,7 @@ async function acaoStaff(action, b, res) {
       if (!a.matricula) throw erro(404, 'Este aluno não tem matrícula.');
       const { desligado, motivo, ...resto } = a.matricula;   // reativar/aprovar limpa os dados do desligamento
       a.matricula = { ...resto, status, obs, analisadoPor: eu.nome, analisadoEm: agora };
-      if (status === 'desligada') { a.matricula.desligado = desligado || agora; if (motivo) a.matricula.motivo = motivo; }
+      if (status === 'desligada') { a.matricula.desligado = desligado || agora; if (motivo) a.matricula.motivo = motivo; delete a.rematricula; }
       return { mudou: true };
     }, `ambrosia: matrícula ${status} (${slug})`);
     return res.json({ ok: true });
@@ -343,6 +396,10 @@ async function acaoStaff(action, b, res) {
 
   if (action === 'ambrosia_matricula_apagar') {
     soAdm();
+    if (b.rem === true) {   // apaga só o pedido de rematrícula, nunca o aluno
+      await mexerAluno(slug, null, async a => { if (!a.rematricula) return { mudou: false }; delete a.rematricula; return { mudou: true }; }, `ambrosia: apagar rematrícula (${slug})`);
+      return res.json({ ok: true });
+    }
     await commit(async parent => {
       const idx = arr(await lerJ(P.idx, parent)).filter(x => x && x.slug !== slug);
       return [{ path: P.aluno(slug), content: null }, { path: P.idx, content: JSON.stringify(idx) }];
