@@ -19,6 +19,8 @@
 //   POST { action:'ambrosia_equipe_apagar', nome, senha, id }             só ADM/chefe
 //   POST { action:'ambrosia_equipe_perfil', nome, senha, id, cor_carimbo?, player? }   cor do carimbo "Recepcionado" (ADM, ou o membro ligado ao próprio player) e player do membro (só ADM)
 //   POST { action:'ambrosia_cursos_salvar', nome, senha, cursos:{duracao_padrao,cursos:[...]} }  ADM/MOD (remover curso: só ADM/chefe)
+// Curso adicional: quem tem uma modalidade ativa pode somar "Matrícula em Cursos" (ou o contrário). Fica em `extras`, sem mexer na matrícula
+// principal; ADM/MOD decidem com ambrosia_matricula_status/apagar + { extra: id }.
 // Cada matrícula, inscrição ou cancelamento é UM commit (como nas fichas): o arquivo do aluno e o índice são lidos de dentro
 // do commit (`parent`), então pedidos simultâneos de alunos diferentes não se atropelam.
 // Arquivos: data/ambrosia/aulas.json, avisos.json, index.json (resumo dos alunos) e alunos/<slug>.json.
@@ -43,6 +45,16 @@ function deptoDe(m) {
   return m && MODS_DEPTO.includes(m.mod) && c && !/^outro\b/i.test(c) ? c : null;
 }
 
+const EM_CURSOS = 'Matrícula em Cursos';
+const ativa = m => !!m && ['pendente', 'aprovada'].includes(m.status);
+// `novo` (aprovado) vira a matrícula principal; um curso que estava como principal continua valendo como adicional
+function promover(a, novo) {
+  const velha = a.matricula;
+  if (velha && velha.mod === EM_CURSOS && novo.mod !== EM_CURSOS && ativa(velha)) a.extras = [...arr(a.extras), { ...velha, id: nid('x') }];
+  else if (velha) { a.historico = [...arr(a.historico), velha]; novo.desde = velha.desde || velha.criado; }
+  a.matricula = novo;
+}
+
 const erro = (status, msg) => Object.assign(new Error(msg), { status });
 const arr = x => Array.isArray(x) ? x : [];
 const txt = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -50,7 +62,7 @@ const txtL = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n);
 const nid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const escolha = (v, lista, rot) => { if (!lista.includes(v)) throw erro(400, rot + ' inválido.'); return v; };
 async function lerJ(path, parent) { const t = await readFile(path, parent); if (t == null) return null; try { return JSON.parse(t); } catch { return null; } }
-const entrada = a => ({ slug: a.slug, nome: a.nome, player: a.player || '', player_id: a.player_id ?? null, matricula: a.matricula || null, rematricula: a.rematricula || null, inscricoes: arr(a.inscricoes).map(i => i.aula_id), atualizado_em: a.atualizado_em });
+const entrada = a => ({ slug: a.slug, nome: a.nome, player: a.player || '', player_id: a.player_id ?? null, matricula: a.matricula || null, rematricula: a.rematricula || null, extras: arr(a.extras), inscricoes: arr(a.inscricoes).map(i => i.aula_id), atualizado_em: a.atualizado_em });
 const ordena = l => l.sort((x, y) => String(x.nome).localeCompare(String(y.nome), 'pt-BR'));
 
 async function lista(res) {
@@ -114,6 +126,15 @@ async function acaoAluno(action, b, res, donoOk) {
     const duracao = mod === 'Matrícula Temporária' ? txt(b.duracao, 60) : '', inicial = txt(b.inicial, 60);
     const r = await mexerAluno(slug, f0, async (a, parent) => {
       const pedido = { status: 'pendente', mod, curso, fmt, duracao, inicial, obs: '', criado: new Date().toISOString() };
+      // curso além da modalidade normal (ou modalidade normal para quem só tem curso): não substitui nada
+      const m = a.matricula;
+      if (ativa(m) && ((mod === EM_CURSOS && (m.mod !== EM_CURSOS || nrm(m.curso) !== nrm(curso))) || (mod !== EM_CURSOS && m.mod === EM_CURSOS && !remat))) {
+        const igual = x => mod === EM_CURSOS ? x.mod === mod && nrm(x.curso) === nrm(curso) : x.mod !== EM_CURSOS;
+        const ja = arr(a.extras).find(x => igual(x) && ativa(x));
+        if (ja) return { mudou: false, repetida: true, status: ja.status };
+        a.extras = [...arr(a.extras).filter(x => !igual(x)), { id: nid('x'), ...pedido }];
+        return { mudou: true, status: 'pendente' };
+      }
       if (remat) {
         const p = await periodo(parent);
         if (!p.aberta) throw erro(403, 'O período de rematrícula não está aberto.');
@@ -130,6 +151,7 @@ async function acaoAluno(action, b, res, donoOk) {
       if (a.matricula && !['recusada', 'desligada'].includes(a.matricula.status)) return { mudou: false, repetida: true, status: a.matricula.status };
       if (a.matricula && a.matricula.status === 'desligada') a.historico = [...arr(a.historico), a.matricula];
       delete a.rematricula;
+      delete a.extras;
       a.matricula = pedido;
       return { mudou: true, status: 'pendente' };
     }, `ambrosia: matrícula (${slug})`);
@@ -144,6 +166,7 @@ async function acaoAluno(action, b, res, donoOk) {
       a.inscricoes = a.inscricoes.filter(i => { const au = aulas.find(x => x && x.id === i.aula_id); return au && new Date(au.data).getTime() < agora; });
       a.matricula = { ...a.matricula, status: 'desligada', desligado: new Date().toISOString(), motivo };
       delete a.rematricula;
+      delete a.extras;
       return { mudou: true };
     }, `ambrosia: desligamento (${slug})`);
     return res.json({ ok: true, status: 'desligada' });
@@ -156,7 +179,8 @@ async function acaoAluno(action, b, res, donoOk) {
       const aula = arr(await lerJ(P.aulas, parent)).find(x => x && x.id === id);
       if (!aula || !aula.pub) throw erro(404, 'Aula não encontrada.');
       const depto = deptoDe(a.matricula);
-      if (depto && nrm(aula.curso) !== nrm(depto)) throw erro(403, 'Esta aula não é do seu departamento (' + depto + ').');
+      const extra = arr(a.extras).some(x => x.status === 'aprovada' && nrm(x.curso) === nrm(aula.curso));
+      if (depto && !extra && nrm(aula.curso) !== nrm(depto)) throw erro(403, 'Esta aula não é do seu departamento (' + depto + ').');
       if (a.inscricoes.some(i => i.aula_id === id)) return { mudou: false, repetida: true };
       if (aula.vagas > 0) {
         const n = arr(await lerJ(P.idx, parent)).filter(x => x && x.slug !== slug && arr(x.inscricoes).includes(id)).length;
@@ -366,15 +390,29 @@ async function acaoStaff(action, b, res) {
   const slug = String(b.slug || '');
   if (!SLUG.test(slug)) throw erro(400, 'Slug inválido.');
 
+  if (action === 'ambrosia_matricula_status' && b.extra) {
+    const status = escolha(b.status, ['pendente', 'aprovada', 'recusada'], 'Status'), obs = txt(b.obs, 300), id = txt(b.extra, 40);
+    await mexerAluno(slug, null, async a => {
+      const i = arr(a.extras).findIndex(x => x.id === id);
+      if (i < 0) throw erro(404, 'Pedido não encontrado.');
+      const novo = { ...a.extras[i], status, obs, analisadoPor: eu.nome, analisadoEm: agora };
+      if (status === 'aprovada' && novo.mod !== EM_CURSOS) {   // modalidade normal de quem só tinha curso
+        a.extras.splice(i, 1);
+        delete novo.id;
+        promover(a, novo);
+      } else a.extras[i] = novo;
+      return { mudou: true };
+    }, `ambrosia: curso adicional ${status} (${slug})`);
+    return res.json({ ok: true });
+  }
+
   if (action === 'ambrosia_matricula_status' && b.rem === true) {
     const status = escolha(b.status, ['pendente', 'aprovada', 'recusada'], 'Status'), obs = txt(b.obs, 300);
     await mexerAluno(slug, null, async a => {
       if (!a.rematricula) throw erro(404, 'Este aluno não tem pedido de rematrícula.');
       const novo = { ...a.rematricula, status, obs, analisadoPor: eu.nome, analisadoEm: agora };
       if (status === 'aprovada') {   // a rematrícula vira a matrícula atual; a anterior vai para o histórico
-        const velha = a.matricula;
-        if (velha) { a.historico = [...arr(a.historico), velha]; novo.desde = velha.desde || velha.criado; }
-        a.matricula = novo;
+        promover(a, novo);
         delete a.rematricula;
       } else a.rematricula = novo;
       return { mudou: true };
@@ -388,7 +426,7 @@ async function acaoStaff(action, b, res) {
       if (!a.matricula) throw erro(404, 'Este aluno não tem matrícula.');
       const { desligado, motivo, ...resto } = a.matricula;   // reativar/aprovar limpa os dados do desligamento
       a.matricula = { ...resto, status, obs, analisadoPor: eu.nome, analisadoEm: agora };
-      if (status === 'desligada') { a.matricula.desligado = desligado || agora; if (motivo) a.matricula.motivo = motivo; delete a.rematricula; }
+      if (status === 'desligada') { a.matricula.desligado = desligado || agora; if (motivo) a.matricula.motivo = motivo; delete a.rematricula; delete a.extras; }
       return { mudou: true };
     }, `ambrosia: matrícula ${status} (${slug})`);
     return res.json({ ok: true });
@@ -396,6 +434,11 @@ async function acaoStaff(action, b, res) {
 
   if (action === 'ambrosia_matricula_apagar') {
     soAdm();
+    if (b.extra) {   // apaga só o curso adicional
+      const id = txt(b.extra, 40);
+      await mexerAluno(slug, null, async a => { const n = arr(a.extras).length; a.extras = arr(a.extras).filter(x => x.id !== id); return { mudou: a.extras.length !== n }; }, `ambrosia: apagar curso adicional (${slug})`);
+      return res.json({ ok: true });
+    }
     if (b.rem === true) {   // apaga só o pedido de rematrícula, nunca o aluno
       await mexerAluno(slug, null, async a => { if (!a.rematricula) return { mudou: false }; delete a.rematricula; return { mudou: true }; }, `ambrosia: apagar rematrícula (${slug})`);
       return res.json({ ok: true });
