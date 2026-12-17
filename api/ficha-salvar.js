@@ -14,6 +14,7 @@ const NP = require('./_npcs');       // NPCs do npcdex em JSON (data/npcs/...)
 const AM = require('./_ambrosia');   // Ambrosia Academy: aulas, avisos, matrículas e inscrições em JSON (data/ambrosia/...)
 const GA = require('./_galeria');    // Galeria da escola (Ambrosia): imagens + galeria.json em data/ambrosia/
 const BR = require('./_berries');    // berries do RPG em JSON (data/berries.json)
+const BK = require('./_bank');       // Chrysos Bank e Banco de Nendo em JSON (data/bank/<banco>/<id>.json)
 const PV = require('./_provas');     // Provas de Valor (página editável) em JSON (data/provasdevalor.json)
 // Uma função só (plano Hobby da Vercel: máx. 12 funções):
 //   GET  /api/ficha-salvar?lista=1      -> data/index.json
@@ -360,6 +361,40 @@ async function donoOk(token, slug) {
   return { ...f0, d };
 }
 
+// BANCOS (Chrysos / Nendo): o token confere que o player é dono da ficha; o banco usa o slug como id da conta.
+// d.dinheiro da ficha passa a ser o TOTAL dos dois bancos: depois de cada operação o servidor regrava esse total.
+async function espelharDinheiro(slug, total) {
+  const caminho = `data/fichas/${slug}.json`;
+  await commit(async parent => {
+    const t = await readFile(caminho, parent);
+    if (t == null) return [];
+    const f = JSON.parse(t), atual = f.d && f.d.dinheiro;
+    if (parseInt(String(atual ?? '').replace(/\D/g, ''), 10) === total) return [];
+    f.d = f.d || {}; f.d.dinheiro = typeof atual === 'string' ? String(total) : total;
+    f.atualizado_em = new Date().toISOString();
+    return [{ path: caminho, content: JSON.stringify(f) }];
+  }, `banco: total na ficha (${slug})`);
+}
+async function bancoAcao(action, b, token, slug, res) {
+  const banco = String(b.banco || 'chrysos');
+  const f = await donoOk(token, slug), d = f.d || {};
+  const perfil = BK.perfilDe(banco, { slug, nome: f.nome, classe: d.classe });
+  const total = Number(String(d.dinheiro ?? '').replace(/\D/g, '')) || 0;
+  let pessoas = [];
+  if (action === 'banco_achar' || action === 'banco_transferir') {   // só quem já abriu conta nesse banco
+    const com = new Set(await BK.contas(banco));
+    pessoas = parseIdx(await readFile('data/index.json'))
+      .filter(e => e && e.slug && e.slug !== slug && e.desativada !== 'true' && com.has(e.slug))
+      .map(e => ({ id: e.slug, ...BK.perfilDe(banco, e) }));
+  }
+  const out = await BK.banco(action, banco, slug, b, { perfil, pessoas, total });
+  for (const e of out.espelhos || []) {
+    try { await espelharDinheiro(e.id, e.total); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); }
+  }
+  delete out.espelhos;
+  return res.json({ ok: true, ...out });
+}
+
 module.exports = async (req, res) => {
   if (req.method === 'GET') {
     try {
@@ -413,6 +448,8 @@ module.exports = async (req, res) => {
     if (/^torneio_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
     if (!token || typeof token !== 'string') return res.status(401).json({ error: 'Sessão ausente.' });
     if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(slug || '')) return res.status(400).json({ error: 'Slug inválido.' });
+
+    if (/^banco_/.test(action)) return await bancoAcao(action, b, token, slug, res);   // Chrysos Bank / Banco de Nendo (token da ficha)
 
     if (action === 'motivo') {   // anexa o motivo às entradas do histórico da edição `sessao`
       const sessao = limpaSessao(b.sessao), motivo = limpaMotivo(b.motivo);
