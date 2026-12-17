@@ -6,10 +6,10 @@
 const { randomInt, randomBytes, createHash, createCipheriv, createDecipheriv, timingSafeEqual } = require('node:crypto');
 const REPO = process.env.BANK_REPO || 'alphx-r/kpfichas_db';
 
-// Regras de cada banco. O Banco de Nendo está só em RASCUNHO (ativo:false): ver docs/banco-nendo-escopo.md
+// Regras de cada banco. Escopo do Nendo: docs/banco-nendo-escopo.md
 const BANCOS = {
-  chrysos: { nome: 'Chrysos Bank', sufixo: 'CHRYSOS', ativo: true, cartoes: true, juros: { 3: .03, 6: .05, 12: .08 }, limite: 20000, multa: .10 },
-  nendo: { nome: 'Banco de Nendo', sufixo: 'NENDO', ativo: false, cartoes: false, juros: { 6: .04, 12: .07, 24: .12 }, limite: 50000, multa: .05 },
+  chrysos: { nome: 'Chrysos Bank', sufixo: 'CHRYSOS', ativo: true, cartoes: true, juros: { 3: .03, 6: .05, 12: .08 }, limite: 10000, multa: .10 },
+  nendo: { nome: 'Banco de Nendo', sufixo: 'NENDO', ativo: true, cartoes: false, juros: { 3: .04, 6: .06, 12: .09 }, limite: 12000, multa: .05 },
 };
 const bancoOk = b => Object.hasOwn(BANCOS, b);
 const outroDe = b => Object.keys(BANCOS).find(x => x !== b);
@@ -285,7 +285,7 @@ async function transferir(b, de, p, valor, msg, devolve) {
     }
     if (valor > c.saldo) throw new Error('Saldo insuficiente');
     if (orig) orig.devolvido = true;
-    lancar(c, nomeDest, 'Transferência enviada' + extra, -valor);
+    lancar(c, nomeDest, 'Transferência enviada' + extra, -valor).para = p.id;
     return c;
   });
   try {
@@ -348,10 +348,12 @@ function achar(pessoas, eu, q) {
     (k && limpo(p.chave).replace(/-/g, '') === k))) || null;
 }
 
-// Chave Óbolo: 15 caracteres, OB-CH-XXXX-XXXX (CH = Chrysos, NE = Nendo), sempre a mesma para a mesma ficha
+// Chave Óbolo: 15 caracteres, XXXX-OB-CH-XXXX (CH = Chrysos, NE = Nendo), sempre a mesma para a mesma ficha
 const ALF_OBOLO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const chaveObolo = (b, slug) => `OB-${BANCOS[b].sufixo.slice(0, 2)}-` +
-  [...sha(`obolo:${b}:${slug}`).subarray(0, 8)].map(x => ALF_OBOLO[x % ALF_OBOLO.length]).join('').replace(/^(.{4})/, '$1-');
+const chaveObolo = (b, slug) => {
+  const x = [...sha(`obolo:${b}:${slug}`).subarray(0, 8)].map(n => ALF_OBOLO[n % ALF_OBOLO.length]).join('');
+  return `${x.slice(0, 4)}-OB-${BANCOS[b].sufixo.slice(0, 2)}-${x.slice(4)}`;
+};
 
 // dados de exibição do personagem, derivados do slug (a ficha não guarda @usuário nem chave)
 function perfilDe(b, { slug, nome, classe }) {
