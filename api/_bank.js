@@ -1,9 +1,9 @@
 // api/_bank.js — bancos do RPG: Chrysos Bank (moderno) e Banco de Nendo (antiquado).
 // Um JSON por personagem e por banco: data/bank/<banco>/<id>.json (GitHub). O arquivo nasce quando o player
 // responde onde está o dinheiro dele (primeiro acesso). Cron da Vercel, sem banco de dados.
-// Variáveis na Vercel: GITHUB_TOKEN, CRON_SECRET e, se o repo for outro, BANK_REPO
+// Variáveis na Vercel: GITHUB_TOKEN, CRON_SECRET, BANCO_ADM_KEY (chave do painel banco.html) e, se o repo for outro, BANK_REPO
 // CommonJS, como o resto de api/ (ficha-salvar.js usa require).
-const { randomInt, randomBytes, createHash } = require('node:crypto');
+const { randomInt, randomBytes, createHash, createCipheriv, createDecipheriv, timingSafeEqual } = require('node:crypto');
 const REPO = process.env.BANK_REPO || 'alphx-r/kpfichas_db';
 
 // Regras de cada banco. O Banco de Nendo está só em RASCUNHO (ativo:false): ver docs/banco-nendo-escopo.md
@@ -75,11 +75,16 @@ function lancar(c, t, i, v, estorno) {
     if (v > 0) { e.ent += v; x.e += v; } else { e.sai -= v; x.s -= v; }
     Object.keys(e.mensal).sort().slice(0, -12).forEach(k => delete e.mensal[k]); // guarda só 12 meses
   }
-  c.movs.unshift({ t, i, v, data: hoje() });
+  const m = { id: novoId(), t, i, v, data: hoje() };
+  c.movs.unshift(m);
   c.movs.length = Math.min(c.movs.length, 50); // mantém o arquivo pequeno
+  return m;
 }
+const novoId = () => randomBytes(6).toString('hex');
+const DEVOLUCAO = 'Devolução de Óbolo';
 const base = e => Math.min(e.parcela, e.resta);
-const cobranca = (e, multa) => base(e) + (e.multadas > 0 ? Math.ceil(base(e) * multa) : 0);
+// a multa vale a do contrato (e.multa); empréstimos antigos usam a padrão do banco
+const cobranca = (e, multa) => base(e) + (e.multadas > 0 ? Math.ceil(base(e) * (e.multa ?? multa)) : 0);
 function pagarParcela(c, info) {
   const e = c.emp, b = base(e), p = cobranca(e, BANCOS[c.banco].multa);
   lancar(c, 'Empréstimo', info + (p > b ? ' · com multa' : ''), -p);
@@ -192,6 +197,7 @@ async function estado(b, id, perfil) {
   return alterar(b, id, 'bank: conta', c => {
     if (perfil.nome) c.nome = perfil.nome;
     processar(c);
+    c.movs.forEach(m => { m.id ||= novoId(); }); // movimentações antigas ganham id (usado na devolução)
     return c;
   });
 }
@@ -212,18 +218,43 @@ async function tornarPrincipal(b, id) {
   return conta;
 }
 
-const pedirEmprestimo = (b, id, valor, n, dia) => alterar(b, id, 'bank: empréstimo', c => {
-  const { juros, limite } = BANCOS[b];
+// ---- juros e limites editáveis pelo painel: data/config/banco-<banco>.json (em %; sem o arquivo valem os de BANCOS) ----
+const urlRegras = b => `https://api.github.com/repos/${REPO}/contents/data/config/banco-${b}.json`;
+const cab = () => ({ Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json' });
+const padrao = b => ({ limite: BANCOS[b].limite, multa: +(BANCOS[b].multa * 100).toFixed(2),
+  juros: Object.fromEntries(Object.entries(BANCOS[b].juros).map(([n, j]) => [n, +(j * 100).toFixed(2)])) });
+async function lerRegras(b) {
+  const r = await fetch(urlRegras(b), { cache: 'no-store', headers: cab() });
+  if (r.status === 404) return { sha: undefined, regras: padrao(b) };
+  if (!r.ok) throw new Error(`Leitura das regras: ${r.status}`);
+  const arq = await r.json();
+  return { sha: arq.sha, regras: JSON.parse(Buffer.from(arq.content, 'base64').toString('utf8')) };
+}
+async function gravarRegras(b, cfg) {
+  const pct = x => typeof x === 'number' && x >= 0 && x <= 100;
+  if (!cfg || !Number.isSafeInteger(cfg.limite) || cfg.limite < 1 || !pct(cfg.multa) ||
+      !Object.keys(BANCOS[b].juros).every(n => pct(cfg.juros?.[n]))) throw new Error('Regras inválidas (juros e multa de 0 a 100%)');
+  const regras = { limite: cfg.limite, multa: cfg.multa, juros: Object.fromEntries(Object.keys(BANCOS[b].juros).map(n => [n, cfg.juros[n]])) };
+  const { sha } = await lerRegras(b);
+  const w = await fetch(urlRegras(b), { method: 'PUT', headers: cab(), body: JSON.stringify({ message: `bank: regras (${b})`, sha,
+    content: Buffer.from(JSON.stringify(regras, null, 1)).toString('base64') }) });
+  if (!w.ok) throw new Error(`Gravação das regras: ${w.status}`);
+}
+
+const pedirEmprestimo = async (b, id, valor, n, dia) => {
+  const { regras } = await lerRegras(b), { juros, limite } = regras;
+  return alterar(b, id, 'bank: empréstimo', c => {
   if (!Object.hasOwn(juros, n) || !Number.isInteger(valor) || valor < 1 || valor > limite ||
       !Number.isInteger(dia) || dia < 1 || dia > 31) throw new Error('Pedido inválido');
   if (c.emp) throw new Error('Já existe um empréstimo ativo');
-  const total = Math.round(valor * (1 + juros[n] * n));
+  const total = Math.round(valor * (1 + juros[n] / 100 * n));
   const [a, m] = hoje().split('-').map(Number); // m (1–12) = índice do mês seguinte
-  c.emp = { total, resta: total, parcela: Math.ceil(total / n), dia, ano: a, mes: m, multadas: 0 };
+  c.emp = { total, resta: total, parcela: Math.ceil(total / n), dia, ano: a, mes: m, multadas: 0, multa: regras.multa / 100 };
   lancar(c, 'Empréstimo', 'Crédito recebido', valor);
   c.est.tomado = (c.est.tomado || 0) + valor;
-  return c;
-});
+    return c;
+  });
+};
 
 const pagar = (b, id) => alterar(b, id, 'bank: parcela', c => {
   if (!c.emp) throw new Error('Sem empréstimo ativo');
@@ -235,20 +266,40 @@ const pagar = (b, id) => alterar(b, id, 'bank: parcela', c => {
 // Transferência mexe em dois arquivos: debita quem envia, credita quem recebe e,
 // se o crédito falhar, devolve o valor (estorno) para ninguém perder dinheiro.
 // Quem recebe precisa já ter conta neste banco.
-async function transferir(b, de, p, valor, msg) {
+async function transferir(b, de, p, valor, msg, devolve) {
   if (de === p.id || !idOk(p.id) || !Number.isInteger(valor) || valor < 1) throw new Error('Transferência inválida');
+  if (devolve) msg = DEVOLUCAO;
+  else if (String(msg || '').trim() === DEVOLUCAO) throw new Error('Use o botão "Devolver Óbolo" para devolver');
   const extra = msg ? ' · ' + String(msg).slice(0, 120) : '';
   if (!await lerConta(b, p.id)) throw new Error(`${p.nome} ainda não abriu conta no ${BANCOS[b].nome}`);
   const nomeDest = p.nome;
   const a = await alterar(b, de, 'bank: transferência', c => {
+    // devolução: a marca no lançamento original e o débito são gravados juntos, então só vale uma vez
+    let orig = null;
+    if (devolve) {
+      orig = c.movs.find(m => m.id && m.id === devolve);
+      if (!orig || orig.v <= 0 || !/^Transferência recebida/.test(orig.i)) throw new Error('Esse Óbolo não pode ser devolvido');
+      if (orig.dev || orig.i.includes(DEVOLUCAO)) throw new Error('Um Óbolo devolvido não pode ser devolvido de novo');
+      if (orig.devolvido) throw new Error('Esse Óbolo já foi devolvido');
+      if (orig.v !== valor || (orig.de ? orig.de !== p.id : orig.t !== nomeDest)) throw new Error('A devolução não confere com o Óbolo recebido');
+    }
     if (valor > c.saldo) throw new Error('Saldo insuficiente');
+    if (orig) orig.devolvido = true;
     lancar(c, nomeDest, 'Transferência enviada' + extra, -valor);
     return c;
   });
   try {
-    await alterar(b, p.id, 'bank: transferência', c => { lancar(c, a.nome, 'Transferência recebida' + extra, valor); });
+    await alterar(b, p.id, 'bank: transferência', c => {
+      const m = lancar(c, a.nome, 'Transferência recebida' + extra, valor);
+      m.de = de;
+      if (devolve) m.dev = true;
+    });
   } catch (e) {
-    await alterar(b, de, 'bank: estorno', c => { lancar(c, nomeDest, 'Estorno' + extra, valor, true); }).catch(() => {});
+    await alterar(b, de, 'bank: estorno', c => {
+      const orig = devolve && c.movs.find(m => m.id === devolve);
+      if (orig) delete orig.devolvido;
+      lancar(c, nomeDest, 'Estorno' + extra, valor, true);
+    }).catch(() => {});
     throw new Error('Não foi possível concluir a transferência. O valor foi devolvido.');
   }
   return a;
@@ -297,16 +348,142 @@ function achar(pessoas, eu, q) {
     (k && limpo(p.chave).replace(/-/g, '') === k))) || null;
 }
 
+// Chave Óbolo: 15 caracteres, OB-CH-XXXX-XXXX (CH = Chrysos, NE = Nendo), sempre a mesma para a mesma ficha
+const ALF_OBOLO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const chaveObolo = (b, slug) => `OB-${BANCOS[b].sufixo.slice(0, 2)}-` +
+  [...sha(`obolo:${b}:${slug}`).subarray(0, 8)].map(x => ALF_OBOLO[x % ALF_OBOLO.length]).join('').replace(/^(.{4})/, '$1-');
+
 // dados de exibição do personagem, derivados do slug (a ficha não guarda @usuário nem chave)
 function perfilDe(b, { slug, nome, classe }) {
   const conta = String(parseInt(createHash('sha1').update(String(slug)).digest('hex').slice(0, 6), 16) % 9000 + 1000);
   return { nome: nome || slug, classe: classe || 'Treinador', usuario: '@' + slug, email: '', conta, nivel: '', desde: '',
-    chave: `${String(slug).toUpperCase().replace(/[^A-Z0-9]/g, '')}-${BANCOS[b].sufixo}-${conta}` };
+    chave: chaveObolo(b, slug) };
+}
+
+// ---- chaves de premiação: data/premios/<banco>.json ----
+// A chave não fica em texto no repositório: guardamos o hash (para resgatar) e uma cópia cifrada (para o painel listar).
+// Sem a BANCO_ADM_KEY ninguém lê as chaves pelo GitHub. Se trocar essa variável, as chaves antigas continuam
+// resgatáveis, mas o painel não consegue mais mostrá-las.
+const CHAVE_RE = /^PREMIO(-[A-HJKMNP-Z2-9]{10}){5}$/; // 50 caracteres aleatórios
+const sha = t => createHash('sha256').update(String(t)).digest();
+const admKey = () => {
+  const k = process.env.BANCO_ADM_KEY || '';
+  if (k.length < 16) throw new Error('Configure BANCO_ADM_KEY (16+ caracteres) na Vercel');
+  return k;
+};
+const cofre = () => sha('premios:' + admKey());
+function cifrar(t) {
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', cofre(), iv);
+  const d = Buffer.concat([c.update(t, 'utf8'), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), d]).toString('base64');
+}
+function decifrar(x) {
+  try {
+    const b = Buffer.from(x, 'base64'), c = createDecipheriv('aes-256-gcm', cofre(), b.subarray(0, 12));
+    c.setAuthTag(b.subarray(12, 28));
+    return Buffer.concat([c.update(b.subarray(28)), c.final()]).toString('utf8');
+  } catch { return null; }
+}
+const urlPremios = b => `https://api.github.com/repos/${REPO}/contents/data/premios/${b}.json`;
+const ghPremios = (b, opts = {}) => fetch(urlPremios(b), { cache: 'no-store', ...opts, headers: {
+  Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github.raw+json' } });
+async function lerPremios(b) {
+  // metadados (sha) + conteúdo bruto: o arquivo pode passar de 1 MB
+  const meta = await fetch(urlPremios(b), { cache: 'no-store', headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github.object+json' } });
+  if (meta.status === 404) return { sha: undefined, lista: [] };
+  if (!meta.ok) throw new Error(`Leitura das chaves: ${meta.status}`);
+  const { sha: versao } = await meta.json();
+  const r = await ghPremios(b);
+  if (!r.ok) throw new Error(`Leitura das chaves: ${r.status}`);
+  return { sha: versao, lista: JSON.parse(await r.text()) };
+}
+async function alterarPremios(b, fn) {
+  for (let t = 0; t < 4; t++) {
+    const { sha: versao, lista } = await lerPremios(b);
+    const { nova, saida } = fn(lista);
+    const w = await ghPremios(b, { method: 'PUT', body: JSON.stringify({ message: `bank: chaves de premiação (${b})`, sha: versao,
+      content: Buffer.from(JSON.stringify(nova, null, 1)).toString('base64') }) });
+    if (w.ok) return saida;
+    if (w.status !== 409 && w.status !== 422) throw new Error(`Gravação das chaves: ${w.status}`);
+  }
+  throw new Error('Banco ocupado, tente de novo');
+}
+const idChave = k => sha(k).toString('hex');
+
+async function resgatar(b, id, chave) {
+  const k = String(chave || '').trim().toUpperCase();
+  if (!CHAVE_RE.test(k)) throw new Error('Chave inválida');
+  if (!await lerConta(b, id)) throw new Error('Abra sua conta antes de resgatar');
+  const h = idChave(k), dia = hoje();
+  const valor = await alterarPremios(b, lista => {
+    const p = lista.find(x => x.id === h);
+    if (!p || p.revogada) throw new Error('Chave inválida');
+    // a validade é a data real escolhida no painel; hoje() está 10 anos à frente
+    if (p.expira && p.expira < (Number(dia.slice(0, 4)) - 10) + dia.slice(4)) throw new Error('Chave expirada');
+    if ((p.por || []).includes(id)) throw new Error('Você já resgatou essa chave');
+    if ((p.por || []).length >= p.max_usos) throw new Error('Essa chave já foi resgatada');
+    p.por = [...(p.por || []), id];
+    return { nova: lista, saida: p.valor };
+  });
+  let conta;
+  try {
+    conta = await alterar(b, id, 'bank: premiação', c => { lancar(c, 'Premiação', 'Prêmio recebido', valor); return c; });
+  } catch (e) {
+    await alterarPremios(b, lista => {
+      const p = lista.find(x => x.id === h);
+      if (p) p.por = p.por.filter(x => x !== id);
+      return { nova: lista };
+    }).catch(() => {});
+    throw e;
+  }
+  return { conta, valor };
+}
+
+// ações do painel banco.html (não usam sessão de ficha: valem só com a BANCO_ADM_KEY)
+async function admin(acao, body = {}, res) {
+  try {
+    if (!timingSafeEqual(sha(body.admin || ''), sha(admKey()))) return res.status(403).json({ error: 'Chave de administrador incorreta.' });
+    const b = String(body.banco || '');
+    if (!bancoOk(b)) throw new Error('Banco desconhecido');
+    const chave = String(body.chave || '').toUpperCase();
+    switch (acao) {
+      case 'banco_admin_config_get': return res.json({ ok: true, config: (await lerRegras(b)).regras });
+      case 'banco_admin_config_set': await gravarRegras(b, body.config); return res.json({ ok: true });
+      case 'banco_admin_premios': {
+        const { lista } = await lerPremios(b);
+        return res.json({ ok: true, premios: lista.map(({ id, cifra, por, ...p }) => ({ ...p, usos: (por || []).length,
+          chave: decifrar(cifra) || `(ilegível) ${id.slice(0, 8)}` })) });
+      }
+      case 'banco_admin_premio_criar': {
+        const novas = body.premios;
+        if (!Array.isArray(novas) || !novas.length || novas.length > 100) throw new Error('Crie de 1 a 100 chaves por vez');
+        const prontas = novas.map(p => {
+          if (!CHAVE_RE.test(p.chave) || !Number.isSafeInteger(p.valor) || p.valor < 1 ||
+              !Number.isSafeInteger(p.max_usos) || p.max_usos < 1 || !/^(\d{4}-\d{2}-\d{2})?$/.test(p.expira || '')) throw new Error('Chave ou valor inválido');
+          return { id: idChave(p.chave), cifra: cifrar(p.chave), valor: p.valor, max_usos: p.max_usos, expira: p.expira || '',
+            nota: String(p.nota || '').slice(0, 80), revogada: false, criada: new Date().toISOString(), por: [] };
+        });
+        await alterarPremios(b, lista => ({ nova: [...prontas, ...lista.filter(x => !prontas.some(n => n.id === x.id))] }));
+        return res.json({ ok: true });
+      }
+      case 'banco_admin_premio_revogar':
+      case 'banco_admin_premio_excluir':
+        await alterarPremios(b, lista => {
+          const p = lista.find(x => x.id === idChave(chave));
+          if (!p) throw new Error('Chave não encontrada');
+          if (acao.endsWith('excluir')) return { nova: lista.filter(x => x !== p) };
+          p.revogada = body.revogada === true;
+          return { nova: lista };
+        });
+        return res.json({ ok: true });
+      default: throw new Error('Ação desconhecida');
+    }
+  } catch (e) { return res.status(400).json({ error: e.message }); }
 }
 
 // ---- ponto único de entrada, para o api/ficha-salvar.js ----
 // acao: 'banco_estado' | 'banco_abrir' | 'banco_principal' | 'banco_achar' | 'banco_transferir' | 'banco_emprestimo' |
-//       'banco_pagar' | 'banco_cartao_criar' | 'banco_cartao_editar' | 'banco_cartao_excluir'
+//       'banco_pagar' | 'banco_resgatar' | 'banco_cartao_criar' | 'banco_cartao_editar' | 'banco_cartao_excluir'
 // b: 'chrysos' | 'nendo' · id: slug da ficha DONO da sessão (já validado) · body: corpo da requisição
 // ctx.perfil: perfilDe(...) · ctx.total: dinheiro total que a ficha tem hoje · ctx.pessoas: [{ id, nome, usuario, email, chave }]
 //   (só quem já tem conta neste banco)
@@ -325,6 +502,7 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
       const c = await estado(b, id, perfil);
       return c ? saida(c) : { primeiroAcesso: true, total, banco: { id: b, nome: BANCOS[b].nome, outro: BANCOS[outroDe(b)].nome }, perfil };
     }
+    case 'banco_config': return { config: (await lerRegras(b)).regras };
     case 'banco_abrir': return saida(await abrir(b, id, perfil, total, body.tudo === true, body.valor));
     case 'banco_principal': return saida(await tornarPrincipal(b, id));
     case 'banco_achar': {
@@ -334,7 +512,11 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     case 'banco_transferir': {
       const p = pessoas.find(x => x.id === body.para);
       if (!p) throw new Error('Treinador não encontrado');
-      return saida(await transferir(b, id, p, Number(body.valor), body.msg), [p.id]);
+      return saida(await transferir(b, id, p, Number(body.valor), body.msg, body.devolve ? String(body.devolve) : ''), [p.id]);
+    }
+    case 'banco_resgatar': {
+      const r = await resgatar(b, id, body.chave);
+      return { ...await saida(r.conta), premio: { valor: r.valor } };
     }
     case 'banco_emprestimo': return saida(await pedirEmprestimo(b, id, Number(body.valor), Number(body.n), Number(body.dia)));
     case 'banco_pagar': return saida(await pagar(b, id));
@@ -379,4 +561,4 @@ async function cron(req, res) {
   }
 }
 
-module.exports = { COR_MIN, banco, cron, debitar, score, perfilDe, contas, totalBancos, BANCOS };
+module.exports = { COR_MIN, admin, banco, cron, debitar, score, perfilDe, contas, totalBancos, BANCOS };
