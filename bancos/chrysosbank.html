@@ -271,7 +271,7 @@ dialog .chips{justify-content:center;margin:16px 0 4px}dialog input{text-align:c
 @media (prefers-reduced-motion:reduce){.mv-anel circle.seg,.mv-tile,.mv-it,#score-det{animation:none}.sc-mini .anel,.fat u{transition:none}}
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
 #pick{display:none;flex:1;overflow-y:auto;padding:40px 24px;text-align:center}
-body.escolhendo #pick{display:block}body.escolhendo main,body.escolhendo nav{display:none}
+body.escolhendo #pick{display:flex;flex-direction:column;align-items:center;justify-content:safe center}body.escolhendo main,body.escolhendo nav{display:none}
 #pick-lista{display:grid;gap:14px;margin-top:8px}
 .pcar{background:var(--s);border:1px solid var(--l);border-radius:20px;padding:22px 16px;display:grid;justify-items:center;gap:6px}
 .pcar .pav{width:96px;height:96px;border-radius:50%;background:var(--l) center/cover;border:2px solid var(--g);display:grid;place-items:center;font:600 34px 'Cormorant Garamond',serif;color:var(--gt)}
@@ -358,11 +358,20 @@ textarea:focus,textarea:focus-visible{outline:0;border-color:var(--g)}
 .chip:disabled{opacity:.45;cursor:not-allowed}
 @media (prefers-reduced-motion:reduce){#card .slide{transition:none}}
 #cartao .dica{display:none}
+/* escolha de conta: cards centrais */
+#pick-lista{display:flex;flex-wrap:wrap;justify-content:center;gap:18px;width:100%}
+#pick-lista>.nota{width:100%}
+#pick-lista>.btn{width:auto;min-width:200px;margin:0}
+.pcar{flex:0 1 300px;width:300px;max-width:100%}
+.pcar.pq{flex-basis:420px;width:420px;justify-items:stretch;padding:26px 22px}
+.pcar.pq .btn{max-width:none;width:100%}
+.pq input{text-align:center}
+#pick h2{margin-bottom:22px}
 </style>
 </head>
 <body>
 <div class="app">
-<section id="pick" aria-label="Escolher conta"><h2>Escolha sua conta</h2><div id="pick-lista"></div></section>
+<section id="pick" aria-label="Escolher conta"><h2 id="pick-t">Escolha sua conta</h2><div id="pick-lista"></div></section>
 <main>
  <div class="col">
  <section class="view on" id="inicio">
@@ -479,35 +488,36 @@ async function carregar(){
  try{j=await rpc('banco_estado')}
  catch(x){$('#dlg').replaceChildren(el('h2','Banco indisponível'),el('p',x.message),botao('Tentar de novo','p',()=>{$('#dlg').close();carregar()}),botao('Trocar conta','',()=>{location.href=location.pathname}));$('#dlg').showModal();return}
  if(j.primeiroAcesso){primeiroAcesso(j);return}
+ document.body.classList.remove('escolhendo');
  aplicar(j);iniciarPoll();
 }
 /* PRIMEIRO ACESSO: onde está o dinheiro? A resposta vale uma vez só (o ADM corrige depois, se precisar) */
 function primeiroAcesso(j){
- const d=$('#dlg'),T=j.total,aqui=j.banco.nome,outro=j.banco.outro;
+ const T=j.total,aqui=j.banco.nome,outro=j.banco.outro,tit=$('#pick-t'),box=$('#pick-lista');
+ document.body.classList.add('escolhendo');
  if(!T){abrirConta({tudo:true});return}   // ficha sem dinheiro: não há o que dividir
- d.oncancel=e=>e.preventDefault();         // precisa responder
  const erro=el('p','','erro');erro.setAttribute('role','alert');
- const tela1=()=>{d.replaceChildren(el('span','PRIMEIRO ACESSO','lab'),el('h2','Onde está o seu dinheiro?'),
-  el('p','Sua ficha tem '+fm(T)+'C$ no total, somando os dois bancos.'),
-  botao('Está tudo no '+aqui,'p',()=>abrirConta({tudo:true},erro)),botao('Tenho uma parte no '+outro,'',tela2));if(!d.open)d.showModal()};
+ const mostrar=(titulo,...filhos)=>{erro.textContent='';tit.textContent=titulo;const c=el('div',null,'pcar pq');c.append(...filhos);box.replaceChildren(c)};
+ const tela1=()=>mostrar('Onde está o seu dinheiro?',el('span','PRIMEIRO ACESSO','lab'),el('p','Sua ficha tem '+fm(T)+'C$ no total, somando os dois bancos.'),
+  botao('Está tudo no '+aqui,'p',()=>abrirConta({tudo:true},erro)),botao('Tenho uma parte no '+outro,'',tela2),erro);
  const tela2=()=>{
   const i=el('input'),resto=el('p','','lab');i.inputMode='numeric';i.placeholder='0';i.setAttribute('aria-label','Quanto está no '+aqui);
-  const mostrar=()=>{const v=+i.value.replace(/\D/g,'');resto.textContent=v>T?'':'Ficam '+fm(T-v)+'C$ no '+outro;erro.textContent=''};
-  i.oninput=()=>{const n=i.value.replace(/\D/g,'').slice(0,9);i.value=n?fm(+n):'';mostrar()};
-  d.replaceChildren(el('h2','Quanto está no '+aqui+'?'),el('p','Total na ficha: '+fm(T)+'C$'),i,resto,erro,
+  const mostrarResto=()=>{const v=+i.value.replace(/\D/g,'');resto.textContent=v>T?'':'Ficam '+fm(T-v)+'C$ no '+outro;erro.textContent=''};
+  i.oninput=()=>{const n=i.value.replace(/\D/g,'').slice(0,9);i.value=n?fm(+n):'';mostrarResto()};
+  mostrar('Quanto está no '+aqui+'?',el('p','Total na ficha: '+fm(T)+'C$'),i,resto,erro,
    botao('Confirmar','p',()=>{const v=+i.value.replace(/\D/g,'');if(i.value===''||v>T){erro.textContent=i.value===''?'Informe o valor (pode ser 0).':'O valor passa do total da ficha.';return}abrirConta({valor:v},erro)}),
    botao('Voltar','',tela1));i.focus()};
  tela1();
 }
 async function abrirConta(extra,erro){
- const d=$('#dlg');
- try{aplicar(await rpc('banco_abrir',extra));d.oncancel=null;d.close();ir('inicio');iniciarPoll()}
+ try{const j=await rpc('banco_abrir',extra);document.body.classList.remove('escolhendo');aplicar(j);ir('inicio');iniciarPoll()}
  catch(x){
   if(erro){erro.textContent=x.message;return}
-  d.replaceChildren(el('h2','Não foi possível abrir a conta'),el('p',x.message),botao('Tentar de novo','p',()=>{d.close();carregar()}));if(!d.open)d.showModal();
+  const d=$('#dlg');d.replaceChildren(el('h2','Não foi possível abrir a conta'),el('p',x.message),botao('Tentar de novo','p',()=>{d.close();carregar()}));if(!d.open)d.showModal();
  }
 }
 /* ESCOLHER CONTA (personagem), como na Ambrosia: lista as fichas do player logado */
+const abrindo=nome=>{$('#pick-t').textContent='Abrindo o banco…';$('#pick-lista').replaceChildren(el('p','Entrando como '+nome+'…','nota'));carregar()};
 async function escolher(){
  document.body.classList.add('escolhendo');
  const box=$('#pick-lista');box.replaceChildren(el('p','Carregando…','nota'));
@@ -522,7 +532,7 @@ async function escolher(){
   box.replaceChildren(...minhas.sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt')).map(e=>{
    const av=el('div',null,'pav'),m=String(e.foto||'').match(/#kp-pos=(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/),url=m?String(e.foto).slice(0,m.index):e.foto;
    if(url){av.style.backgroundImage='url("'+String(url).replace(/"/g,'%22')+'")';if(m)av.style.backgroundPosition=m[1]+'% '+m[2]+'%'}else av.textContent=(e.nome||'?')[0];
-   const c=el('div',null,'pcar');c.append(av,el('b',e.nome),el('small',e.classe||'Treinador'),botao('Entrar','p',()=>{FICHA=e.slug;CLASSES[e.slug]=e.classe||'';document.body.classList.remove('escolhendo');carregar()}));return c}));
+   const c=el('div',null,'pcar');c.append(av,el('b',e.nome),el('small',e.classe||'Treinador'),botao('Entrar','p',()=>{FICHA=e.slug;CLASSES[e.slug]=e.classe||'';abrindo(e.nome)}));return c}));
  }catch(x){box.replaceChildren(el('p',x.message,'nota'),botao('Tentar de novo','',escolher))}
 }
 /* classe do personagem: vem da ficha (lista do Fichário), não do texto padrão do banco */
@@ -536,7 +546,7 @@ async function classeDaFicha(){
  }
  if(CLASSES[FICHA]&&dados.classe!==CLASSES[FICHA]){dados.classe=CLASSES[FICHA];por('.classe',dados.classe)}
 }
-function iniciar(){FICHA?carregar():escolher()}
+function iniciar(){if(FICHA){document.body.classList.add('escolhendo');$('#pick-t').textContent='Abrindo o banco…';carregar()}else escolher()}
 // o RPG se passa 10 anos à frente
 function agora(){const d=new Date();d.setFullYear(d.getFullYear()+10);return d}
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
