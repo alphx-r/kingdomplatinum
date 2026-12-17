@@ -392,6 +392,17 @@ async function bancoAcao(action, b, token, slug, res) {
     try { await espelharDinheiro(e.id, e.total); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); }
   }
   delete out.espelhos;
+  // "Recentes" da Área Óbolo: quem transferiu ou recebeu nas últimas movimentações, com a foto da ficha
+  if (out.conta) {
+    const idx = parseIdx(await readFile('data/index.json')).filter(e => e && e.slug && e.slug !== slug && e.desativada !== 'true');
+    const rec = new Map();
+    for (const m of out.conta.movs) {
+      if (!/^Transferência/.test(m.i || '')) continue;
+      const id = m.de || m.para, e = idx.find(x => id ? x.slug === id : (x.nome || x.slug) === m.t);   // lançamentos antigos só têm o nome
+      if (e && !rec.has(e.slug) && rec.size < 8) rec.set(e.slug, { id: e.slug, ...BK.perfilDe(banco, e), foto: e.thumb || e.foto || '' });
+    }
+    out.recentes = [...rec.values()];
+  }
   return res.json({ ok: true, ...out });
 }
 
@@ -446,6 +457,7 @@ module.exports = async (req, res) => {
     if (/^ambrosia_/.test(action)) return await AM.acao(action, b, res, donoOk);   // aluno usa o token da ficha; ADM/MOD usam nome+senha
     if (/^npc_/.test(action)) return await NP.acao(action, b, res);   // ADM edita NPC com nome+senha do player
     if (/^torneio_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
+    if (/^banco_admin_/.test(action)) return await BK.admin(action, b, res);   // painel banco.html (chave BANCO_ADM_KEY)
     if (!token || typeof token !== 'string') return res.status(401).json({ error: 'Sessão ausente.' });
     if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(slug || '')) return res.status(400).json({ error: 'Slug inválido.' });
 
