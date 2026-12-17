@@ -392,6 +392,17 @@ li .ic svg{width:20px;height:20px}
 .topo-in .ola:hover,.topo-in .ola:focus-visible{opacity:1}
 .topo-in .ola .hi-t{display:none}
 @media(min-width:1000px){.topo-in{display:flex;justify-content:space-between}}
+
+#transferir h2{margin-bottom:14px}#transferir .modo{margin:0 0 22px}#transferir #rec-box{margin-bottom:20px}
+
+/* abas do Óbolo: ocupam toda a largura; Colar = chaves de premiação */
+.chips.modo{display:flex;flex-wrap:nowrap;gap:8px;width:100%}
+.chips.modo .chip{flex:1 1 0;min-width:0;display:flex;align-items:center;justify-content:center;text-align:center}
+#transferir[data-modo=colar] :is(#form,#rec-box){display:none!important}
+#transferir:not([data-modo=colar]) #premio{display:none!important}
+#premio-ok{font-size:13px;color:var(--gt,var(--in));min-height:20px;margin-top:6px}
+#premio .btn{margin-top:6px}
+.chave-premio{font:600 17px Inter,system-ui,sans-serif;letter-spacing:1px;margin:12px 0 16px;overflow-wrap:anywhere;color:var(--gt,var(--t))}
 </style>
 </head>
 <body>
@@ -459,17 +470,21 @@ li .ic svg{width:20px;height:20px}
  <section class="view" id="transferir">
   <div class="tl">
   <h2><svg class="i" style="vertical-align:-.2em;margin-right:7px" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-obolo"/></svg><span id="titulo">Área Óbolo</span></h2>
-  <p class="nota" id="sub">Escolha um personagem ou digite o nome ou a chave Óbolo.</p>
-  <div class="chips seg modo"><button type="button" class="chip" data-go="transferir" aria-pressed="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-saida"/></svg>Transferir</button><button type="button" class="chip" data-go="cobrar" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-cobrar"/></svg>Receber</button></div>
+  <div class="chips seg modo"><button type="button" class="chip" data-go="transferir" aria-pressed="true">Transferir</button><button type="button" class="chip" data-go="cobrar" aria-pressed="false">Receber</button><button type="button" class="chip" data-go="colar" aria-pressed="false">Colar</button></div>
   <div class="field form" id="rec-box" hidden><span class="lab" id="rec-lab">Personagens</span><div class="rec-row" id="rec-pessoas"></div></div>
   </div>
   <form id="form" class="form" novalidate>
-   <div class="field"><div class="lab-row"><label class="lab" for="para" id="quem">Para quem? Nome ou chave Óbolo</label><button type="button" class="colar" id="colar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-colar"/></svg>Colar chave</button></div><input id="para" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nome ou chave (ex.: NOME-NENDO-00000)" aria-describedby="achado"><p id="achado" aria-live="polite"></p></div>
+   <div class="field"><div class="lab-row"><label class="lab" for="para" id="quem">Para quem? Nome ou chave Óbolo</label><button type="button" class="colar" id="colar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-colar"/></svg>Colar chave</button></div><input id="para" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nome ou chave" aria-describedby="achado"><p id="achado" aria-live="polite"></p></div>
    <div class="field"><label class="lab" for="valor" id="lab-valor">Valor a transferir (C$)</label><input id="valor" inputmode="numeric" placeholder="0" autocomplete="off"></div>
    <div class="field"><label class="lab" for="msg">Mensagem (opcional)</label><textarea id="msg" maxlength="120" autocomplete="off" rows="3"></textarea></div>
    <p class="erro" id="erro" role="alert"></p>
    <button class="btn p"><span id="btn-txt">Transferir</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-seta"/></svg></button>
   </form>
+  <div id="premio" class="form">
+   <div class="field"><label class="lab" for="premio-in">Chave de premiação</label><input id="premio-in" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Cole a chave aqui"><p id="premio-ok" aria-live="polite"></p></div>
+   <p class="erro" id="premio-erro" role="alert"></p>
+   <button type="button" class="btn p" id="premio-btn">Colar</button>
+  </div>
  </section>
 
  <section class="view" id="emprestimos">
@@ -565,6 +580,7 @@ const devolvidos=()=>{try{return new Set(JSON.parse(localStorage.getItem(DEVK())
 const marcarDevolvido=m=>{try{const d=devolvidos();d.add(chvMov(m));localStorage.setItem(DEVK(),JSON.stringify([...d]))}catch(e){}};
 const dataBR=iso=>iso.split('-').reverse().join('/');
 function aplicar(j){
+ if(!premioPronto){premioPronto=true;setTimeout(checarPremio,700)}
  const c=j.conta,p=j.perfil||{};
  Object.assign(dados,{nome:p.nome||c.nome||'',classe:p.classe||'',conta:p.conta||'',agencia:p.agencia||'0001',nivel:p.nivel||'',desde:p.desde||'',usuario:p.usuario||'',email:p.email||'',chave:p.chave||''});
  dados.saldo=c.saldo;divida=c.emp||null;dados.est=c.est||null;dados.score=j.score||null;
@@ -692,10 +708,10 @@ function sincronizar(){
 pager.addEventListener('scroll',sincronizar,{passive:true});
 addEventListener('resize',()=>{$$('.view').forEach((v,k)=>v.inert=!DESK()&&k!==idxAtual);if(!DESK()&&idxAtual>=0)pager.scrollLeft=idxAtual*pager.clientWidth;posRodape()});
 function ir(id,noPainel){
- const alvo=id,form=alvo==='transferir'||alvo==='cobrar';
+ const alvo=id,form=alvo==='transferir'||alvo==='cobrar'||alvo==='colar';
  if(form){
+  $('#transferir').dataset.modo=alvo==='colar'?'colar':'tx';
   cobrando=alvo==='cobrar';id='transferir';
-  $('#sub').textContent=cobrando?'Escolha quem vai pagar, informe o valor e envie a cobrança.':'Escolha um personagem ou digite o nome ou a chave Óbolo.';
   $('#quem').textContent=cobrando?'Quem vai pagar? Nome ou chave Óbolo':'Para quem? Nome ou chave Óbolo';
   $('#lab-valor').textContent=cobrando?'Valor a receber (C$)':'Valor a transferir (C$)';
   $('#btn-txt').textContent=cobrando?'Cobrar':'Transferir';
@@ -708,13 +724,13 @@ function ir(id,noPainel){
   idxAtual=i;pager.dataset.v=id;marcarNav(id);
   $$('.view')[i].scrollTop=0;
   render();if(id==='inicio')contar();
-  if(form)setTimeout(()=>$('#para').focus({preventScroll:true}),150);
+  if(form)setTimeout(()=>$(alvo==='colar'?'#premio-btn':'#para').focus({preventScroll:true}),150);
   return;
  }
  $$('.view')[i].scrollTop=0;
  if(i===idxAtual){render();if(id==='inicio')contar()}
  else pager.scrollTo({left:i*pager.clientWidth,behavior:calmo?'auto':'smooth'});
- if(form&&matchMedia('(min-width:760px)').matches)setTimeout(()=>$('#para').focus({preventScroll:true}),400);
+ if(form&&matchMedia('(min-width:760px)').matches)setTimeout(()=>$(alvo==='colar'?'#premio-btn':'#para').focus({preventScroll:true}),400);
 }
 function perfil(){
  por('.nm',dados.nome);por('.av',(dados.nome||'')[0]||'');fotoAv();por('.classe',dados.classe);
@@ -785,6 +801,61 @@ async function enviar(nome,v,msg){
   botao('Voltar ao início','p',()=>$('#dlg').close()));
  $('#dlg').onclose=()=>{$('#dlg').onclose=null;ir('inicio')};
 }
+
+/* PREMIAÇÃO: chaves copia e cola criadas pela administração */
+const PREMIO_RE=/\bPREMIO(?:-[A-Z0-9]{3,}){2,}\b/; // formato da chave (ex.: PREMIO-AB12-CD34-EF56); ajuste aqui se a ADM mudar
+const achaChave=t=>{const m=limpo(String(t||'')).toUpperCase().match(PREMIO_RE);return m?m[0]:''};
+const PREMK='kp_premios_'+BANCO,premioMem=()=>{try{return JSON.parse(localStorage.getItem(PREMK))||{}}catch(e){return {}}};
+const premioSet=(lista)=>{const m=premioMem(),c=(FICHA||'demo');return new Set(m[c+':'+lista]||[])};
+const premioGrava=(lista,k)=>{try{const m=premioMem(),c=(FICHA||'demo')+':'+lista,s=new Set(m[c]||[]);s.add(k);m[c]=[...s].slice(-60);localStorage.setItem(PREMK,JSON.stringify(m))}catch(e){}};
+let premioPronto=false,premioLendo=false;
+function confirmarPremio(k,auto){
+ const d=$('#dlg');
+ d.replaceChildren(el('span',auto?'PREMIAÇÃO ENCONTRADA':'CHAVE DE PREMIAÇÃO','lab'),el('p',k,'chave-premio'),
+  botao('Resgatar premiação','p',()=>resgatarPremio(k)),botao(auto?'Agora não':'Cancelar','',()=>d.close()));
+ if(!d.open)d.showModal();
+}
+async function resgatarPremio(k){
+ const d=$('#dlg');if(enviando)return;enviando=true;
+ try{
+  let v=0;
+  if(ONLINE){const j=await rpc('banco_resgatar',{chave:k});aplicar(j);v=+((j.premio&&j.premio.valor)||j.valor||0)}
+  else{if(premioSet('usadas').has(k))throw new Error('Esta chave já foi resgatada.');v=1000;lancar('Premiação','Prêmio · agora',v)}
+  premioGrava('usadas',k);premioGrava('vistas',k);
+  $('#premio-in').value='';premioEstado();
+  d.replaceChildren(el('div','✓','ok'),el('h2','Premiação resgatada'),...(v?[el('p',fm(v)+'C$ na sua conta')]:[]),botao('Fechar','p',()=>d.close()));
+ }catch(x){d.replaceChildren(el('h2','Não foi possível resgatar'),el('p',x.message),botao('Fechar','p',()=>d.close()))}
+ finally{enviando=false}
+}
+function premioEstado(){
+ const k=achaChave($('#premio-in').value);
+ $('#premio-ok').textContent=k?'✓ Chave de premiação':'';$('#premio-btn').textContent=k?'Resgatar':'Colar';$('#premio-erro').textContent='';
+ return k;
+}
+$('#premio-in').oninput=premioEstado;
+$('#premio-btn').onclick=async()=>{
+ let k=premioEstado();
+ if(!k){
+  try{
+   const t=(await navigator.clipboard.readText()).trim();$('#premio-in').value=t;k=premioEstado();
+   if(!k)$('#premio-erro').textContent=t?'Essa não é uma chave de premiação.':'A área de transferência está vazia.';
+  }catch(x){$('#premio-erro').textContent='Não consegui colar. Cole direto no campo.'}
+  if(!k)return;
+ }
+ confirmarPremio(k,false);
+};
+/* ao abrir o banco (e ao voltar para ele), olha a área de transferência: se houver uma chave de premiação nova, oferece resgatar */
+async function checarPremio(){
+ if(!premioPronto||premioLendo||document.hidden||$('#dlg').open||document.body.classList.contains('escolhendo'))return;
+ if(!(navigator.clipboard&&navigator.clipboard.readText))return;
+ premioLendo=true;
+ try{const k=achaChave(await navigator.clipboard.readText());
+  if(k&&!premioSet('vistas').has(k)){premioGrava('vistas',k);confirmarPremio(k,true)}}
+ catch(x){}
+ finally{premioLendo=false}
+}
+addEventListener('focus',()=>setTimeout(checarPremio,250));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(checarPremio,250)});
 
 /* DETALHES DA MOVIMENTAÇÃO: abre ao tocar na linha */
 function detalhes(m){
@@ -1030,7 +1101,7 @@ if(!ONLINE)try{const g=JSON.parse(localStorage.getItem('nendo'));if(g){dados.sal
 perfil();
 sincronizar();
 if(ONLINE)iniciar();
-else{render();debitar();contar();emprestimo();setInterval(debitar,60000)}
+else{render();debitar();contar();emprestimo();setInterval(debitar,60000);premioPronto=true;setTimeout(checarPremio,900)}
 /* a logo volta ao Início */
 {const l=$('.topo-in img.logo');l.tabIndex=0;l.setAttribute('role','button');l.title='Ir para o Início';l.onclick=()=>ir('inicio');l.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();ir('inicio')}}}
 </script>
