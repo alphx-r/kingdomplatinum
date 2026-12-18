@@ -205,6 +205,52 @@ async function totalBancos(id) {
   return cs.length === 1 ? t + (cs[0].inicial?.resto || 0) : t;
 }
 
+// ---- sincronia com a ficha ----
+// O dinheiro da ficha é espelho do banco. Quando ALGUÉM mexe no dinheiro da ficha (ADM, loja, torneio...), a diferença entra no banco
+// em vez de ser desfeita na próxima abertura. `contasDe` = contas abertas do personagem (a principal primeiro).
+async function contasDe(id) {
+  const cs = (await Promise.all(Object.keys(BANCOS).map(async b => { const c = await lerConta(b, id); return c && { b, c }; }))).filter(Boolean);
+  return cs.sort((x, y) => (y.c.principal ? 1 : 0) - (x.c.principal ? 1 : 0));
+}
+// soma (delta > 0) ou tira (delta < 0) dinheiro do personagem. Ao tirar: saldo da conta principal, saldo da outra conta,
+// o que ainda está "no outro banco" (inicial.resto) e por fim as caixinhas. Nada fica negativo; devolve quanto foi aplicado.
+async function ajustar(id, delta) {
+  delta = Math.trunc(Number(delta) || 0);
+  if (!delta) return 0;
+  const cs = await contasDe(id);
+  if (!cs.length) return 0;
+  const T = 'Ajuste', I = 'Dinheiro da ficha alterado';
+  if (delta > 0) { await alterar(cs[0].b, id, 'bank: ajuste da ficha', c => { mover(c, T, I, delta); }); return delta; }
+  let falta = -delta;
+  for (const { b } of cs) {
+    if (falta <= 0) break;
+    falta -= await alterar(b, id, 'bank: ajuste da ficha', c => { const t = Math.min(Math.max(0, c.saldo), falta); if (t) mover(c, T, I, -t); return t; });
+  }
+  if (falta > 0 && cs.length === 1) {
+    falta -= await alterar(cs[0].b, id, 'bank: ajuste da ficha', c => { const r = Math.min(c.inicial?.resto || 0, falta); if (r) c.inicial.resto -= r; return r; });
+  }
+  for (const { b } of cs) {
+    if (falta <= 0) break;
+    falta -= await alterar(b, id, 'bank: ajuste da ficha', c => {
+      let t = 0;
+      for (const k of [...c.caixinhas.filter(k => k.tipo === 'livre'), ...c.caixinhas.filter(k => k.tipo !== 'livre')]) {
+        const x = Math.min(k.saldo, falta - t); if (x > 0) { k.saldo -= x; t += x; }
+      }
+      if (t) { c.movs.unshift({ id: novoId(), t: T, i: 'Retirado das caixinhas (dinheiro da ficha alterado)', v: -t, data: hoje() }); c.movs.length = Math.min(c.movs.length, 50); }
+      return t;
+    });
+  }
+  return delta + falta;
+}
+// A ficha mostra `fichaTotal` e o banco só tinha absorvido até `marcador` (último total espelhado). Se a ficha mudou por fora,
+// a diferença (fichaTotal − marcador) entra no banco. true = pode atualizar o marcador; false = personagem sem conta (a ficha manda).
+async function reconciliar(id, fichaTotal, marcador) {
+  if (!(await contasDe(id)).length) return false;
+  if (fichaTotal === await totalBancos(id)) return true;   // já bate (ex.: o marcador só ficou desatualizado)
+  await ajustar(id, fichaTotal - marcador);
+  return true;
+}
+
 // ---- operações (só chamar DEPOIS de validar que o player logado é dono da conta `id`) ----
 
 // abre a conta no 2º banco sozinha (usa o que sobrou do 1º) e devolve a conta com o débito automático em dia.
@@ -608,34 +654,83 @@ function ehPessoa(para, id, perfil = {}) {
   return t === limpo(id) || t === limpo(perfil.nome) || t === limpo(perfil.usuario).replace(/^@/, '') || (!!k && obolos.includes(k));
 }
 
+// ---- chave dos dois bancos (Neo Central Bank) ----
+// A mesma chave pode existir nos dois bancos (uma cópia em data/premios/<banco>.json) e vale UMA vez só, somando os dois:
+// `max_usos` é o limite total. Quem decide é o livro data/premios/_usos.json (uma linha por resgate), gravado com a checagem
+// de versão do GitHub: dois resgates ao mesmo tempo (um em cada banco) não passam juntos. Os resgates antigos (campo `por`
+// de cada banco) também contam, então chaves resgatadas antes dessa regra continuam bloqueando.
+const LIVRO = '_usos';
+const listasDosBancos = async () => Object.fromEntries(await Promise.all(Object.keys(BANCOS).map(async b => [b, (await lerPremios(b)).lista])));
+// todos os resgates da chave `h` (hash), sem repetir: [{ id, b, em?, v? }]
+function resgatesDe(h, listas, livro) {
+  const v = new Map();
+  for (const x of livro) if (x.h === h) v.set(`${x.b}/${x.id}`, { id: x.id, b: x.b, em: x.em, v: x.v });
+  for (const [b, lista] of Object.entries(listas))
+    for (const id of (lista.find(p => p.id === h)?.por || [])) if (!v.has(`${b}/${id}`)) v.set(`${b}/${id}`, { id, b });
+  return [...v.values()];
+}
+// tira o resgate de (b, id) do livro e do `por` do banco
+const liberarResgate = async (b, id, h) => {
+  await alterarPremios(LIVRO, l => ({ nova: l.filter(x => !(x.h === h && x.id === id && x.b === b)) }));
+  await alterarPremios(b, l => { const p = l.find(x => x.id === h); if (p) p.por = (p.por || []).filter(x => x !== id); return { nova: l }; });
+};
+
 async function resgatar(b, id, chave, perfil = {}) {
   const k = String(chave || '').trim().toUpperCase();
   if (!CHAVE_RE.test(k)) throw new Error('Chave inválida');
   if (!await lerConta(b, id)) throw new Error('Abra sua conta antes de resgatar');
   const h = idChave(k), dia = hoje();
-  const valor = await alterarPremios(b, lista => {
-    const p = lista.find(x => x.id === h);
-    if (!p || p.revogada) throw new Error('Chave inválida');
-    if (p.para && !ehPessoa(p.para, id, perfil)) throw new Error('Essa chave foi feita para outra pessoa');
-    // a validade é a data real escolhida no painel; hoje() está 10 anos à frente
-    if (p.expira && p.expira < (Number(dia.slice(0, 4)) - 10) + dia.slice(4)) throw new Error('Chave expirada');
-    if ((p.por || []).includes(id)) throw new Error('Você já resgatou essa chave');
-    if ((p.por || []).length >= p.max_usos) throw new Error('Essa chave já foi resgatada');
-    p.por = [...(p.por || []), id];
-    return { nova: lista, saida: p.valor };
+  const listas = await listasDosBancos(), p0 = listas[b].find(x => x.id === h);
+  if (!p0 || p0.revogada) throw new Error('Chave inválida');
+  if (p0.para && !ehPessoa(p0.para, id, perfil)) throw new Error('Essa chave foi feita para outra pessoa');
+  // a validade é a data real escolhida no painel; hoje() está 10 anos à frente
+  if (p0.expira && p0.expira < (Number(dia.slice(0, 4)) - 10) + dia.slice(4)) throw new Error('Chave expirada');
+  const valor = p0.valor;
+  // 1) reserva o uso no livro (é aqui que a regra "uma vez só nos dois bancos" é garantida)
+  await alterarPremios(LIVRO, livro => {
+    const usos = resgatesDe(h, listas, livro);
+    if (usos.some(u => u.id === id)) throw new Error('Você já resgatou essa chave');
+    if (usos.length >= (p0.max_usos || 1)) throw new Error('Essa chave já foi resgatada');
+    return { nova: [...livro, { h, id, b, v: valor, em: new Date().toISOString() }] };
   });
   let conta;
   try {
-    conta = await alterar(b, id, 'bank: premiação', c => { lancar(c, 'Premiação', 'Prêmio recebido', valor); return c; });
-  } catch (e) {
+    // 2) marca no banco (é o que o painel lê) e 3) credita; se algo falhar, devolve a reserva
     await alterarPremios(b, lista => {
       const p = lista.find(x => x.id === h);
-      if (p) p.por = p.por.filter(x => x !== id);
+      if (!p) throw new Error('Chave inválida');
+      p.por = [...new Set([...(p.por || []), id])];
       return { nova: lista };
-    }).catch(() => {});
+    });
+    conta = await alterar(b, id, 'bank: premiação', c => { lancar(c, 'Premiação', 'Prêmio recebido', valor); return c; });
+  } catch (e) {
+    await liberarResgate(b, id, h).catch(() => {});
     throw e;
   }
   return { conta, valor };
+}
+
+// desfaz um prêmio já pago: tira da conta do banco do resgate o que houver de saldo e o resto das outras fontes do personagem
+// (ajustar: outra conta, caixinhas). Não conta como gasto no score: só abate a entrada que o prêmio gerou.
+function desfazerPremio(c, v) {
+  c.saldo -= v;
+  const e = c.est, x = (e.mensal[hoje().slice(0, 7)] ||= { e: 0, s: 0 });
+  e.ent = Math.max(0, e.ent - v); x.e = Math.max(0, x.e - v);
+  c.movs.unshift({ id: novoId(), t: 'Premiação', i: 'Prêmio revertido pela administração', v: -v, data: hoje() });
+  c.movs.length = Math.min(c.movs.length, 50);
+}
+async function reverterPremio(b, id, h, valor) {
+  const tirado = await alterar(b, id, 'bank: premiação revertida', c => {
+    const t = Math.min(Math.max(0, c.saldo), valor);
+    if (t) desfazerPremio(c, t);
+    return t;
+  });
+  const resto = valor - tirado;
+  const extra = resto > 0 ? -(await ajustar(id, -resto)) : 0;   // ajustar devolve o valor aplicado, negativo
+  const faltou = resto - extra;
+  try { await liberarResgate(b, id, h); }
+  catch (e) { throw new Error(`O valor foi debitado, mas não consegui liberar o resgate (${e.message}). Não repita o débito: apague a linha desse resgate em data/premios.`); }
+  return { debitado: valor - faltou, faltou, total: await totalBancos(id) };
 }
 
 // aba Contas do painel banco.html: uma entrada por conta aberta, com saldo, empréstimo e extrato (até 50 lançamentos)
@@ -658,7 +753,7 @@ async function resumoContas(b) {
 }
 
 // ações do painel banco.html (não usam sessão de ficha: valem só com a BANCO_ADM_KEY)
-async function admin(acao, body = {}, res) {
+async function admin(acao, body = {}, res, aposMudar) {
   try {
     if (!timingSafeEqual(sha(body.admin || ''), sha(admKey()))) return res.status(403).json({ error: 'Chave de administrador incorreta.' });
     const b = String(body.banco || '');
@@ -668,9 +763,19 @@ async function admin(acao, body = {}, res) {
       case 'banco_admin_config_get': return res.json({ ok: true, config: (await lerRegras(b)).regras });
       case 'banco_admin_config_set': await gravarRegras(b, body.config); return res.json({ ok: true });
       case 'banco_admin_premios': {
-        const { lista } = await lerPremios(b);
-        return res.json({ ok: true, premios: lista.map(({ id, cifra, por, ...p }) => ({ ...p, usos: (por || []).length,
-          chave: decifrar(cifra) || `(ilegível) ${id.slice(0, 8)}` })) });
+        // `usos` soma os dois bancos (chave do Neo Central Bank); `resgates` lista quem resgatou e em qual banco
+        const listas = await listasDosBancos(), livro = (await lerPremios(LIVRO)).lista, nomes = new Map();
+        const nomeDe = async (bb, i) => {
+          const q = `${bb}/${i}`;
+          if (!nomes.has(q)) nomes.set(q, lerConta(bb, i).then(c => c?.nome || i).catch(() => i));
+          return nomes.get(q);
+        };
+        const premios = await Promise.all(listas[b].map(async ({ id, cifra, por, ...p }) => {
+          const rs = resgatesDe(id, listas, livro);
+          const resgates = await Promise.all(rs.map(async r => ({ ...r, nome: await nomeDe(r.b, r.id) })));
+          return { ...p, usos: rs.length, resgates, excesso: rs.length > (p.max_usos || 1), chave: decifrar(cifra) || `(ilegível) ${id.slice(0, 8)}` };
+        }));
+        return res.json({ ok: true, premios });
       }
       case 'banco_admin_premio_criar': {
         const novas = body.premios;
@@ -703,6 +808,18 @@ async function admin(acao, body = {}, res) {
           return { nova: lista };
         });
         return res.json({ ok: true });
+      case 'banco_admin_premio_reverter': {
+        // reverte UM resgate (chave + banco da requisição + id do player): debita o prêmio e libera o uso
+        const id = String(body.id || '');
+        if (!idOk(id) || !CHAVE_RE.test(chave)) throw new Error('Chave ou conta inválida');
+        const h = idChave(chave), listas = await listasDosBancos(), p = listas[b].find(x => x.id === h);
+        if (!p) throw new Error('Chave não encontrada neste banco');
+        const r = resgatesDe(h, listas, (await lerPremios(LIVRO)).lista).find(x => x.b === b && x.id === id);
+        if (!r) throw new Error('Esse resgate não existe neste banco');
+        const out = await reverterPremio(b, id, h, r.v ?? p.valor);
+        if (aposMudar) await aposMudar([{ id, total: out.total }]);   // o ficha-salvar regrava o dinheiro na ficha
+        return res.json({ ok: true, debitado: out.debitado, faltou: out.faltou });
+      }
       case 'banco_admin_contas': return res.json({ ok: true, contas: await resumoContas(b) });   // aba Contas do painel
       default: throw new Error('Ação desconhecida');
     }
@@ -805,4 +922,4 @@ async function cron(req, res) {
   }
 }
 
-module.exports = { LIMITE_SEMANAL, COR_MIN, admin, banco, cron, debitar, score, perfilDe, contas, totalBancos, BANCOS };
+module.exports = { LIMITE_SEMANAL, COR_MIN, admin, banco, cron, debitar, score, perfilDe, contas, totalBancos, reconciliar, ajustar, BANCOS };
