@@ -1497,6 +1497,7 @@ Ember"></textarea><div class="moveset-bulk-actions"><button type="button" class=
     <div class="modal-foot">
       <span class="save-ind" id="epk-ind" style="margin-right:auto">✓ Salvo!</span>
       <button class="btn btn-danger" style="margin-right:auto" onclick="deletePkModal()">🗑 Deletar</button>
+      <button class="btn btn-outline" onclick="pkExportarFicha()" title="Baixa ou copia a ficha salva deste Pokémon (todos os dados, formas alternativas incluídas) em JSON ou TXT, para compartilhar">📤 Exportar ficha</button>
       <button class="btn btn-cancel" onclick="closeModal('edit-pokemon-modal')">Cancelar</button>
       <button class="btn btn-warning btn-sm" onclick="savePkModal(false)">💾 Rascunho</button>
       <button class="btn btn-success" onclick="savePkModal(true)">✓ Publicar</button>
@@ -7448,6 +7449,164 @@ async function savePkModal(approve) {
     toast(approve ? '✓ Publicado!' : '💾 Rascunho salvo!', 'ok');
     closeModal('edit-pokemon-modal');
   } catch(e) { toast('Erro ao salvar no pokemon.json: ' + e.message, 'err'); }
+}
+
+// ── Exportar ficha do Pokémon (JSON / TXT) ───────────────────────────────────
+// Exporta a ficha SALVA (a mesma que está no pokemon.json do ADM), com a forma base,
+// formas alternativas, formas alfa, locomoção, locais e moveset. Alterações ainda
+// não salvas no formulário não entram — é preciso salvar (Rascunho/Publicar) antes.
+function pkExpRegistro() {
+  const id = document.getElementById('epk-id').value;
+  const pk = S.pk.all.find(p => String(p.id) === String(id));
+  if (!pk) return null;
+  const db = pk._isRpg ? pk : (S.pk.dbMap[id] || {});
+  const rec = JSON.parse(JSON.stringify(pkjStrip(db)));
+  if (rec.id == null) rec.id = String(id);
+  if (!rec.name) rec.name = pk.name || '';
+  return rec;
+}
+function pkExpNomeArquivo(rec, ext) {
+  const idStr = String(rec.id || '');
+  const num = /^\d+$/.test(idStr) ? idStr.padStart(3, '0') : idStr;
+  return `ficha-${num}-${kpSlugify(rec.url_slug || rec.name || 'pokemon')}.${ext}`;
+}
+function pkExpTitulo(s) { return String(s || '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()); }
+function pkExpTexto(rec) {
+  const L = [];
+  const linha = (rot, v) => { if (v !== undefined && v !== null && String(v).trim() !== '') L.push(`${rot}: ${v}`); };
+  const sec = t => { L.push(''); L.push(`── ${t} ──`); };
+  const tipos = o => [o.tipo1, o.tipo2].filter(Boolean).map(t => t.toUpperCase()).join(' / ');
+  const genero = o => {
+    let m, f;
+    if (o.genero) [m, f] = String(o.genero).split(',');
+    else { m = o.genero_m; f = o.genero_f; }
+    m = parseFloat(m) || 0; f = parseFloat(f) || 0;
+    if (!o.genero && !o.genero_m && !o.genero_f) return '';
+    return (m === 0 && f === 0) ? 'Sem gênero' : `♂ ${m}% · ♀ ${f}%`;
+  };
+  const stats = o => {
+    const k = [['hp', 'HP'], ['atk', 'Atk'], ['def', 'Def'], ['spa', 'SpA'], ['spd', 'SpD'], ['spe', 'Spe']];
+    if (!k.some(([c]) => o[c])) return;
+    const bst = o.bst || k.reduce((s, [c]) => s + (+o[c] || 0), 0);
+    linha('Base stats', k.map(([c, r]) => `${r} ${o[c] || 0}`).join(' · ') + ` · BST ${bst}`);
+  };
+  const corpo = o => {
+    linha('Classificação', o.classification || o.classificacao);
+    linha('Tipo', tipos(o));
+    const hab = [o.habilidade1, o.habilidade2].filter(Boolean).map(abilityToLabel).join(' / ');
+    linha('Habilidades', hab);
+    linha('Habilidade oculta', abilityToLabel(o.habilidade_oculta));
+    linha('Habilidade mega', abilityToLabel(o.habilidade_mega));
+    linha('Gênero', genero(o));
+    linha('Altura', o.height ? `${o.height} m` : '');
+    linha('Peso', o.weight ? `${o.weight} kg` : '');
+    linha('Egg group', o.egg_group);
+    stats(o);
+    if (o.locomocao) {
+      const lc = o.locomocao;
+      const modos = LOCO_MODOS.filter(([k]) => lc[k] > 0).map(([k, lbl]) => `${lbl} ${lc[k]} km/h`);
+      linha('Locomoção', modos.join(' · ') || '—');
+      if (lc.ritmo) { const r = locoLerRitmo(lc.ritmo); linha('Ritmo de descanso', lc.ritmo + (r ? ` (${locoDescreverRitmo(r)})` : '')); }
+    }
+    if (o.sazonal) {
+      const s = ESTACOES.map(([v, lbl]) => `${lbl.replace(/^\S+\s/, '')}: ${(COMPORTAMENTO_SAZONAL_OPTS.find(x => x[0] === o.sazonal[v]) || [, o.sazonal[v] || 'Normal'])[1]}`);
+      linha('Sazonal', s.join(' · '));
+    }
+    linha('Sprite', o.sprite);
+    linha('Sprite shiny', o.sprite_shiny);
+    const bio = o.bio || o.pokedex;
+    if (bio) { L.push('Bio:'); L.push(bio); }
+    if (Array.isArray(o.encontros_local) && o.encontros_local.length) {
+      L.push('Locais:');
+      o.encontros_local.forEach(e => {
+        const rg = (e.regras || []).map(r => [r.raridade, r.condicao && r.condicao !== 'sempre' ? r.condicao : ''].filter(Boolean).join(' · ')).filter(Boolean);
+        L.push(`  • ${e.local}${rg.length ? ' — ' + rg.join(' | ') : ''}`);
+      });
+    }
+    if (Array.isArray(o.evolucoes) && o.evolucoes.length) {
+      L.push('Evoluções:');
+      o.evolucoes.forEach((e, i) => {
+        const de = e.from != null && o.evolucoes[e.from - 1] ? ` (de ${pkExpTitulo(o.evolucoes[e.from - 1].name)})` : '';
+        L.push(`  ${i + 1}. ${pkExpTitulo(e.name || e.id)}${e.method ? ' — ' + e.method : ''}${de}`);
+      });
+    }
+    const mv = (rot, arr, nivel) => {
+      if (!Array.isArray(arr) || !arr.length) return;
+      L.push(`${rot} (${arr.length}):`);
+      L.push('  ' + arr.map(m => (nivel && m.level ? `Lv ${m.level} ` : '') + pkExpTitulo(m.move || m)).join(', '));
+    };
+    if (o.same_moveset) L.push('Moveset: igual ao da forma base');
+    mv('Moves por nível', o.moves_level, true);
+    mv('Moves TM', o.moves_tm);
+    mv('Moves Tutor', o.moves_tutor);
+    mv('Egg moves', o.moves_egg);
+  };
+
+  const idStr = String(rec.id || '');
+  L.push(`FICHA — ${pkExpTitulo(rec.name)}${/^\d+$/.test(idStr) ? ' #' + idStr.padStart(3, '0') : (idStr ? ' (' + idStr + ')' : '')}`);
+  L.push('═'.repeat(40));
+  linha('Slug', rec.url_slug);
+  linha('Fakemon', rec.is_fakemon ? 'sim' : '');
+  linha('Status', rec.approved ? 'Publicado' : 'Rascunho');
+  corpo(rec);
+  if (rec.forca_alfa) { sec('Força Alfa'); L.push(rec.forca_alfa); }
+  (rec.formas_alfa || []).forEach(f => { sec(`Forma Alfa: ${f.nome || ''}`); corpo(f); });
+  (rec.formas_alt || []).forEach(f => { sec(`Forma alternativa: ${f.nome || ''}`); corpo(f); (f.formas_alfa || []).forEach(a => { sec(`Forma Alfa de ${f.nome || ''}: ${a.nome || ''}`); corpo(a); }); });
+  L.push('');
+  L.push(`Exportado da National Dex (Kingdom Platinum) em ${new Date().toLocaleString('pt-BR')}`);
+  return L.join('\n');
+}
+function pkExpBaixar(nome, conteudo, mime) {
+  const blob = new Blob([conteudo], { type: mime + ';charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+async function pkExpCopiar(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove(); return ok;
+  }
+}
+function pkExportarFicha() {
+  const rec = pkExpRegistro();
+  if (!rec) { toast('Pokémon não encontrado no pokemon.json', 'err'); return; }
+  const json = JSON.stringify(rec, null, 2);
+  const txt = pkExpTexto(rec);
+  const nome = pkExpTitulo(rec.name);
+  const nForm = (rec.formas_alt || []).length;
+  document.getElementById('pkexp-ov')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'pkexp-ov';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:100000;padding:16px';
+  ov.innerHTML = `<div style="background:var(--surface,#fff);color:var(--text,#222);border-radius:12px;max-width:420px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);overflow:hidden">
+    <div style="padding:16px 18px 6px;font-weight:700;font-size:15px">📤 Exportar ficha — ${nome.replace(/</g, '&lt;')}</div>
+    <div style="padding:0 18px 12px;font-size:12px;color:var(--muted,#666);line-height:1.5">Exporta todos os dados salvos${nForm ? ` (incluindo ${nForm} forma${nForm > 1 ? 's' : ''} alternativa${nForm > 1 ? 's' : ''})` : ''}. Alterações ainda não salvas no formulário não entram: salve antes, se precisar.<br><b>JSON</b> traz os dados completos (bom para outro admin ou ferramenta). <b>TXT</b> é uma ficha legível (boa para Discord ou WhatsApp).</div>
+    <div style="padding:0 18px 16px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button type="button" class="btn btn-primary" data-a="json">⬇️ Baixar JSON</button>
+      <button type="button" class="btn btn-primary" data-a="txt">⬇️ Baixar TXT</button>
+      <button type="button" class="btn btn-outline" data-a="cjson">📋 Copiar JSON</button>
+      <button type="button" class="btn btn-outline" data-a="ctxt">📋 Copiar TXT</button>
+    </div>
+    <div style="padding:10px 18px 14px;display:flex;justify-content:flex-end;border-top:1px solid var(--border,#eee)"><button type="button" class="btn btn-cancel" data-a="x">Fechar</button></div></div>`;
+  ov.addEventListener('click', async ev => {
+    if (ev.target === ov) { ov.remove(); return; }
+    const a = ev.target.closest('[data-a]')?.dataset.a;
+    if (!a) return;
+    if (a === 'x') { ov.remove(); return; }
+    if (a === 'json') { pkExpBaixar(pkExpNomeArquivo(rec, 'json'), json, 'application/json'); toast('⬇️ Ficha exportada em JSON', 'ok'); }
+    if (a === 'txt') { pkExpBaixar(pkExpNomeArquivo(rec, 'txt'), txt, 'text/plain'); toast('⬇️ Ficha exportada em TXT', 'ok'); }
+    if (a === 'cjson' || a === 'ctxt') {
+      const ok = await pkExpCopiar(a === 'cjson' ? json : txt);
+      toast(ok ? '📋 Copiado para a área de transferência' : 'Não consegui copiar — use o botão de baixar', ok ? 'ok' : 'err');
+    }
+  });
+  document.body.appendChild(ov);
 }
 
 async function deletePkModal() {
