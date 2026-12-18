@@ -16,6 +16,7 @@ const BANCOS = {
 // Limite semanal de Óbolo: no máximo LIMITE_SEMANAL C$ por semana (domingo a sábado) de um personagem para o MESMO personagem,
 // somando os dois bancos. Devolução de Óbolo não conta (e abate do total do personagem que enviou).
 const LIMITE_SEMANAL = 5000;
+const TAXA_NOME = .02; // Óbolo enviado POR NOME paga 2% (mínimo 1 C$) a mais, paga pelo remetente; pela Chave Óbolo é grátis
 const MAX_CAIXINHAS = 5;
 const MAX_COBRANCAS = 10; // cobranças pendentes de uma mesma pessoa para outra
 const br = n => Number(n).toLocaleString('pt-BR');
@@ -288,18 +289,22 @@ const pagar = (b, id) => alterar(b, id, 'bank: parcela', c => {
 // se o crédito falhar, devolve o valor (estorno) para ninguém perder dinheiro.
 // Quem recebe precisa já ter conta neste banco.
 // Limite semanal: ver LIMITE_SEMANAL. O acumulado fica em c.lim da conta de quem envia, em cada banco.
-async function transferir(b, de, p, valor, msg, devolve) {
+async function transferir(b, de, p, valor, msg, devolve, opts = {}) {
   if (de === p.id || !idOk(p.id) || !Number.isInteger(valor) || valor < 1) throw new Error('Transferência inválida');
   if (devolve) msg = DEVOLUCAO;
   else if (String(msg || '').trim() === DEVOLUCAO) throw new Error('Use o botão "Devolver Óbolo" para devolver');
   const extra = msg ? ' · ' + String(msg).slice(0, 120) : '';
   if (!await lerConta(b, p.id)) throw new Error(`${p.nome} ainda não abriu conta no ${BANCOS[b].nome}`);
   const nomeDest = p.nome, sem = semanaIni();
+  // taxa: só no envio normal (não em devolução nem no pagamento de cobrança) e só se NÃO foi feito pela Chave Óbolo do destinatário
+  const k = limpo(opts.q || '').replace(/[^a-z0-9]/g, '');
+  const porChave = !!k && Object.keys(BANCOS).some(x => chaveObolo(x, p.id).toLowerCase().replace(/-/g, '') === k);
+  let taxa = 0; // calculada dentro da gravação: quem já recebeu por Chave Óbolo antes (em qualquer banco) também é grátis
   // o que já foi enviado a esta pessoa nesta semana pelo(s) OUTRO(s) banco(s); o deste banco é lido dentro da gravação
-  let outros = 0;
+  let outros = 0, conhecido = false;
   if (!devolve) for (const x of Object.keys(BANCOS).filter(x => x !== b)) {
     const o = await lerConta(x, de);
-    if (o) outros += enviadoSemana(o, p.id, sem);
+    if (o) { outros += enviadoSemana(o, p.id, sem); if ((o.viaChave || []).includes(p.id)) conhecido = true; }
   }
   let semOrig = null;
   const a = await alterar(b, de, 'bank: transferência', c => {
@@ -316,13 +321,18 @@ async function transferir(b, de, p, valor, msg, devolve) {
       const ja = enviadoSemana(c, p.id, sem) + outros, resta = Math.max(0, LIMITE_SEMANAL - ja);
       if (ja + valor > LIMITE_SEMANAL) throw new Error(`Limite semanal: cada personagem só pode enviar até ${br(LIMITE_SEMANAL)} C$ por semana (domingo a sábado) para o mesmo personagem, somando os dois bancos. Nesta semana você já enviou ${br(ja)} C$ para ${nomeDest}` + (resta ? ` e ainda pode enviar ${br(resta)} C$.` : '. O limite renova no domingo.'));
     }
-    if (valor > c.saldo) throw new Error('Saldo insuficiente');
+    if (opts.taxa && !devolve) {
+      if (porChave) { c.viaChave = [p.id, ...(c.viaChave || []).filter(x => x !== p.id)].slice(0, 100); } // a partir daí essa pessoa é grátis
+      taxa = porChave || conhecido || (c.viaChave || []).includes(p.id) ? 0 : Math.max(1, Math.ceil(valor * TAXA_NOME));
+    }
+    if (valor + taxa > c.saldo) throw new Error(taxa ? `Saldo insuficiente: o envio por nome custa ${br(valor)} C$ + taxa de ${br(taxa)} C$` : 'Saldo insuficiente');
     if (orig) orig.devolvido = true;
     else {
       if (c.lim?.sem !== sem) c.lim = { sem, para: {} };
       c.lim.para[p.id] = (c.lim.para[p.id] || 0) + valor;
     }
     lancar(c, nomeDest, 'Transferência enviada' + extra, -valor).para = p.id;
+    if (taxa) lancar(c, 'Taxa Óbolo', 'Envio por nome (2%) · para ' + nomeDest, -taxa);
     return c;
   });
   try {
@@ -341,6 +351,7 @@ async function transferir(b, de, p, valor, msg, devolve) {
       if (orig) delete orig.devolvido;
       else if (c.lim?.sem === sem) c.lim.para[p.id] = Math.max(0, (c.lim.para[p.id] || 0) - valor);
       lancar(c, nomeDest, 'Estorno' + extra, valor, true);
+      if (taxa) lancar(c, 'Taxa Óbolo', 'Estorno da taxa', taxa, true);
     }).catch(() => {});
     throw new Error('Não foi possível concluir a transferência. O valor foi devolvido.');
   }
@@ -513,6 +524,16 @@ function achar(pessoas, eu, q) {
   if (!t) return null;
   return pessoas.find(p => p.id !== eu && (limpo(p.nome) === t ||
     (k && limpo(p.chave).replace(/-/g, '') === k))) || null;
+}
+
+// sugestões enquanto digita: nomes que começam com (ou contêm) o texto, até 5, quem começa vem primeiro
+function sugerir(pessoas, eu, q) {
+  const t = limpo(q);
+  if (t.length < 2) return [];
+  const ok = pessoas.filter(p => p.id !== eu);
+  const ini = ok.filter(p => limpo(p.nome).startsWith(t));
+  const meio = ok.filter(p => !ini.includes(p) && limpo(p.nome).includes(t));
+  return [...ini, ...meio].slice(0, 5).map(p => ({ id: p.id, nome: p.nome }));
 }
 
 // Chave Óbolo: 15 caracteres, XXXX-OB-CH-XXXX (CH = Chrysos, NE = Nendo), sempre a mesma para a mesma ficha
@@ -700,8 +721,9 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
   if (!BANCOS[b].ativo) throw new Error(`${BANCOS[b].nome} ainda não está disponível`);
   const saida = async (conta, outros = []) => {
     const t = await totalBancos(id), espelhos = [{ id, total: t }];
+    const outra = await lerConta(outroDe(b), id), gratis = [...new Set([...(conta.viaChave || []), ...(outra?.viaChave || [])])];
     for (const o of outros) espelhos.push({ id: o, total: await totalBancos(o) });
-    return { conta, perfil: { ...perfil, desde: String(conta.criada || '').slice(0, 4) }, score: score(conta),
+    return { conta, gratis, perfil: { ...perfil, desde: String(conta.criada || '').slice(0, 4) }, score: score(conta),
       banco: { id: b, nome: BANCOS[b].nome, cartoes: BANCOS[b].cartoes, outro: BANCOS[outroDe(b)].nome, caixinha: { ...BANCOS[b].caixinha, max: MAX_CAIXINHAS } }, total: t, espelhos };
   };
   switch (acao) {
@@ -714,12 +736,12 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     case 'banco_principal': return saida(await tornarPrincipal(b, id));
     case 'banco_achar': {
       const p = achar(pessoas, id, body.q);
-      return { achado: p && { id: p.id, nome: p.nome } };
+      return { achado: p && { id: p.id, nome: p.nome }, sugestoes: p ? [] : sugerir(pessoas, id, body.q) };
     }
     case 'banco_transferir': {
       const p = pessoas.find(x => x.id === body.para);
       if (!p) throw new Error('Treinador não encontrado');
-      return saida(await transferir(b, id, p, Number(body.valor), body.msg, body.devolve ? String(body.devolve) : ''), [p.id]);
+      return saida(await transferir(b, id, p, Number(body.valor), body.msg, body.devolve ? String(body.devolve) : '', { taxa: true, q: body.q }), [p.id]);
     }
     case 'banco_cobrar': {
       const p = pessoas.find(x => x.id === body.para);
