@@ -134,6 +134,23 @@ pre{background:var(--bg);border:1px solid var(--l);border-radius:12px;padding:14
 .g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
 .sim.s3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .lgbox{height:52px;display:flex;align-items:center}.duo2 .hint:not(.r-ok){min-height:2.9em}
+/* ações e simulação (aba Juros e limites) */
+.acts{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-top:18px}
+.acts .btn{width:100%;min-height:46px;padding:0 12px;border-radius:14px;transition:.15s}
+.acts .btn:not(.p){background:transparent;color:var(--m)}
+.acts .btn:not(.p):hover{color:var(--t);border-color:#4a463c}
+.acts .btn.p:hover{filter:brightness(1.07)}
+.simbox{margin-top:18px;background:#202020;border-radius:16px;padding:14px 16px}
+.simh{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.simh .lab{margin:0}
+.simh label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--m)}
+.simh input{width:96px;min-height:32px;padding:4px 10px;text-align:right;font-size:13px;background:#181818;border:1px solid #2c2c2c;border-radius:9px}
+.simbox .sim{display:block;margin:0}
+.simbox .sim div{display:flex;align-items:baseline;gap:12px;background:none;border:0;border-top:1px solid #2c2c2c;border-radius:0;padding:10px 0;font-size:13px}
+.simbox .sim div span{width:30px;color:var(--m)}
+.simbox .sim div b{font-size:14px;margin:0}
+.simbox .sim div small{margin-left:auto;font-size:12px;color:var(--m);text-align:right}
+.simbox .sim .aviso{color:var(--bad);display:block}
 </style>
 </head>
 <body>
@@ -300,7 +317,7 @@ const dataBR=d=>d?d.split('-').reverse().join('/'):'—';
 
 /* ---------- chaves ---------- */
 function desenharLista(){
- const src=(escopo==='todos'?BK:[banco]).flatMap(b=>{const d=b===banco?dados:todos[b];return d?d.premios.map(p=>({...p,_b:b})):[]});
+ const src=(escopo==='todos'?BK:[banco]).flatMap(b=>{const d=b===banco?dados:todos[b];return d&&d.premios?d.premios.map(p=>({...p,_b:b})):[]});
  $('#t-chaves table').classList.toggle('mb',escopo==='todos');
  const f=$('#filtro').value,q=$('#busca').value.trim().toLowerCase(),l=src.filter(p=>(!f||status(p)===f)&&(!q||(p.chave+' '+(p.nota||'')).toLowerCase().includes(q)));
  $('#vazio').hidden=!!l.length;$('#lista').closest('.tw').hidden=!l.length;
@@ -349,7 +366,7 @@ const cfgDe=b=>(D(b)&&D(b).config)||BANCOS[b].padrao;
 function cardRegras(b){
  const B=BANCOS[b],d=D(b);
  const logo=`<div class="lgbox"><img class="lg" src="${LOGOS[b]}" alt="${B.nome}"></div>`;
- if(!d||(modo==='servidor'&&!admKey))return`<div class="card" data-rb="${b}">${logo}<p class="hint" style="margin-top:14px">${modo==='servidor'&&!admKey?'Conecte com a chave da ADM para ver este banco.':'Carregando…'}</p></div>`;
+ if(!d||d.erro||(modo==='servidor'&&!admKey))return`<div class="card" data-rb="${b}">${logo}<p class="hint" style="margin-top:14px">${modo==='servidor'&&!admKey?'Conecte com a chave da ADM para ver este banco.':d&&d.erro?'Não foi possível carregar este banco: '+esc(d.erro):'Carregando…'}</p></div>`;
  const c=cfgDe(b);
  const j=Object.keys(B.padrao.juros).map(n=>`<div><label class="lab">${n} parcelas</label><input class="r-j" data-n="${n}" inputmode="decimal" value="${c.juros&&c.juros[n]!=null?c.juros[n]:B.padrao.juros[n]}"></div>`).join('');
  return`<div class="card" data-rb="${b}">${logo}
@@ -357,9 +374,10 @@ function cardRegras(b){
  <div><label class="lab">Multa (% da parcela)</label><input class="r-multa" inputmode="decimal" value="${c.multa}"></div></div>
  <p class="lab" style="margin-top:16px">Juros (${B.rot})</p><div class="g3">${j}</div>
  <p class="hint">${B.nota}</p>
- <div class="row" style="margin-top:14px"><button class="btn p" data-a="salvar">Salvar regras</button><button class="btn" data-a="padrao">Voltar ao padrão</button><span class="hint r-ok" style="margin:0;color:var(--ok)"></span></div>
- <p class="lab" style="margin-top:20px">Simulação · se o jogador pedir (C$)</p><input class="s-val" inputmode="numeric" value="1000" style="max-width:200px">
- <div class="sim"></div></div>`;
+ <div class="acts"><button class="btn p" data-a="salvar">Salvar regras</button><button class="btn" data-a="padrao">Restaurar padrão</button></div>
+ <p class="hint r-ok" style="margin:8px 0 0;min-height:1.2em;color:var(--ok);text-align:center"></p>
+ <div class="simbox"><div class="simh"><span class="lab">Simulação</span><label>Pedido <input class="s-val" inputmode="numeric" value="1000"> C$</label></div>
+ <div class="sim"></div></div></div>`;
 }
 function desenharRegras(){
  $('#regras-duo').innerHTML=(escopo==='todos'?BK:[banco]).map(cardRegras).join('');
@@ -372,7 +390,7 @@ function lerRegras(card){
 }
 function simular(card){
  const b=card.dataset.rb,B=BANCOS[b],c=lerRegras(card),v=num(card.querySelector('.s-val').value);
- card.querySelector('.sim').innerHTML=v?Object.keys(c.juros).map(n=>{const t=B.total(v,+n,c.juros[n]);return`<div>${n}x de <b>${fm(Math.ceil(t/n))} C$</b>Total ${fm(t)} C$ · juros ${fm(t-v)} C$</div>`}).join('')+(c.limite&&v>c.limite?'<div style="grid-column:1/-1;color:var(--bad)">Esse valor passa do limite.</div>':''):'';
+ card.querySelector('.sim').innerHTML=v?Object.keys(c.juros).map(n=>{const t=B.total(v,+n,c.juros[n]);return`<div><span>${n}x</span><b>${fm(Math.ceil(t/n))} C$</b><small>total ${fm(t)} · juros ${fm(t-v)}</small></div>`}).join('')+(c.limite&&v>c.limite?'<div class="aviso">Esse valor passa do limite.</div>':''):'';
 }
 async function gravarCfg(b,cfg){
  if(modo==='local'){let o={};try{o=JSON.parse(localStorage.getItem(LK(b)))||{}}catch(e){}o.config=cfg;localStorage.setItem(LK(b),JSON.stringify(o))}
@@ -415,7 +433,7 @@ const BK=['chrysos','nendo'];
 $$('img[data-logo]').forEach(i=>i.src=LOGOS[i.dataset.logo]);let todos={};
 function resumo(b){
  const B=BANCOS[b],d=b===banco?dados:todos[b];
- if(!d||(modo==='servidor'&&!admKey))return`<div class="card"><img class="lg" src="${LOGOS[b]}" alt="${B.nome}"><p class="hint" style="margin-top:14px">${modo==='servidor'&&!admKey?'Conecte com a chave da ADM para ver este banco.':'Carregando…'}</p></div>`;
+ if(!d||d.erro||(modo==='servidor'&&!admKey))return`<div class="card"><img class="lg" src="${LOGOS[b]}" alt="${B.nome}"><p class="hint" style="margin-top:14px">${modo==='servidor'&&!admKey?'Conecte com a chave da ADM para ver este banco.':d&&d.erro?'Não foi possível carregar este banco: '+esc(d.erro):'Carregando…'}</p></div>`;
  const P=d.premios,S=P.map(status),at=P.filter((p,i)=>S[i]==='Ativa'),cont=t=>S.filter(x=>x===t).length,c=d.config||B.padrao;
  const disp=at.reduce((a,p)=>a+p.valor*((p.max_usos||1)-(p.usos||0)),0),res=P.reduce((a,p)=>a+p.valor*(p.usos||0),0);
  const em=at.filter(p=>p.expira&&new Date(p.expira+'T23:59:59')-new Date()<7*864e5).length;
@@ -439,16 +457,16 @@ function dots(){const d=$('#duo'),n=d.children.length,p=$('#dots');p.hidden=n<2;
 function dotsUpd(){const d=$('#duo'),i=Math.round(d.scrollLeft/(d.clientWidth||1));[...$('#dots').children].forEach((x,k)=>x.classList.toggle('on',k===i))}
 $('#duo').addEventListener('scroll',dotsUpd,{passive:true});
 $('#duo').onclick=e=>{const g=e.target.closest('[data-abrir]');if(!g)return;banco=escopo=g.dataset.abrir;marca($$('#banco button'),$(`#banco [data-b=${banco}]`),'aria-pressed');escopoUI();$('#novas').hidden=$('#novasAc').hidden=true;recarregar();irTab('chaves')};
-async function carregarOutros(){
- for(const b of BK){if(b===banco)continue;
-  try{
-   if(modo==='local'){let o={};try{o=JSON.parse(localStorage.getItem(LK(b)))||{}}catch(e){}todos[b]={config:o.config||null,premios:o.premios||[]}}
-   else if(!admKey)todos[b]=null;
-   else{const[c,p]=await Promise.all([api('banco_admin_config_get',{banco:b}),api('banco_admin_premios',{banco:b})]);todos[b]={config:c.config||null,premios:p.premios||[]}}
-  }catch(e){todos[b]=null}
- }
- desenharLista();desenharRegras();
+async function carregarDados(b){
+ try{
+  if(modo==='local'){let o={};try{o=JSON.parse(localStorage.getItem(LK(b)))||{}}catch(e){}return{config:o.config||null,premios:o.premios||[]}}
+  if(!admKey)return null;
+  const[c,p]=await Promise.all([api('banco_admin_config_get',{banco:b}),api('banco_admin_premios',{banco:b})]);
+  return{config:c.config||null,premios:p.premios||[]};
+ }catch(e){return{erro:e.message||'falha ao carregar'}}
 }
+async function loadOutros(){await Promise.all(BK.filter(b=>b!==banco).map(async b=>{todos[b]=await carregarDados(b)}))}
+async function carregarOutros(){const my=_seq;await loadOutros();if(my!==_seq)return;desenharLista();desenharRegras()}
 function irTab(t){marca($$('.tabs button'),$(`.tabs [data-t=${t}]`),'aria-selected');['visao','chaves','regras','integ'].forEach(x=>$('#t-'+x).hidden=x!==t)}
 $$('[data-ir]').forEach(b=>b.onclick=()=>irTab(b.dataset.ir));
 
@@ -466,10 +484,12 @@ $$('.tabs button').forEach(b=>b.onclick=()=>irTab(b.dataset.t));
 let _seq=0;
 async function recarregar(aviso){
  const _my=++_seq;
+ const _po=loadOutros(); /* o outro banco carrega em paralelo */
  try{const _d=await DB.carregar();if(_my!==_seq)return;dados=_d;if(aviso)toast('Conectado');if(modo==='servidor'&&admKey)$('#srv').hidden=true}
  catch(x){if(_my!==_seq)return;dados={config:null,premios:[]};if(modo==='servidor')$('#srv').hidden=false;toast(x.message,1)}
  desenharLista();desenharRegras();
- carregarOutros();
+ await _po;if(_my!==_seq)return;
+ desenharLista();desenharRegras();
 }
 $('#admkey').value=admKey;
 escopoUI();
