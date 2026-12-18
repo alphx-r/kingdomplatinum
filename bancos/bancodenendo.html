@@ -515,6 +515,8 @@ html.sem-login body>*:not(#kp-gate){display:none!important}
 .caix-ico svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 @media(min-width:1000px){.caix-ico{display:none}}
 .sug{display:inline-block;margin:2px 6px 2px 0;padding:6px 14px;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer;transition:.15s}.sug:hover{background:#ffffff14}
+.pp .tag{display:block;margin-top:-2px;font-size:10px;font-weight:600;letter-spacing:.3px;color:var(--m)}.pp .tag.obolo{color:var(--ac2)}
+.taxa-info{margin:8px 0 0;font-size:12px;color:var(--m);min-height:16px;line-height:1.4}.taxa-info:empty{display:none}.det.forte{font-weight:600;padding-top:8px;border-top:1px solid var(--l)}
 </style>
 <script>/* acesso só com o login do Kingdom Platinum ativo */
 try{var _s=JSON.parse(localStorage.getItem('kp_ficha_sessao'));if(!(_s&&_s.token))document.documentElement.classList.add('sem-login')}catch(e){document.documentElement.classList.add('sem-login')}
@@ -593,7 +595,7 @@ try{var _s=JSON.parse(localStorage.getItem('kp_ficha_sessao'));if(!(_s&&_s.token
   </div>
   <form id="form" class="form" novalidate>
    <div class="field"><div class="lab-row"><label class="lab" for="para" id="quem">Para quem? Nome ou chave Óbolo</label><button type="button" class="colar" id="colar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-colar"/></svg>Colar chave</button></div><input id="para" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nome ou chave" aria-describedby="achado"><p id="achado" aria-live="polite"></p></div>
-   <div class="field"><label class="lab" for="valor" id="lab-valor">Valor a transferir (C$)</label><input id="valor" inputmode="numeric" placeholder="0" autocomplete="off"></div>
+   <div class="field"><label class="lab" for="valor" id="lab-valor">Valor a transferir (C$)</label><input id="valor" inputmode="numeric" placeholder="0" autocomplete="off"><p id="taxa-info" class="taxa-info" aria-live="polite"></p></div>
    <div class="field"><label class="lab" for="msg">Mensagem (opcional)</label><textarea id="msg" maxlength="120" autocomplete="off" rows="3"></textarea></div>
    <p class="erro" id="erro" role="alert"></p>
    <button class="btn p"><span id="btn-txt">Transferir</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-seta"/></svg></button>
@@ -826,7 +828,7 @@ function avRec(p){ // foto da ficha (com o enquadramento #kp-pos) ou a inicial
  return av}
 function pessoasRec(){
  const ps=(dados.pessoas||[]).slice(0,12);$('#rec-box').hidden=!ps.length;
- $('#rec-pessoas').replaceChildren(...ps.map(p=>{const t=el('button',null,'pp');t.type='button';t.dataset.n=p.nome;t.append(avRec(p),el('span',p.nome));t.onclick=()=>{$('#para').value=p.nome;achou(p);$('#valor').focus()};return t}));
+ $('#rec-pessoas').replaceChildren(...ps.map(p=>{const t=el('button',null,'pp');t.type='button';t.dataset.n=p.nome;t.append(avRec(p),el('span',p.nome));{const g=(dados.gratis||[]).includes(p.id);t.append(el('small',g?'Óbolo · grátis':'Nome · 5%','tag'+(g?' obolo':'')))}t.onclick=()=>{$('#para').value=p.nome;achou(p);$('#valor').focus()};return t}));
  marcaPP();
 }
 const DESK=()=>matchMedia('(min-width:1000px)').matches;
@@ -851,7 +853,7 @@ function ir(id,noPainel){
  const alvo=id,form=alvo==='transferir'||alvo==='cobrar'||alvo==='colar';
  if(form){
   $('#transferir').dataset.modo=alvo==='colar'?'colar':'tx';
-  cobrando=alvo==='cobrar';id='transferir';
+  cobrando=alvo==='cobrar';id='transferir';setTimeout(taxaInfo,0);
   $('#quem').textContent=cobrando?'Quem vai pagar? Nome ou chave Óbolo':'Para quem? Nome ou chave Óbolo';
   $('#lab-valor').textContent=cobrando?'Valor a receber (C$)':'Valor a transferir (C$)';
   $('#btn-txt').textContent=cobrando?'Cobrar':'Transferir';
@@ -911,7 +913,7 @@ function achar(q){
  return ini.length===1?ini[0]:null;
 }
 const marcaPP=()=>$$('#rec-pessoas .pp').forEach(b=>b.classList.toggle('sel',!!para&&b.dataset.n===para));
-const achou=p=>{para=p?p.nome:'';paraId=p&&p.id||'';$('#achado').textContent='';marcaPP()};
+const achou=p=>{para=p?p.nome:'';paraId=p&&p.id||'';$('#achado').textContent='';marcaPP();taxaInfo()};
 const sugestoes=j=>{
  const box=$('#achado');box.textContent='';
  if(j.achado)return;
@@ -928,7 +930,7 @@ $('#colar').onclick=async()=>{
  try{const t=(await navigator.clipboard.readText()).trim();if(!t)return;$('#para').value=t;$('#para').dispatchEvent(new Event('input'));$('#valor').focus()}
  catch(x){$('#erro').textContent='Não consegui colar. Cole direto no campo.'}
 };
-$('#valor').oninput=e=>{const n=e.target.value.replace(/\D/g,'').slice(0,9);e.target.value=n?fm(+n):'';$('#erro').textContent=''};
+$('#valor').oninput=e=>{const n=e.target.value.replace(/\D/g,'').slice(0,9);e.target.value=n?fm(+n):'';$('#erro').textContent='';taxaInfo()};
 $('#form').onsubmit=e=>{
  e.preventDefault();
  const v=+$('#valor').value.replace(/\D/g,''),msg=$('#msg').value.trim();
@@ -939,15 +941,31 @@ $('#form').onsubmit=e=>{
 };
 function botao(txt,cls,fn){const b=el('button',txt,'btn '+cls);b.onclick=fn;return b}
 const ehChaveObolo=q=>/^[a-z0-9]{4}-?ob-?(ch|ne)-?[a-z0-9]{4}$/i.test(String(q||'').trim());
-const taxaObolo=v=>cobrando||ehChaveObolo($('#para').value)||(paraId&&(dados.gratis||[]).includes(paraId))?0:Math.max(1,Math.ceil(v*.02)); // envio por nome: 2% (mín. 1 C$); pela Chave Óbolo é grátis
+const taxaObolo=v=>cobrando||ehChaveObolo($('#para').value)||(paraId&&(dados.gratis||[]).includes(paraId))?0:Math.max(1,Math.ceil(v*.05)); // envio por nome: 5% (mín. 1 C$); pela Chave Óbolo é grátis
+const PCT_TAXA=5;
+const detT=(k,v,forte)=>{const x=el('p',null,'det'+(forte?' forte':''));x.append(el('small',k),el('span',v));return x};
+function blocoTaxa(v){ // quadro da confirmação: valor, taxa e total que sai da conta
+ if(cobrando)return [];
+ const t=taxaObolo(v);
+ return t?[detT('Valor enviado',fm(v)+'C$'),detT('Taxa por nome ('+PCT_TAXA+'%)','+ '+fm(t)+'C$'),detT('Total debitado',fm(v+t)+'C$',true),el('p','Pela Chave Óbolo não há taxa.','lab')]:[detT('Taxa de envio','Grátis')];
+}
+function taxaInfo(){ // dica ao vivo embaixo do valor
+ const e=$('#taxa-info');if(!e)return;
+ const v=+$('#valor').value.replace(/\D/g,'');
+ if(cobrando){e.textContent='';return}
+ if(!v){e.textContent='Envio por nome: taxa de '+PCT_TAXA+'%. Pela Chave Óbolo, sem taxa.';return}
+ const t=taxaObolo(v);
+ e.textContent=t?'Taxa por nome: '+fm(t)+'C$ · total debitado '+fm(v+t)+'C$':'Sem taxa de envio.';
+}
 function confirmar(nome,v,msg){
  const d=$('#dlg');
- d.replaceChildren(el('span',cobrando?'VOCÊ VAI COBRAR':'VOCÊ VAI ENVIAR VIA ÓBOLO','lab'),el('p',fm(v)+'C$','big'),el('p',(cobrando?'de ':'para ')+nome),el('p',msg,'lab'),...(taxaObolo(v)?[el('p','Taxa por nome (2%): '+fm(taxaObolo(v))+'C$ · total '+fm(v+taxaObolo(v))+'C$','lab')]:[]),
+ d.replaceChildren(el('span',cobrando?'VOCÊ VAI COBRAR':'VOCÊ VAI ENVIAR VIA ÓBOLO','lab'),el('p',fm(v)+'C$','big'),el('p',(cobrando?'de ':'para ')+nome),el('p',msg,'lab'),...blocoTaxa(v),
   botao(cobrando?'Enviar cobrança':'Confirmar envio','p',()=>enviar(nome,v,msg)),botao('Cancelar','',()=>d.close()));
  d.showModal();
 }
 async function enviar(nome,v,msg){
  if(enviando)return;
+ const tx=taxaObolo(v);
  if(ONLINE){
   enviando=true;
   try{aplicar(await rpc(cobrando?'banco_cobrar':'banco_transferir',{para:paraId,valor:v,msg,q:$('#para').value}))}
@@ -955,7 +973,7 @@ async function enviar(nome,v,msg){
   finally{enviando=false}
  }else if(!cobrando){dados.saldo-=v;dados.movs.unshift({t:nome,i:'Transferência enviada · agora',msg,v:-v})}
  $('#form').reset();para='';paraId='';$('#achado').textContent='';
- $('#dlg').replaceChildren(el('div','✓','ok'),el('h2',cobrando?'Cobrança enviada':'Enviado via Óbolo'),el('p',fm(v)+'C$ '+(cobrando?'de ':'para ')+nome),
+ $('#dlg').replaceChildren(el('div','✓','ok'),el('h2',cobrando?'Cobrança enviada':'Enviado via Óbolo'),el('p',fm(v)+'C$ '+(cobrando?'de ':'para ')+nome),...(tx?[el('p','Taxa por nome: '+fm(tx)+'C$ · total debitado '+fm(v+tx)+'C$','lab')]:[]),
   botao('Voltar ao início','p',()=>$('#dlg').close()));
  $('#dlg').onclose=()=>{$('#dlg').onclose=null;ir('inicio')};
 }
