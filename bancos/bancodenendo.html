@@ -228,6 +228,7 @@ dialog[open]{animation:up .3s ease}@keyframes up{from{transform:translateY(100%)
 dialog::backdrop{background:#000c}
 dialog h2{margin-bottom:10px}
 dialog p{margin:6px 0}
+li.mv.cob{border-left:3px solid var(--ac2);padding-left:10px;background:var(--soft)}
 dialog .btn{margin-top:14px}
 dialog input{text-align:center}
 .big{font:600 48px var(--num);margin:8px 0;color:var(--ac)}
@@ -685,7 +686,7 @@ function aplicar(j){
  const c=j.conta,p=j.perfil||{};
  if(j.recentes)dados.pessoas=j.recentes;
  Object.assign(dados,{nome:p.nome||c.nome||'',classe:p.classe||'',conta:p.conta||'',agencia:p.agencia||'0001',nivel:p.nivel||'',desde:p.desde||'',usuario:p.usuario||'',email:p.email||'',chave:p.chave||''});
- dados.saldo=c.saldo;divida=c.emp||null;dados.est=c.est||null;dados.score=j.score||null;
+ dados.saldo=c.saldo;divida=c.emp||null;cobr=c.cobrancas||[];dados.est=c.est||null;dados.score=j.score||null;
  dados.movs=c.movs.map(m=>sepMsg({t:m.t,i:m.i+(m.data?' · '+dataBR(m.data):''),v:m.v,msg:m.msg||'',id:m.id,dev:m.dev,devolvido:m.devolvido}));
  if(FICHA&&CLASSES[FICHA])dados.classe=CLASSES[FICHA];
  perfil();render();contar();emprestimo();classeDaFicha();
@@ -694,6 +695,7 @@ function aplicar(j){
  $('#princ').hidden=pr;
  $('#tot-info').textContent='Total na ficha (os dois bancos): '+fm(j.total!=null?j.total:c.saldo)+'C$';
  $('#trocar').hidden=false;
+ avisarCob();
 }
 function iniciarPoll(){clearInterval(poll);poll=setInterval(()=>rpc('banco_estado').then(r=>{if(!r.primeiroAcesso)aplicar(r)},()=>{}),60000)}
 const telaCarga=on=>{$('#carregando').hidden=!on};
@@ -778,17 +780,17 @@ function contar(){
 }
 function linhas(ul,itens){
  ul.replaceChildren(...itens.map((m,n)=>{
-  const li=el('li',null,'mv'+(m.v>0?' in':''));li.style.animationDelay=n*60+'ms';
+  const li=el('li',null,'mv'+(m.v>0?' in':'')+(m.cob?' cob':''));li.style.animationDelay=n*60+'ms';
   const d=el('div',m.t);d.append(el('small',m.i));
   li.tabIndex=0;li.setAttribute('role','button');li.setAttribute('aria-haspopup','dialog');
-  li.onclick=()=>detalhes(m);li.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();detalhes(m)}};
+  const abrir=()=>m.cob?cobDialogo(m.cob):detalhes(m);li.onclick=abrir;li.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();abrir()}};
   li.append((()=>{const x=el('span',null,'ic');x.append(sv(m.v>0?'ic-entrada':'ic-saida'));return x})(),d,el('b',(m.v>0?'+ ':'− ')+fm(m.v)+'C$'));return li}));
  if(!itens.length)ul.append(el('li','Nada por aqui ainda.','mv'));
 }
 function render(){
  if(!ONLINE)try{localStorage.setItem('nendo',JSON.stringify({saldo:dados.saldo,movs:dados.movs,divida}))}catch(e){}
  perfilMov();
- pessoasRec();linhas($('#recentes'),dados.movs.filter(m=>!fh||Math.sign(m.v)===fh).slice(0,DESK()?12:5));
+ pessoasRec();linhas($('#recentes'),[...cobItens(),...dados.movs.filter(m=>!fh||Math.sign(m.v)===fh).slice(0,DESK()?12:5)]);
  linhas($('#lista'),dados.movs.filter(m=>!filtro||Math.sign(m.v)===filtro));
 }
 function avRec(p){ // foto da ficha (com o enquadramento #kp-pos) ou a inicial
@@ -911,16 +913,40 @@ function confirmar(nome,v,msg){
 }
 async function enviar(nome,v,msg){
  if(enviando)return;
- if(ONLINE&&!cobrando){
+ if(ONLINE){
   enviando=true;
-  try{aplicar(await rpc('banco_transferir',{para:paraId,valor:v,msg}))}
-  catch(x){$('#dlg').replaceChildren(el('h2','Não foi possível enviar pelo Óbolo'),el('p',x.message),botao('Fechar','p',()=>$('#dlg').close()));return}
+  try{aplicar(await rpc(cobrando?'banco_cobrar':'banco_transferir',{para:paraId,valor:v,msg}))}
+  catch(x){$('#dlg').replaceChildren(el('h2',cobrando?'Não foi possível enviar a cobrança':'Não foi possível enviar pelo Óbolo'),el('p',x.message),botao('Fechar','p',()=>$('#dlg').close()));return}
   finally{enviando=false}
  }else if(!cobrando){dados.saldo-=v;dados.movs.unshift({t:nome,i:'Transferência enviada · agora',msg,v:-v})}
  $('#form').reset();para='';paraId='';$('#achado').textContent='';
  $('#dlg').replaceChildren(el('div','✓','ok'),el('h2',cobrando?'Cobrança enviada':'Enviado via Óbolo'),el('p',fm(v)+'C$ '+(cobrando?'de ':'para ')+nome),
   botao('Voltar ao início','p',()=>$('#dlg').close()));
  $('#dlg').onclose=()=>{$('#dlg').onclose=null;ir('inicio')};
+}
+
+
+/* COBRANÇAS: "Receber" manda a cobrança para a conta de quem vai pagar; ela aparece no Início dele */
+let cobr=[];const cobVistas=new Set();
+const cobItens=()=>cobr.map(k=>({t:k.nome,i:'Cobrança pendente'+(k.msg?' · '+k.msg:'')+' · '+dataBR(k.data),v:-k.valor,cob:k}));
+function cobDialogo(k){
+ const d=$('#dlg');
+ d.replaceChildren(el('span','VOCÊ FOI COBRADO','lab'),el('p',fm(k.valor)+'C$','big'),el('p','por '+k.nome),el('p',k.msg||'','lab'),
+  botao('Pagar '+fm(k.valor)+'C$','p',()=>cobServidor('banco_cobranca_pagar',k,'Cobrança paga',fm(k.valor)+'C$ para '+k.nome)),
+  botao('Recusar cobrança','',()=>cobServidor('banco_cobranca_recusar',k,'Cobrança recusada','')),
+  botao('Decidir depois','',()=>d.close()));
+ if(!d.open)d.showModal();
+}
+async function cobServidor(acao,k,titulo,sub){
+ if(enviando)return;enviando=true;
+ const d=$('#dlg');
+ try{aplicar(await rpc(acao,{cid:k.id}));d.replaceChildren(el('div','✓','ok'),el('h2',titulo),el('p',sub),botao('Fechar','p',()=>d.close()))}
+ catch(x){d.replaceChildren(el('h2','Não foi possível concluir'),el('p',x.message),botao('Fechar','p',()=>d.close()))}
+ finally{enviando=false}
+}
+function avisarCob(){ // abre o aviso de uma cobrança ainda não vista (uma por vez; as outras ficam na lista do Início)
+ const nova=cobr.find(k=>!cobVistas.has(k.id));
+ if(nova&&!$('#dlg').open){cobVistas.add(nova.id);cobDialogo(nova)}
 }
 
 /* PREMIAÇÃO: chaves copia e cola criadas pela administração */
