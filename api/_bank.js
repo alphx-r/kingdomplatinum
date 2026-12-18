@@ -826,9 +826,44 @@ async function admin(acao, body = {}, res, aposMudar) {
   } catch (e) { return res.status(400).json({ error: e.message }); }
 }
 
+// ---- pagamento nas lojas (stores.html) ----
+// forma: 'obolo' (qualquer banco) · 'debito' (só no banco com cartões, o Chrysos; usa um cartão da conta, não bloqueado)
+// valor > 0 = compra (debita) · valor < 0 = venda (credita) · estorno = desfaz um lançamento da loja que não se concretizou
+const FORMAS_LOJA = { obolo: 'Óbolo', debito: 'Débito' };
+async function pagarLoja(b, id, { valor, forma, cid, tipo, loja, estorno }) {
+  valor = Math.trunc(Number(valor));
+  if (!Number.isInteger(valor) || valor === 0) throw new Error('Valor inválido');
+  forma = String(forma || 'obolo');
+  if (!FORMAS_LOJA[forma]) throw new Error('Forma de pagamento inválida');
+  if (forma === 'debito' && !BANCOS[b].cartoes) throw new Error(`O ${BANCOS[b].nome} não tem cartão de débito`);
+  if (forma === 'debito' && valor < 0 && !estorno) throw new Error('O débito só vale para compras');
+  const nome = String(loja || 'Loja').slice(0, 60);
+  const rotulo = estorno ? 'Estorno' : valor > 0 ? 'Compra' : 'Venda';
+  return alterar(b, id, 'bank: loja', c => {
+    let via = FORMAS_LOJA[forma];
+    if (forma === 'debito') {
+      const k = c.cartoes.find(x => cid ? x.id === cid : x.principal) || c.cartoes[0];
+      if (!k) throw new Error('Você não tem cartão neste banco');
+      if (k.bloqueado) throw new Error(`O cartão ${k.nome} está bloqueado`);
+      via += ` ····${k.final}`;
+    }
+    const i = `${rotulo} · ${via}`;
+    const e = c.est, x = (e.mensal[hoje().slice(0, 7)] ||= { e: 0, s: 0 });
+    if (estorno && valor < 0) { // desfaz uma venda: tira o que tinha entrado
+      if (-valor > c.saldo) throw new Error('Saldo insuficiente para estornar');
+      c.saldo += valor; e.ent = Math.max(0, e.ent + valor); x.e = Math.max(0, x.e + valor);
+      c.movs.unshift({ id: novoId(), t: nome, i, v: valor, data: hoje() }); c.movs.length = Math.min(c.movs.length, 50);
+    } else if (valor > 0 && !estorno) {
+      if (valor > c.saldo) throw new Error(`Saldo insuficiente no ${BANCOS[b].nome}`);
+      lancar(c, nome, i, -valor);
+    } else lancar(c, nome, i, Math.abs(valor), estorno); // venda (entrada) ou estorno de compra
+    return c;
+  });
+}
+
 // ---- ponto único de entrada, para o api/ficha-salvar.js ----
 // acao: 'banco_estado' | 'banco_abrir' | 'banco_principal' | 'banco_achar' | 'banco_transferir' | 'banco_cobrar' | 'banco_cobranca_pagar' | 'banco_cobranca_recusar' | 'banco_caixinha_criar' | 'banco_caixinha_guardar' | 'banco_caixinha_resgatar' | 'banco_caixinha_excluir' | 'banco_emprestimo' |
-//       'banco_pagar' | 'banco_resgatar' | 'banco_cartao_criar' | 'banco_cartao_editar' | 'banco_cartao_excluir'
+//       'banco_pagar' | 'banco_loja' | 'banco_resgatar' | 'banco_cartao_criar' | 'banco_cartao_editar' | 'banco_cartao_excluir'
 // b: 'chrysos' | 'nendo' · id: slug da ficha DONO da sessão (já validado) · body: corpo da requisição
 // ctx.perfil: perfilDe(...) · ctx.total: dinheiro total que a ficha tem hoje · ctx.pessoas: [{ id, nome, usuario, email, chave }]
 //   (só quem já tem conta neste banco)
@@ -881,6 +916,7 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     }
     case 'banco_emprestimo': return saida(await pedirEmprestimo(b, id, Number(body.valor), Number(body.n), Number(body.dia)));
     case 'banco_pagar': return saida(await pagar(b, id));
+    case 'banco_loja': return saida(await pagarLoja(b, id, { valor: body.valor, forma: body.forma, cid: String(body.cid || ''), tipo: body.tipo, loja: body.loja_nome || body.loja, estorno: body.estorno === true }));
     case 'banco_cartao_criar': return saida(await criarCartao(b, id, body.nome, body.cor));
     case 'banco_cartao_editar': return saida(await editarCartao(b, id, body.cid, body));
     case 'banco_cartao_excluir': return saida(await excluirCartao(b, id, body.cid));
