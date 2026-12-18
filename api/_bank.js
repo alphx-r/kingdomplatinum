@@ -11,6 +11,20 @@ const BANCOS = {
   chrysos: { nome: 'Chrysos Bank', sufixo: 'CHRYSOS', ativo: true, cartoes: true, juros: { 3: .03, 6: .05, 12: .08 }, limite: 10000, multa: .10 },
   nendo: { nome: 'Banco de Nendo', sufixo: 'NENDO', ativo: true, cartoes: false, juros: { 3: .04, 6: .06, 12: .09 }, limite: 12000, multa: .05 },
 };
+// Limite semanal de Óbolo: no máximo LIMITE_SEMANAL C$ por semana (domingo a sábado) de um personagem para o MESMO personagem,
+// somando os dois bancos. Devolução de Óbolo não conta (e abate do total do personagem que enviou).
+const LIMITE_SEMANAL = 5000;
+const MAX_COBRANCAS = 10; // cobranças pendentes de uma mesma pessoa para outra
+const br = n => Number(n).toLocaleString('pt-BR');
+// a semana usa a data REAL de Fortaleza: hoje() está 10 anos à frente e isso desloca o dia da semana
+const semanaIni = () => {
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()).split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  t.setUTCDate(t.getUTCDate() - t.getUTCDay()); // getUTCDay: 0 = domingo
+  return t.toISOString().slice(0, 10);
+};
+// quanto esta conta já enviou a `pid` na semana `sem` (c.lim = { sem, para: { <id>: valor } })
+const enviadoSemana = (c, pid, sem) => (c.lim?.sem === sem ? c.lim.para?.[pid] || 0 : 0);
 const bancoOk = b => Object.hasOwn(BANCOS, b);
 const outroDe = b => Object.keys(BANCOS).find(x => x !== b);
 const DIR = b => `https://api.github.com/repos/${REPO}/contents/data/bank/${b}`;
@@ -56,7 +70,7 @@ async function alterar(b, id, msg, fn, nova) {
 
 // o RPG se passa 10 anos à frente
 const hoje = () => {
-  const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza' }).format(new Date());
+  const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   return Number(d.slice(0, 4)) + 10 + d.slice(4);
 };
 // dia inexistente no mês cai no 1º do mês seguinte (mes começa em 0)
@@ -136,6 +150,7 @@ function garantir(c) {
   c.criada ||= hoje();
   c.est ||= derivar(c);
   c.cartoes ||= [];
+  c.cobrancas ||= []; // cobranças recebidas, ainda não pagas: [{ id, de, nome, valor, msg, data }]
   if (BANCOS[c.banco]?.cartoes && !c.cartoes.length) c.cartoes = [novoCartao(c, 'Cartão principal', 'ouro', true)];
 }
 
@@ -266,13 +281,21 @@ const pagar = (b, id) => alterar(b, id, 'bank: parcela', c => {
 // Transferência mexe em dois arquivos: debita quem envia, credita quem recebe e,
 // se o crédito falhar, devolve o valor (estorno) para ninguém perder dinheiro.
 // Quem recebe precisa já ter conta neste banco.
+// Limite semanal: ver LIMITE_SEMANAL. O acumulado fica em c.lim da conta de quem envia, em cada banco.
 async function transferir(b, de, p, valor, msg, devolve) {
   if (de === p.id || !idOk(p.id) || !Number.isInteger(valor) || valor < 1) throw new Error('Transferência inválida');
   if (devolve) msg = DEVOLUCAO;
   else if (String(msg || '').trim() === DEVOLUCAO) throw new Error('Use o botão "Devolver Óbolo" para devolver');
   const extra = msg ? ' · ' + String(msg).slice(0, 120) : '';
   if (!await lerConta(b, p.id)) throw new Error(`${p.nome} ainda não abriu conta no ${BANCOS[b].nome}`);
-  const nomeDest = p.nome;
+  const nomeDest = p.nome, sem = semanaIni();
+  // o que já foi enviado a esta pessoa nesta semana pelo(s) OUTRO(s) banco(s); o deste banco é lido dentro da gravação
+  let outros = 0;
+  if (!devolve) for (const x of Object.keys(BANCOS).filter(x => x !== b)) {
+    const o = await lerConta(x, de);
+    if (o) outros += enviadoSemana(o, p.id, sem);
+  }
+  let semOrig = null;
   const a = await alterar(b, de, 'bank: transferência', c => {
     // devolução: a marca no lançamento original e o débito são gravados juntos, então só vale uma vez
     let orig = null;
@@ -282,28 +305,78 @@ async function transferir(b, de, p, valor, msg, devolve) {
       if (orig.dev || orig.i.includes(DEVOLUCAO)) throw new Error('Um Óbolo devolvido não pode ser devolvido de novo');
       if (orig.devolvido) throw new Error('Esse Óbolo já foi devolvido');
       if (orig.v !== valor || (orig.de ? orig.de !== p.id : orig.t !== nomeDest)) throw new Error('A devolução não confere com o Óbolo recebido');
+      semOrig = orig.sem || null;
+    } else {
+      const ja = enviadoSemana(c, p.id, sem) + outros, resta = Math.max(0, LIMITE_SEMANAL - ja);
+      if (ja + valor > LIMITE_SEMANAL) throw new Error(`Limite semanal: cada personagem só pode enviar até ${br(LIMITE_SEMANAL)} C$ por semana (domingo a sábado) para o mesmo personagem, somando os dois bancos. Nesta semana você já enviou ${br(ja)} C$ para ${nomeDest}` + (resta ? ` e ainda pode enviar ${br(resta)} C$.` : '. O limite renova no domingo.'));
     }
     if (valor > c.saldo) throw new Error('Saldo insuficiente');
     if (orig) orig.devolvido = true;
+    else {
+      if (c.lim?.sem !== sem) c.lim = { sem, para: {} };
+      c.lim.para[p.id] = (c.lim.para[p.id] || 0) + valor;
+    }
     lancar(c, nomeDest, 'Transferência enviada' + extra, -valor).para = p.id;
     return c;
   });
   try {
     await alterar(b, p.id, 'bank: transferência', c => {
       const m = lancar(c, a.nome, 'Transferência recebida' + extra, valor);
-      m.de = de;
-      if (devolve) m.dev = true;
+      m.de = de; m.sem = sem;
+      if (devolve) {
+        m.dev = true;
+        // devolvido na mesma semana do envio: abate do que quem enviou já usou do limite
+        if (semOrig === sem && c.lim?.sem === sem) c.lim.para[de] = Math.max(0, (c.lim.para[de] || 0) - valor);
+      }
     });
   } catch (e) {
     await alterar(b, de, 'bank: estorno', c => {
       const orig = devolve && c.movs.find(m => m.id === devolve);
       if (orig) delete orig.devolvido;
+      else if (c.lim?.sem === sem) c.lim.para[p.id] = Math.max(0, (c.lim.para[p.id] || 0) - valor);
       lancar(c, nomeDest, 'Estorno' + extra, valor, true);
     }).catch(() => {});
     throw new Error('Não foi possível concluir a transferência. O valor foi devolvido.');
   }
   return a;
 }
+
+// ---- cobranças ("Receber" no app): ficam na conta de QUEM É COBRADO até ele pagar ou recusar ----
+// Pagar = uma transferência normal do cobrado para quem cobrou (então vale o limite semanal).
+async function cobrar(b, id, perfil, p, valor, msg) {
+  if (id === p.id || !idOk(p.id) || !Number.isInteger(valor) || valor < 1) throw new Error('Cobrança inválida');
+  if (valor > LIMITE_SEMANAL) throw new Error(`A cobrança não pode passar de ${br(LIMITE_SEMANAL)} C$ (limite semanal entre dois personagens).`);
+  if (!await lerConta(b, p.id)) throw new Error(`${p.nome} ainda não abriu conta no ${BANCOS[b].nome}`);
+  const texto = String(msg || '').trim().slice(0, 120);
+  await alterar(b, p.id, 'bank: cobrança', c => {
+    if (c.cobrancas.filter(x => x.de === id).length >= MAX_COBRANCAS) throw new Error(`${p.nome} já tem ${MAX_COBRANCAS} cobranças suas pendentes`);
+    c.cobrancas.unshift({ id: novoId(), de: id, nome: perfil.nome || id, valor, msg: texto, data: hoje() });
+    c.cobrancas.length = Math.min(c.cobrancas.length, 30);
+  });
+}
+async function pagarCobranca(b, id, cid) {
+  let cb = null;
+  // tira a cobrança e confere o saldo numa gravação só: um duplo clique não paga duas vezes
+  await alterar(b, id, 'bank: cobrança paga', c => {
+    const i = c.cobrancas.findIndex(x => x.id === cid);
+    if (i < 0) throw new Error('Cobrança não encontrada (já foi paga, recusada ou cancelada)');
+    if (c.cobrancas[i].valor > c.saldo) throw new Error('Saldo insuficiente');
+    cb = c.cobrancas.splice(i, 1)[0];
+  });
+  try {
+    const conta = await transferir(b, id, { id: cb.de, nome: cb.nome }, cb.valor, cb.msg ? `Cobrança: ${cb.msg}` : 'Cobrança');
+    return { conta, de: cb.de };
+  } catch (e) { // não saiu (limite semanal, saldo, conta…): a cobrança volta para a lista
+    await alterar(b, id, 'bank: cobrança devolvida', c => { if (!c.cobrancas.some(x => x.id === cb.id)) c.cobrancas.unshift(cb); }).catch(() => {});
+    throw e;
+  }
+}
+const recusarCobranca = (b, id, cid) => alterar(b, id, 'bank: cobrança recusada', c => {
+  const n = c.cobrancas.length;
+  c.cobrancas = c.cobrancas.filter(x => x.id !== cid);
+  if (c.cobrancas.length === n) throw new Error('Cobrança não encontrada');
+  return c;
+});
 
 // ---- cartões (até 5 por conta; sempre exatamente um principal) ----
 const nomeCartao = n => {
@@ -450,6 +523,25 @@ async function resgatar(b, id, chave, perfil = {}) {
   return { conta, valor };
 }
 
+// aba Contas do painel banco.html: uma entrada por conta aberta, com saldo, empréstimo e extrato (até 50 lançamentos)
+async function resumoContas(b) {
+  const ids = await contas(b), saida = [];
+  for (let i = 0; i < ids.length; i += 8) {   // 8 leituras do GitHub por vez
+    saida.push(...await Promise.all(ids.slice(i, i + 8).map(async id => {
+      try {
+        const c = await lerConta(b, id);
+        if (!c) return null;
+        const e = c.emp;
+        return { id, nome: c.nome || id, saldo: c.saldo, criada: c.criada, principal: !!c.principal, cartoes: c.cartoes.length,
+          ent: c.est.ent, sai: c.est.sai, ultima: c.movs[0]?.data || '',
+          emp: e ? { total: e.total, resta: e.resta, parcela: e.parcela, multadas: e.multadas } : null,
+          movs: c.movs.slice(0, 50).map(m => ({ t: m.t, i: m.i, v: m.v, data: m.data })) };
+      } catch (err) { return { id, erro: err.message }; }   // uma conta com problema não esconde as outras
+    })));
+  }
+  return saida.filter(Boolean);
+}
+
 // ações do painel banco.html (não usam sessão de ficha: valem só com a BANCO_ADM_KEY)
 async function admin(acao, body = {}, res) {
   try {
@@ -496,13 +588,14 @@ async function admin(acao, body = {}, res) {
           return { nova: lista };
         });
         return res.json({ ok: true });
+      case 'banco_admin_contas': return res.json({ ok: true, contas: await resumoContas(b) });   // aba Contas do painel
       default: throw new Error('Ação desconhecida');
     }
   } catch (e) { return res.status(400).json({ error: e.message }); }
 }
 
 // ---- ponto único de entrada, para o api/ficha-salvar.js ----
-// acao: 'banco_estado' | 'banco_abrir' | 'banco_principal' | 'banco_achar' | 'banco_transferir' | 'banco_emprestimo' |
+// acao: 'banco_estado' | 'banco_abrir' | 'banco_principal' | 'banco_achar' | 'banco_transferir' | 'banco_cobrar' | 'banco_cobranca_pagar' | 'banco_cobranca_recusar' | 'banco_emprestimo' |
 //       'banco_pagar' | 'banco_resgatar' | 'banco_cartao_criar' | 'banco_cartao_editar' | 'banco_cartao_excluir'
 // b: 'chrysos' | 'nendo' · id: slug da ficha DONO da sessão (já validado) · body: corpo da requisição
 // ctx.perfil: perfilDe(...) · ctx.total: dinheiro total que a ficha tem hoje · ctx.pessoas: [{ id, nome, usuario, email, chave }]
@@ -534,6 +627,17 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
       if (!p) throw new Error('Treinador não encontrado');
       return saida(await transferir(b, id, p, Number(body.valor), body.msg, body.devolve ? String(body.devolve) : ''), [p.id]);
     }
+    case 'banco_cobrar': {
+      const p = pessoas.find(x => x.id === body.para);
+      if (!p) throw new Error('Treinador não encontrado');
+      await cobrar(b, id, perfil, p, Number(body.valor), body.msg);
+      return saida(await lerConta(b, id));
+    }
+    case 'banco_cobranca_pagar': {
+      const r = await pagarCobranca(b, id, String(body.cid || ''));
+      return saida(r.conta, [r.de]);
+    }
+    case 'banco_cobranca_recusar': return saida(await recusarCobranca(b, id, String(body.cid || '')));
     case 'banco_resgatar': {
       const r = await resgatar(b, id, body.chave, perfil);
       return { ...await saida(r.conta), premio: { valor: r.valor } };
@@ -581,4 +685,4 @@ async function cron(req, res) {
   }
 }
 
-module.exports = { COR_MIN, admin, banco, cron, debitar, score, perfilDe, contas, totalBancos, BANCOS };
+module.exports = { LIMITE_SEMANAL, COR_MIN, admin, banco, cron, debitar, score, perfilDe, contas, totalBancos, BANCOS };
