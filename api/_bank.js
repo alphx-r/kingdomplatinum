@@ -412,7 +412,15 @@ async function alterarPremios(b, fn) {
 }
 const idChave = k => sha(k).toString('hex');
 
-async function resgatar(b, id, chave) {
+// chave vinculada a uma pessoa (campo `para`): vale o slug da ficha, o nome, o @usuário ou a Chave Óbolo (de qualquer banco)
+function ehPessoa(para, id, perfil = {}) {
+  const t = limpo(para).replace(/^@/, ''), k = t.replace(/[^a-z0-9]/g, '');
+  if (!t) return true;
+  const obolos = Object.keys(BANCOS).map(x => chaveObolo(x, id).toLowerCase().replace(/-/g, ''));
+  return t === limpo(id) || t === limpo(perfil.nome) || t === limpo(perfil.usuario).replace(/^@/, '') || (!!k && obolos.includes(k));
+}
+
+async function resgatar(b, id, chave, perfil = {}) {
   const k = String(chave || '').trim().toUpperCase();
   if (!CHAVE_RE.test(k)) throw new Error('Chave inválida');
   if (!await lerConta(b, id)) throw new Error('Abra sua conta antes de resgatar');
@@ -420,6 +428,7 @@ async function resgatar(b, id, chave) {
   const valor = await alterarPremios(b, lista => {
     const p = lista.find(x => x.id === h);
     if (!p || p.revogada) throw new Error('Chave inválida');
+    if (p.para && !ehPessoa(p.para, id, perfil)) throw new Error('Essa chave foi feita para outra pessoa');
     // a validade é a data real escolhida no painel; hoje() está 10 anos à frente
     if (p.expira && p.expira < (Number(dia.slice(0, 4)) - 10) + dia.slice(4)) throw new Error('Chave expirada');
     if ((p.por || []).includes(id)) throw new Error('Você já resgatou essa chave');
@@ -463,11 +472,20 @@ async function admin(acao, body = {}, res) {
           if (!CHAVE_RE.test(p.chave) || !Number.isSafeInteger(p.valor) || p.valor < 1 ||
               !Number.isSafeInteger(p.max_usos) || p.max_usos < 1 || !/^(\d{4}-\d{2}-\d{2})?$/.test(p.expira || '')) throw new Error('Chave ou valor inválido');
           return { id: idChave(p.chave), cifra: cifrar(p.chave), valor: p.valor, max_usos: p.max_usos, expira: p.expira || '',
-            nota: String(p.nota || '').slice(0, 80), revogada: false, criada: new Date().toISOString(), por: [] };
+            nota: String(p.nota || '').slice(0, 80), ...(String(p.para || '').trim() ? { para: String(p.para).trim().slice(0, 60) } : {}), revogada: false, criada: new Date().toISOString(), por: [] };
         });
         await alterarPremios(b, lista => ({ nova: [...prontas, ...lista.filter(x => !prontas.some(n => n.id === x.id))] }));
         return res.json({ ok: true });
       }
+      case 'banco_admin_premio_vincular':
+        await alterarPremios(b, lista => {
+          const p = lista.find(x => x.id === idChave(chave));
+          if (!p) throw new Error('Chave não encontrada');
+          const para = String(body.para || '').trim().slice(0, 60);
+          if (para) p.para = para; else delete p.para; // vazio = qualquer pessoa
+          return { nova: lista };
+        });
+        return res.json({ ok: true });
       case 'banco_admin_premio_revogar':
       case 'banco_admin_premio_excluir':
         await alterarPremios(b, lista => {
@@ -517,7 +535,7 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
       return saida(await transferir(b, id, p, Number(body.valor), body.msg, body.devolve ? String(body.devolve) : ''), [p.id]);
     }
     case 'banco_resgatar': {
-      const r = await resgatar(b, id, body.chave);
+      const r = await resgatar(b, id, body.chave, perfil);
       return { ...await saida(r.conta), premio: { valor: r.valor } };
     }
     case 'banco_emprestimo': return saida(await pedirEmprestimo(b, id, Number(body.valor), Number(body.n), Number(body.dia)));
