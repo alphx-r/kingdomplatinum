@@ -325,7 +325,8 @@ banco_admin_premio_excluir { banco, admin, chave }
 banco_admin_premio_reverter { banco, admin, chave, id }   → { debitado, faltou }   // desfaz UM resgate (id = slug do player) e libera o uso
 banco_admin_contas      { banco, admin }                → { contas: [...] }   // aba Contas: uma entrada por conta aberta
 
-config = { limite, multa, juros: { "3": 3, "6": 5, "12": 8 } }       // multa e juros em %
+config = { limite, multa, juros: { "3": 3, "6": 5, "12": 8 },        // multa e juros em %
+           parcelamento: { semJuros: 3, max: 6, juros: 2 } }       // só Chrysos (cartão): sem juros até Nx, máx. Mx, juros % ao mês
 conta  = { id, nome, saldo, criada, principal, cartoes, ent, sai, ultima, emp: { total, resta, parcela, multadas } | null,
            movs: [{ t, i, v, data }] }                                     // movs: até 50, do mais novo para o mais antigo
 premio = { chave, valor, usos, max_usos, expira, nota, para, revogada, criada, excesso, resgates: [{ id, nome, b, em, v }] }   // usos soma os dois bancos   // para: opcional</pre>
@@ -373,7 +374,7 @@ const num=v=>+String(v).replace(/\D/g,'');
 
 /* regras padrão de cada banco (as mesmas que estão dentro de cada arquivo do banco) */
 const BANCOS={
- chrysos:{nome:'Chrysos Bank',padrao:{limite:10000,multa:10,juros:{3:3,6:5,12:8}},rot:'% ao mês',nota:'Juro ao mês: total = valor × (1 + juros × meses).',total:(v,n,j)=>Math.round(v*(1+j/100*n))},
+ chrysos:{nome:'Chrysos Bank',padrao:{limite:10000,multa:10,juros:{3:3,6:5,12:8},parcelamento:{semJuros:3,max:6,juros:2}},rot:'% ao mês',nota:'Juro ao mês: total = valor × (1 + juros × meses).',total:(v,n,j)=>Math.round(v*(1+j/100*n))},
  nendo:{nome:'Banco de Nendo',padrao:{limite:12000,multa:5,juros:{3:4,6:6,12:9}},rot:'% ao mês',nota:'Juro ao mês: total = valor × (1 + juros × meses).',total:(v,n,j)=>Math.round(v*(1+j/100*n))}
 };
 const KEY_ADM='kp_adm_key';
@@ -559,6 +560,11 @@ function cardRegras(b){
  <div><label class="lab">Multa (% da parcela)</label><input class="r-multa" inputmode="decimal" value="${c.multa}"></div></div>
  <p class="lab" style="margin-top:16px">Juros (${B.rot})</p><div class="g3">${j}</div>
  <p class="hint">${B.nota}</p>
+ ${B.padrao.parcelamento?`<p class="lab" style="margin-top:16px">Parcelamento no cartão de crédito</p>
+ <div class="g3"><div><label class="lab">Sem juros até (x)</label><input class="r-ps" inputmode="numeric" value="${(c.parcelamento||B.padrao.parcelamento).semJuros}"></div>
+ <div><label class="lab">Máximo de parcelas (x)</label><input class="r-pm" inputmode="numeric" value="${(c.parcelamento||B.padrao.parcelamento).max}"></div>
+ <div><label class="lab">Juros (% ao mês)</label><input class="r-pj" inputmode="decimal" value="${(c.parcelamento||B.padrao.parcelamento).juros}"></div></div>
+ <p class="hint">Até o limite "sem juros" a compra divide pelo valor cheio; acima dele: total = valor × (1 + juros × parcelas). O limite do cartão é consumido pelo total.</p>`:''}
  <div class="acts"><button class="btn p" data-a="salvar">Salvar regras</button><button class="btn" data-a="padrao">Restaurar padrão</button></div>
  <p class="hint r-ok" style="margin:8px 0 0;min-height:1.2em;color:var(--ok);text-align:center"></p>
  <div class="simbox"><div class="simh"><span class="lab">Simulação</span><label>Pedido <input class="s-val" inputmode="numeric" value="1000"> C$</label></div>
@@ -571,11 +577,15 @@ function desenharRegras(){
 function lerRegras(card){
  const juros={};
  card.querySelectorAll('.r-j').forEach(i=>juros[i.dataset.n]=parseFloat(String(i.value).replace(',','.'))||0);
- return{limite:num(card.querySelector('.r-lim').value),multa:parseFloat(String(card.querySelector('.r-multa').value).replace(',','.'))||0,juros};
+ const o={limite:num(card.querySelector('.r-lim').value),multa:parseFloat(String(card.querySelector('.r-multa').value).replace(',','.'))||0,juros};
+ if(card.querySelector('.r-ps'))o.parcelamento={semJuros:parseInt(card.querySelector('.r-ps').value,10)||0,max:parseInt(card.querySelector('.r-pm').value,10)||0,juros:parseFloat(String(card.querySelector('.r-pj').value).replace(',','.'))||0};
+ return o;
 }
 function simular(card){
  const b=card.dataset.rb,B=BANCOS[b],c=lerRegras(card),v=num(card.querySelector('.s-val').value);
  card.querySelector('.sim').innerHTML=v?Object.keys(c.juros).map(n=>{const t=B.total(v,+n,c.juros[n]);return`<div><span>${n}x</span><b>${fm(Math.ceil(t/n))} C$</b><small>total ${fm(t)} · juros ${fm(t-v)}</small></div>`}).join('')+(c.limite&&v>c.limite?'<div class="aviso">Esse valor passa do limite.</div>':''):'';
+ const pc=c.parcelamento;
+ if(v&&pc&&pc.max>0){const ln=[];for(let n=1;n<=Math.min(pc.max,12);n++){const t=n<=pc.semJuros?v:v+Math.ceil(v*pc.juros/100*n);ln.push(`<div><span>Cartão ${n}x</span><b>${fm(Math.ceil(t/n))} C$</b><small>${t>v?'total '+fm(t)+' · juros '+fm(t-v):'sem juros'}</small></div>`)}card.querySelector('.sim').innerHTML+=ln.join('')}
 }
 async function gravarCfg(b,cfg){
  if(modo==='local'){let o={};try{o=JSON.parse(localStorage.getItem(LK(b)))||{}}catch(e){}o.config=cfg;localStorage.setItem(LK(b),JSON.stringify(o))}
@@ -593,6 +603,7 @@ $('#regras-duo').addEventListener('click',async e=>{
  if(btn.dataset.a==='salvar'){
   const c=lerRegras(card);
   if(!c.limite){toast('Informe o limite.',1);return}
+  if(c.parcelamento&&(c.parcelamento.semJuros<1||c.parcelamento.max<c.parcelamento.semJuros||c.parcelamento.max>12)){toast('Parcelamento: sem juros a partir de 1x e máximo até 12x (não menor que o sem juros).',1);return}
   try{await gravarCfg(b,c);desenharVisao();card.querySelector('.r-ok').textContent='✓ Salvo';toast('Regras salvas · '+BANCOS[b].nome)}catch(x){toast(x.message,1)}
  }else if(btn.dataset.a==='padrao'){
   if(!confirm('Voltar às regras padrão de '+BANCOS[b].nome+'?'))return;
@@ -747,6 +758,7 @@ function resumo(b){
  <p class="lab" style="margin-top:16px">Regras${d.config?'':' (padrão)'}</p>
  <div class="sim">${t('Limite',fm(c.limite)+' C$')+t('Multa',c.multa+'%')}</div>
  <div class="sim s3" style="margin-top:10px">${Object.keys(B.padrao.juros).map(n=>t(n+'x',(c.juros&&c.juros[n]!=null?c.juros[n]:B.padrao.juros[n])+'%')).join('')}</div>
+ ${B.padrao.parcelamento?(pp=>`<p class="lab" style="margin-top:16px">Parcelamento no cartão</p><div class="sim s3">${t('Sem juros','até '+pp.semJuros+'x')+t('Máximo',pp.max+'x')+t('Juros',pp.juros+'% ao mês')}</div>`)(c.parcelamento||B.padrao.parcelamento):''}
  ${em?`<p class="hint" style="color:var(--warn)">${em} chave(s) expiram em até 7 dias.</p>`:''}
  <p class="lab" style="margin-top:16px">Últimas chaves</p>
  ${rc.length?`<div class="tw"><table><tbody>${rc.map(p=>{const s2=status(p);return`<tr><td class="k" title="${esc(p.chave)}">${esc(curta(p.chave))}</td><td>${fm(p.valor)} C$</td><td><span class="badge ${cls[s2]}">${s2}</span></td></tr>`}).join('')}</tbody></table></div>`:'<div class="vazio">Nenhuma chave criada ainda.</div>'}</div>`;
