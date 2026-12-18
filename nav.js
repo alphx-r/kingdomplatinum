@@ -46,7 +46,7 @@
   {k:"tramas",l:"Tramas",h:"/tramas",m:["/tramas"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 6.5C10.5 5.2 8.2 4.5 6 4.5c-1 0-2 .1-3 .4v13c1-.3 2-.4 3-.4 2.2 0 4.5.7 6 2 1.5-1.3 3.8-2 6-2 1 0 2 .1 3 .4v-13c-1-.3-2-.4-3-.4-2.2 0-4.5.7-6 2z\"/><path d=\"M12 6.5v13\"/></svg></span>"},
   {k:"pokegram",l:"Pokégram",h:null,m:[],t:"pokegram",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z\"/><circle cx=\"12\" cy=\"13\" r=\"4\"/></svg></span>"}
   ];
-  var MAIS = [['sistemas', 'Sistemas', '/sistemas'], ['ganhos', 'Ganhos', '/ganhos'], ['nature', 'Natures', '/nature'], ['batalhas', 'Batalhas', '/batalhas']];
+  var MAIS = [['sistemas', 'Sistemas', '/sistemas'], ['ganhos', 'Ganhos', '/ganhos'], ['nature', 'Natures', '/nature'], ['batalhas', 'Batalhas', '/batalhas'], ['berries', 'Berries', '/berries'], ['bancos', 'Bancos', '/bancos']];
   var MAIS_ICO = "<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"5\" cy=\"12\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"12\" cy=\"12\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"19\" cy=\"12\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\"/></svg></span>";
 
   function at(list) {
