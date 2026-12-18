@@ -89,6 +89,16 @@ function venc(ano, mes, dia) {
   if (d.getUTCDate() !== dia) d = new Date(Date.UTC(ano, mes + 1, 1));
   return d.toISOString().slice(0, 10);
 }
+// Extrato: guarda TODOS os lançamentos dos últimos MOVS_MESES meses (cobre o extrato trimestral em PDF com folga),
+// no mínimo MOVS_MIN e no máximo MOVS_MAX (trava de segurança para o arquivo no GitHub não crescer sem limite).
+// c.movs fica do mais novo para o mais antigo.
+const MOVS_MIN = 50, MOVS_MAX = 1000, MOVS_MESES = 4;
+function aparar(c) {
+  const [y, m, d] = hoje().split('-').map(Number);
+  const corte = new Date(Date.UTC(y, m - 1 - MOVS_MESES, d)).toISOString().slice(0, 10);
+  const i = c.movs.findIndex(x => (x.data || '9999-12-31') < corte); // 1º lançamento mais velho que o corte
+  c.movs.length = Math.min(c.movs.length, MOVS_MAX, Math.max(MOVS_MIN, i < 0 ? c.movs.length : i));
+}
 // `estorno` devolve um débito que não se concretizou: desfaz nas estatísticas em vez de contar como entrada
 function lancar(c, t, i, v, estorno) {
   c.saldo += v;
@@ -101,7 +111,7 @@ function lancar(c, t, i, v, estorno) {
   }
   const m = { id: novoId(), t, i, v, data: hoje() };
   c.movs.unshift(m);
-  c.movs.length = Math.min(c.movs.length, 50); // mantém o arquivo pequeno
+  aparar(c); // mantém o arquivo pequeno (ver aparar)
   return m;
 }
 const novoId = () => randomBytes(6).toString('hex');
@@ -149,7 +159,7 @@ function novoCartao(c, nome, cor, principal = false, tipo = 'ambos') {
   do final = String(randomInt(1000, 10000)); while (c.cartoes?.some(k => k.final === final));
   return { id: randomBytes(4).toString('hex'), nome, final, cor, tipo, principal, bloqueado: false, criado: hoje() };
 }
-// totais acumulados (o extrato guarda só 50 lançamentos, o score precisa de mais memória que isso)
+// totais acumulados (o extrato guarda os últimos 4 meses de lançamentos, o score precisa de mais memória que isso)
 function derivar(c) {
   const e = { ent: 0, sai: 0, tomado: 0, n: c.movs.length, pagas: 0, quitados: 0, multas: 0, mensal: {} };
   for (const m of c.movs) {
@@ -309,7 +319,7 @@ async function ajustar(id, delta) {
       for (const k of [...c.caixinhas.filter(k => k.tipo === 'livre'), ...c.caixinhas.filter(k => k.tipo !== 'livre')]) {
         const x = Math.min(k.saldo, falta - t); if (x > 0) { k.saldo -= x; t += x; }
       }
-      if (t) { c.movs.unshift({ id: novoId(), t: T, i: 'Retirado das caixinhas (dinheiro da ficha alterado)', v: -t, data: hoje() }); c.movs.length = Math.min(c.movs.length, 50); }
+      if (t) { c.movs.unshift({ id: novoId(), t: T, i: 'Retirado das caixinhas (dinheiro da ficha alterado)', v: -t, data: hoje() }); aparar(c); }
       return t;
     });
   }
@@ -538,7 +548,7 @@ function mover(c, t, i, v) { // movimento interno: mexe no saldo e no extrato, s
   c.saldo += v;
   const m = { id: novoId(), t, i, v, data: hoje() };
   c.movs.unshift(m);
-  c.movs.length = Math.min(c.movs.length, 50);
+  aparar(c);
   return m;
 }
 function rendimentos(c) {
@@ -806,7 +816,7 @@ function desfazerPremio(c, v) {
   const e = c.est, x = (e.mensal[hoje().slice(0, 7)] ||= { e: 0, s: 0 });
   e.ent = Math.max(0, e.ent - v); x.e = Math.max(0, x.e - v);
   c.movs.unshift({ id: novoId(), t: 'Premiação', i: 'Prêmio revertido pela administração', v: -v, data: hoje() });
-  c.movs.length = Math.min(c.movs.length, 50);
+  aparar(c);
 }
 async function reverterPremio(b, id, h, valor) {
   const tirado = await alterar(b, id, 'bank: premiação revertida', c => {
@@ -822,7 +832,7 @@ async function reverterPremio(b, id, h, valor) {
   return { debitado: valor - faltou, faltou, total: await totalBancos(id) };
 }
 
-// aba Contas do painel banco.html: uma entrada por conta aberta, com saldo, empréstimo e extrato (até 50 lançamentos)
+// aba Contas do painel banco.html: uma entrada por conta aberta, com saldo, empréstimo e extrato (até 50 lançamentos no painel)
 async function resumoContas(b) {
   const ids = await contas(b), saida = [];
   for (let i = 0; i < ids.length; i += 8) {   // 8 leituras do GitHub por vez
@@ -973,7 +983,7 @@ async function pagarLoja(b, id, { valor, forma, cid, tipo, loja, estorno, parcel
     if (estorno && valor < 0) { // desfaz uma venda: tira o que tinha entrado
       if (-valor > c.saldo) throw new Error('Saldo insuficiente para estornar');
       c.saldo += valor; e.ent = Math.max(0, e.ent + valor); x.e = Math.max(0, x.e + valor);
-      c.movs.unshift({ id: novoId(), t: nome, i, v: valor, data: hoje() }); c.movs.length = Math.min(c.movs.length, 50);
+      c.movs.unshift({ id: novoId(), t: nome, i, v: valor, data: hoje() }); aparar(c);
     } else if (valor > 0 && !estorno) {
       if (valor > c.saldo) throw new Error(`Saldo insuficiente no ${BANCOS[b].nome}`);
       lancar(c, nome, i, -valor);
