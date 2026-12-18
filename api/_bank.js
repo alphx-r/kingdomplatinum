@@ -9,6 +9,12 @@ const REPO = process.env.BANK_REPO || 'alphx-r/kpfichas_db';
 // Regras de cada banco. Escopo do Nendo: docs/banco-nendo-escopo.md
 const BANCOS = {
   chrysos: { nome: 'Chrysos Bank', sufixo: 'CHRYSOS', ativo: true, cartoes: true, juros: { 3: .03, 6: .05, 12: .08 }, limite: 10000, multa: .10,
+    // CRÉDITO no cartão: o limite da conta vem da faixa de score (a mesma que libera a cor do cartão: ouro/safira/rubi/platina).
+    // As compras entram na fatura do ciclo; a fatura FECHA no dia `corte` e VENCE no dia `venc` do mês seguinte (débito automático).
+    // Sem saldo no vencimento: multa única + juros ao mês sobre o saldo devedor (multa incluída) + queda no score.
+    credito: { limites: { ouro: 1500, safira: 4000, rubi: 8000, platina: 15000 }, corte: 25, venc: 5, multa: .05, juros: .08,
+      // parcelamento da compra: até `semJuros`x sem juros; de aí até `max`x cobra `juros` (simples, ao mês) sobre a compra por parcela. O limite é consumido pelo total.
+      parcelas: { semJuros: 3, max: 6, juros: .02 } },
     caixinha: { livre: .01, travada: { 3: .015, 6: .02, 12: .03 }, teto: 50000 } }, // rendimento ao MÊS (juros compostos); teto por caixinha
   nendo: { nome: 'Banco de Nendo', sufixo: 'NENDO', ativo: true, cartoes: false, juros: { 3: .04, 6: .06, 12: .09 }, limite: 12000, multa: .05,
     caixinha: { livre: .005, travada: { 3: .008, 6: .012, 12: .018 }, teto: 20000 } },
@@ -116,6 +122,7 @@ function processar(c) {
   const h = hoje();
   let pagas = 0;
   rendimentos(c);
+  pagas += processarCredito(c);
   while (c.emp && venc(c.emp.ano, c.emp.mes, c.emp.dia) <= h && cobrirParcela(c, cobranca(c.emp, BANCOS[c.banco].multa))) {
     pagarParcela(c, 'Débito automático'); pagas++;
   }
@@ -156,9 +163,67 @@ function garantir(c) {
   c.est ||= derivar(c);
   c.cartoes ||= [];
   c.caixinhas ||= []; // [{ id, nome, tipo: 'livre'|'travada', prazo, taxa, saldo, criada, libera, ult, rend }]
+  c.faturas ||= []; // faturas do crédito: [{ ref:'AAAA-MM', itens:[{ id, t, v, data, cid }], total, fechada, venc, multa, juros, jurosN }]
   c.cobrancas ||= []; // cobranças recebidas, ainda não pagas: [{ id, de, nome, valor, msg, data }]
   if (BANCOS[c.banco]?.cartoes && !c.cartoes.length) c.cartoes = [novoCartao(c, 'Cartão principal', 'ouro', true)];
 }
+
+
+// ---- CRÉDITO (só no banco com `credito`, o Chrysos) ----
+const corPorScore = p => [...CORES].reverse().find(k => p >= COR_MIN[k]) || 'ouro';
+const devidoFatura = f => f.total + (f.multa || 0) + (f.juros || 0);
+const devidoCredito = c => (c.faturas || []).reduce((s, f) => s + devidoFatura(f), 0);
+// o limite sobe e desce com o score: score baixo = faixa menor = limite menor
+function limiteCredito(c) {
+  const cfg = BANCOS[c.banco]?.credito; if (!cfg) return 0;
+  return cfg.limites[corPorScore(score(c).pontos)] || 0;
+}
+const dispCredito = c => Math.max(0, limiteCredito(c) - devidoCredito(c));
+// compra feita hoje cai na fatura do mês em que o ciclo fecha (a partir do dia de corte, vai para o mês seguinte)
+function refCiclo(cfg) {
+  const [y, m, d] = hoje().split('-').map(Number);
+  const t = d >= cfg.corte ? m + 1 : m;
+  return `${y + (t > 12 ? 1 : 0)}-${String(t > 12 ? 1 : t).padStart(2, '0')}`;
+}
+const totalParcelado = (valor, n, pc) => n <= pc.semJuros ? valor : valor + Math.ceil(valor * pc.juros * n);
+const somaMes = (ref, k) => { const [y, m] = ref.split('-').map(Number), t = m - 1 + k; return `${y + Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
+const fechamentoDe = (ref, cfg) => { const [y, m] = ref.split('-').map(Number); return venc(y, m - 1, cfg.corte); };
+const vencimentoDe = (ref, cfg) => { const [y, m] = ref.split('-').map(Number); return venc(y, m, cfg.venc); }; // mês seguinte ao do ref
+const mesesCheios = (de, ate) => { // meses completos entre duas datas AAAA-MM-DD
+  const [y1, m1, d1] = de.split('-').map(Number), [y2, m2, d2] = ate.split('-').map(Number);
+  return Math.max(0, (y2 - y1) * 12 + m2 - m1 - (d2 < d1 ? 1 : 0));
+};
+// fecha as faturas cujo ciclo acabou e cobra (débito automático) as que venceram; atraso = multa + juros + score
+function processarCredito(c) {
+  const cfg = BANCOS[c.banco]?.credito; if (!cfg) return 0;
+  const h = hoje(); let pagas = 0;
+  for (const f of c.faturas) if (!f.fechada && fechamentoDe(f.ref, cfg) <= h) { f.fechada = true; f.venc = vencimentoDe(f.ref, cfg); }
+  c.faturas.sort((a, b) => a.ref.localeCompare(b.ref));
+  for (const f of [...c.faturas]) {
+    if (!f.fechada || f.venc > h) continue;
+    if (f.total <= 0 && !f.multa && !f.juros) { c.faturas = c.faturas.filter(x => x !== f); continue; }
+    if (cobrirParcela(c, devidoFatura(f))) {
+      const atrasou = !!(f.multa || f.juros);
+      lancar(c, 'Fatura Chrysos', `Fatura ${f.ref.slice(5)}/${f.ref.slice(0, 4)} · Débito automático` + (atrasou ? ' · com multa e juros' : ''), -devidoFatura(f));
+      c.est.pagas++; // fatura paga conta como parcela paga no score
+      c.faturas = c.faturas.filter(x => x !== f); pagas++;
+    } else if (f.venc < h) { // passou do dia sem saldo
+      if (!f.multa) { f.multa = Math.ceil(f.total * cfg.multa); c.est.multas++; }
+      const n = mesesCheios(f.venc, h);
+      f.juros ||= 0;
+      for (f.jurosN ||= 0; f.jurosN < n; f.jurosN++) f.juros = (f.juros || 0) + Math.ceil((f.total + f.multa + f.juros) * cfg.juros);
+    }
+  }
+  return pagas;
+}
+// o que a conta mostra do crédito (limite, usado, faturas)
+const infoCredito = (c, pc) => {
+  const cfg = BANCOS[c.banco]?.credito; if (!cfg) return null;
+  const limite = limiteCredito(c), usado = devidoCredito(c);
+  return { cor: corPorScore(score(c).pontos), limite, usado, disponivel: Math.max(0, limite - usado), corte: cfg.corte, venc: cfg.venc, parcelas: pc || cfg.parcelas,
+    faturas: c.faturas.map(f => ({ ref: f.ref, total: f.total, fechada: !!f.fechada, venc: f.venc || vencimentoDe(f.ref, cfg), multa: f.multa || 0, juros: f.juros || 0,
+      itens: f.itens.slice(0, 30).map(i => ({ t: i.t, v: i.v, data: i.data })) })) };
+};
 
 // SCORE CHRYSOS (0–1000) = 300 base
 //   + Reserva em conta        0–200  (escala logarítmica: 100.000 C$ em conta = máximo)
@@ -166,7 +231,7 @@ function garantir(c) {
 //   + Atividade e tempo       0–100  (1,2 pt por lançamento até 60 + 4 pts por mês de conta até 40)
 //   + Pagamentos de empréstimo 0–250 (10 pts por parcela paga, até 150 + 25 por empréstimo quitado, até 100)
 //   − Multas e atrasos        (30 pts por multa paga, até 150 + 50 por parcela atrasada agora, até 150)
-//   − Dívida em aberto        (até 60, proporcional ao quanto se deve em relação ao saldo)
+//   − Dívida em aberto        (até 60, proporcional ao quanto se deve em relação ao saldo; fatura do cartão só conta se estiver em atraso)
 function score(c) {
   const e = c.est, emp = c.emp;
   const ganhos = Math.max(0, e.ent - (e.tomado || 0)), tot = ganhos + e.sai; // dinheiro de empréstimo não conta como ganho
@@ -176,8 +241,11 @@ function score(c) {
   const equilibrio = tot ? 150 * Math.min(1, ganhos / tot / .6) : 75;
   const atividade = Math.min(60, e.n * 1.2) + Math.min(40, Math.max(0, (y2 - y1) * 12 + m2 - m1) * 4);
   const credito = Math.min(150, e.pagas * 10) + Math.min(100, e.quitados * 25);
-  const multas = Math.min(150, e.multas * 30) + Math.min(150, (emp?.multadas || 0) * 50);
-  const divida = emp ? Math.min(60, 60 * emp.resta / (emp.resta + patr + 1)) : 0;
+  const atrasadas = (c.faturas || []).filter(f => f.multa).length; // fatura de crédito vencida e não paga
+  const multas = Math.min(150, e.multas * 30) + Math.min(150, ((emp?.multadas || 0) + atrasadas) * 50);
+  // crédito do cartão só pesa quando está em atraso: comprar e parcelar em dia não mexe no score
+  const devendo = (emp?.resta || 0) + (c.faturas || []).filter(f => f.multa).reduce((t, f) => t + devidoFatura(f), 0);
+  const divida = devendo ? Math.min(60, 60 * devendo / (devendo + patr + 1)) : 0;
   const pontos = Math.max(0, Math.min(1000, Math.round(300 + reserva + equilibrio + atividade + credito - multas - divida)));
   const faixa = pontos >= 900 ? 'Excelente' : pontos >= 750 ? 'Muito bom' : pontos >= 600 ? 'Bom' : pontos >= 400 ? 'Regular' : 'Baixo';
   const r = Math.round;
@@ -290,7 +358,8 @@ async function tornarPrincipal(b, id) {
 const urlRegras = b => `https://api.github.com/repos/${REPO}/contents/data/config/banco-${b}.json`;
 const cab = () => ({ Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json' });
 const padrao = b => ({ limite: BANCOS[b].limite, multa: +(BANCOS[b].multa * 100).toFixed(2),
-  juros: Object.fromEntries(Object.entries(BANCOS[b].juros).map(([n, j]) => [n, +(j * 100).toFixed(2)])) });
+  juros: Object.fromEntries(Object.entries(BANCOS[b].juros).map(([n, j]) => [n, +(j * 100).toFixed(2)])),
+  ...(BANCOS[b].credito ? { parcelamento: { ...BANCOS[b].credito.parcelas, juros: +(BANCOS[b].credito.parcelas.juros * 100).toFixed(2) } } : {}) });
 async function lerRegras(b) {
   const r = await fetch(urlRegras(b), { cache: 'no-store', headers: cab() });
   if (r.status === 404) return { sha: undefined, regras: padrao(b) };
@@ -303,10 +372,23 @@ async function gravarRegras(b, cfg) {
   if (!cfg || !Number.isSafeInteger(cfg.limite) || cfg.limite < 1 || !pct(cfg.multa) ||
       !Object.keys(BANCOS[b].juros).every(n => pct(cfg.juros?.[n]))) throw new Error('Regras inválidas (juros e multa de 0 a 100%)');
   const regras = { limite: cfg.limite, multa: cfg.multa, juros: Object.fromEntries(Object.keys(BANCOS[b].juros).map(n => [n, cfg.juros[n]])) };
+  if (BANCOS[b].credito) { // parcelamento do cartão: até `semJuros`x sem juros, até `max`x com `juros` % ao mês
+    const p = cfg.parcelamento || padrao(b).parcelamento;
+    if (!Number.isInteger(p.semJuros) || !Number.isInteger(p.max) || p.semJuros < 1 || p.max < p.semJuros || p.max > 12 || !pct(p.juros))
+      throw new Error('Parcelamento inválido (sem juros ≥ 1, máximo até 12 e ≥ sem juros, juros de 0 a 100%)');
+    regras.parcelamento = { semJuros: p.semJuros, max: p.max, juros: p.juros };
+  }
   const { sha } = await lerRegras(b);
   const w = await fetch(urlRegras(b), { method: 'PUT', headers: cab(), body: JSON.stringify({ message: `bank: regras (${b})`, sha,
     content: Buffer.from(JSON.stringify(regras, null, 1)).toString('base64') }) });
   if (!w.ok) throw new Error(`Gravação das regras: ${w.status}`);
+}
+
+// parcelamento do cartão em vigor (painel) ou o padrão de BANCOS; juros já em fração (0,02 = 2% ao mês)
+async function parcelasDe(b) {
+  const cfg = BANCOS[b].credito; if (!cfg) return null;
+  const p = (await lerRegras(b)).regras.parcelamento;
+  return p ? { semJuros: p.semJuros, max: p.max, juros: p.juros / 100 } : cfg.parcelas;
 }
 
 const pedirEmprestimo = async (b, id, valor, n, dia) => {
@@ -828,24 +910,52 @@ async function admin(acao, body = {}, res, aposMudar) {
 
 // ---- pagamento nas lojas (stores.html) ----
 // forma: 'obolo' (qualquer banco) · 'debito' (só no banco com cartões, o Chrysos; usa um cartão da conta, não bloqueado)
+//        · 'credito' (só no Chrysos; a compra vai para a fatura do ciclo e usa o limite, não o saldo)
 // valor > 0 = compra (debita) · valor < 0 = venda (credita) · estorno = desfaz um lançamento da loja que não se concretizou
-const FORMAS_LOJA = { obolo: 'Óbolo', debito: 'Débito' };
-async function pagarLoja(b, id, { valor, forma, cid, tipo, loja, estorno }) {
+const FORMAS_LOJA = { obolo: 'Óbolo', debito: 'Débito', credito: 'Crédito' };
+async function pagarLoja(b, id, { valor, forma, cid, tipo, loja, estorno, parcelas }) {
   valor = Math.trunc(Number(valor));
   if (!Number.isInteger(valor) || valor === 0) throw new Error('Valor inválido');
   forma = String(forma || 'obolo');
   if (!FORMAS_LOJA[forma]) throw new Error('Forma de pagamento inválida');
   if (forma === 'debito' && !BANCOS[b].cartoes) throw new Error(`O ${BANCOS[b].nome} não tem cartão de débito`);
-  if (forma === 'debito' && valor < 0 && !estorno) throw new Error('O débito só vale para compras');
+  if (forma === 'credito' && !BANCOS[b].credito) throw new Error(`O ${BANCOS[b].nome} não tem cartão de crédito`);
+  if ((forma === 'debito' || forma === 'credito') && valor < 0 && !estorno) throw new Error(`O ${FORMAS_LOJA[forma].toLowerCase()} só vale para compras`);
   const nome = String(loja || 'Loja').slice(0, 60);
+  const pcl = forma === 'credito' ? await parcelasDe(b) : null; // regras do painel (lidas antes de travar a conta)
   const rotulo = estorno ? 'Estorno' : valor > 0 ? 'Compra' : 'Venda';
   return alterar(b, id, 'bank: loja', c => {
-    let via = FORMAS_LOJA[forma];
-    if (forma === 'debito') {
-      const k = c.cartoes.find(x => cid ? x.id === cid : x.principal) || c.cartoes[0];
+    let via = FORMAS_LOJA[forma], k;
+    if (forma === 'debito' || forma === 'credito') {
+      k = c.cartoes.find(x => cid ? x.id === cid : x.principal) || c.cartoes[0];
       if (!k) throw new Error('Você não tem cartão neste banco');
       if (k.bloqueado) throw new Error(`O cartão ${k.nome} está bloqueado`);
       via += ` ····${k.final}`;
+    }
+    if (forma === 'credito') { // não mexe no saldo: a compra entra na fatura do ciclo e consome o limite
+      processarCredito(c); // antes de lançar, fecha/cobra o que já venceu
+      if (estorno) { // a compra não se concretizou: tira todas as parcelas da última compra com este nome e valor
+        let alvo = null;
+        for (const f of c.faturas) for (const x of f.itens) if (x.loja === nome && x.v0 === valor && (!alvo || x.ts > alvo.ts)) alvo = x;
+        if (!alvo) throw new Error('Compra no crédito não encontrada para estornar');
+        for (const f of c.faturas) { f.itens = f.itens.filter(x => x.g !== alvo.g); f.total = f.itens.reduce((t, x) => t + x.v, 0); }
+        c.faturas = c.faturas.filter(f => f.itens.length || f.multa || f.juros);
+        return c;
+      }
+      if (c.faturas.some(f => f.multa)) throw new Error('Você tem uma fatura do cartão em atraso. Quite-a para voltar a usar o crédito');
+      const cfg = BANCOS[b].credito, pc = pcl, n = Math.trunc(Number(parcelas) || 1);
+      if (n < 1 || n > pc.max) throw new Error(`Parcele em até ${pc.max}x`);
+      const total = totalParcelado(valor, n, pc), disp = dispCredito(c); // o limite é consumido pelo total (com juros), de uma vez
+      if (total > disp) throw new Error(`Limite de crédito insuficiente: disponível ${br(disp)} C$ de ${br(limiteCredito(c))} C$` + (n > 1 ? ` (a compra em ${n}x soma ${br(total)} C$)` : ''));
+      const ref0 = refCiclo(cfg), g = novoId(), ts = Date.now(), base = Math.floor(total / n);
+      for (let p = 1; p <= n; p++) { // uma parcela por fatura, a partir do ciclo atual; as sobras de centavo vão na 1ª
+        const ref = somaMes(ref0, p - 1), v = base + (p === 1 ? total - base * n : 0);
+        let f = c.faturas.find(x => x.ref === ref && !x.fechada);
+        if (!f) c.faturas.push(f = { ref, itens: [], total: 0, fechada: false });
+        f.itens.push({ id: novoId(), t: n > 1 ? `${nome} (${p}/${n})` : nome, v, data: hoje(), cid: k.id, loja: nome, v0: valor, g, ts, p, n });
+        f.total += v;
+      }
+      return c;
     }
     const i = `${rotulo} · ${via}`;
     const e = c.est, x = (e.mensal[hoje().slice(0, 7)] ||= { e: 0, s: 0 });
@@ -875,7 +985,7 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     const t = await totalBancos(id), espelhos = [{ id, total: t }];
     const outra = await lerConta(outroDe(b), id), gratis = [...new Set([...(conta.viaChave || []), ...(outra?.viaChave || [])])];
     for (const o of outros) espelhos.push({ id: o, total: await totalBancos(o) });
-    return { conta, gratis, perfil: { ...perfil, desde: String(conta.criada || '').slice(0, 4) }, score: score(conta),
+    return { conta, gratis, perfil: { ...perfil, desde: String(conta.criada || '').slice(0, 4) }, score: score(conta), credito: infoCredito(conta, await parcelasDe(b)),
       banco: { id: b, nome: BANCOS[b].nome, cartoes: BANCOS[b].cartoes, outro: BANCOS[outroDe(b)].nome, caixinha: { ...BANCOS[b].caixinha, max: MAX_CAIXINHAS } }, total: t, espelhos };
   };
   switch (acao) {
@@ -916,7 +1026,7 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     }
     case 'banco_emprestimo': return saida(await pedirEmprestimo(b, id, Number(body.valor), Number(body.n), Number(body.dia)));
     case 'banco_pagar': return saida(await pagar(b, id));
-    case 'banco_loja': return saida(await pagarLoja(b, id, { valor: body.valor, forma: body.forma, cid: String(body.cid || ''), tipo: body.tipo, loja: body.loja_nome || body.loja, estorno: body.estorno === true }));
+    case 'banco_loja': return saida(await pagarLoja(b, id, { valor: body.valor, forma: body.forma, cid: String(body.cid || ''), tipo: body.tipo, loja: body.loja_nome || body.loja, estorno: body.estorno === true, parcelas: body.parcelas }));
     case 'banco_cartao_criar': return saida(await criarCartao(b, id, body.nome, body.cor));
     case 'banco_cartao_editar': return saida(await editarCartao(b, id, body.cid, body));
     case 'banco_cartao_excluir': return saida(await excluirCartao(b, id, body.cid));
