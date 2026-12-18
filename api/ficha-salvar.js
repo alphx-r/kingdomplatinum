@@ -352,6 +352,18 @@ async function imagemEvento(b, res) {
   return res.json({ ok: true, url: `${IMG_BASE}/${path}`, path });
 }
 
+// confere nome+senha de ADM no projeto do index (admin_login, o mesmo do 'atribuir'). Devolve o admin ou null.
+async function confereAdm(nome, senha) {
+  const IU = process.env.INDEX_SUPA_URL, IK = process.env.INDEX_SUPA_KEY;
+  if (!nome || !senha || !IU || !IK) return null;
+  try {
+    const a = await fetch(`${IU.replace(/\/$/, '')}/rest/v1/rpc/admin_login`, { method: 'POST', headers: { apikey: IK, Authorization: 'Bearer ' + IK, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_nome: nome, p_senha: senha }) });
+    if (!a.ok) return null;
+    let adm = await a.json().catch(() => null); adm = Array.isArray(adm) ? adm[0] : adm;
+    return adm && adm.nome ? adm : null;
+  } catch { return null; }
+}
+
 // confere token/permissão do player na ficha (mesma regra de 'consumir'/'capturar') e devolve a ficha com o d atual
 async function donoOk(token, slug) {
   const t0 = await readFile(`data/fichas/${slug}.json`);
@@ -363,18 +375,59 @@ async function donoOk(token, slug) {
 
 // BANCOS (Chrysos / Nendo): o token confere que o player é dono da ficha; o banco usa o slug como id da conta.
 // d.dinheiro da ficha passa a ser o TOTAL dos dois bancos: depois de cada operação o servidor regrava esse total.
-async function espelharDinheiro(slug, total) {
+// MARCADOR (data/bank/_espelho/<slug>.json): o último total que o banco gravou na ficha = quanto da ficha o banco já absorveu.
+// Se a ficha mostra outro valor, alguém mexeu nela por fora (ADM, loja, torneio...) e a diferença entra no banco (reconciliarFicha),
+// em vez de o banco desfazer a alteração. O marcador é gravado no MESMO commit que o dinheiro da ficha.
+const nDin = v => parseInt(String(v ?? '').replace(/\D/g, ''), 10) || 0;
+const fmtDin = n => String(Math.max(0, Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const ESPELHO = slug => `data/bank/_espelho/${slug}.json`;
+const lerMarcador = t => { try { const j = t ? JSON.parse(t) : null; return j && Number.isFinite(j.total) ? j.total : null; } catch { return null; } };
+// ctx = { por, motivo }: quem aparece no histórico da ficha (o banco) e o que aconteceu
+async function espelharDinheiro(slug, total, ctx = {}) {
   const caminho = `data/fichas/${slug}.json`;
   await commit(async parent => {
-    const t = await readFile(caminho, parent);
+    const [t, tm] = await Promise.all([readFile(caminho, parent), readFile(ESPELHO(slug), parent)]);
     if (t == null) return [];
-    const f = JSON.parse(t), atual = f.d && f.d.dinheiro;
-    if (parseInt(String(atual ?? '').replace(/\D/g, ''), 10) === total) return [];
-    f.d = f.d || {}; f.d.dinheiro = typeof atual === 'string' ? String(total) : total;
-    f.atualizado_em = new Date().toISOString();
-    return [{ path: caminho, content: JSON.stringify(f) }];
+    const M = lerMarcador(tm), f = JSON.parse(t), antes = f.d && f.d.dinheiro, atual = nDin(antes);
+    // a ficha foi alterada por fora e o banco ainda não absorveu (vira do banco no próximo acesso dela): não sobrescreve
+    if (M !== null && atual !== M && atual !== total) return [];
+    const ch = [];
+    if (atual !== total) {
+      f.d = f.d || {}; f.d.dinheiro = typeof antes === 'string' ? fmtDin(total) : total;
+      f.atualizado_em = new Date().toISOString();
+      ch.push({ path: caminho, content: JSON.stringify(f) });
+      try {   // histórico da ficha: "Dinheiro 1.000 → 1.500 (+500)", feito pelo banco
+        const dif = total - atual, txt = `Dinheiro ${fmtDin(atual)} → ${fmtDin(total)} (${dif > 0 ? '+' : '−'}${fmtDin(Math.abs(dif))})`;
+        const hist = await mudancaHist(readFile, parent, marca(entradas(f, ctx.por || 'Banco', [{ cat: 'dinheiro', txt }]), { auto: true, motivo: limpaMotivo(ctx.motivo) || undefined }));
+        if (hist) ch.push(hist);
+      } catch (e) { console.warn('banco: histórico do dinheiro falhou:', slug, e.message); }
+    }
+    if (M !== total) ch.push({ path: ESPELHO(slug), content: JSON.stringify({ total, em: new Date().toISOString() }) });
+    return ch;
   }, `banco: total na ficha (${slug})`);
 }
+// antes de cada ação do banco: a ficha mudou por fora desde o último espelho? Então a diferença entra no banco
+async function reconciliarFicha(slug, fichaTotalRapido) {
+  const rapido = lerMarcador(await readFile(ESPELHO(slug)));
+  if (rapido === null || rapido === fichaTotalRapido) return;   // sem marcador (conta antiga: vale o banco) ou tudo em dia
+  let F = null, M = null;   // leitura exata (as de cima podem estar atrasadas)
+  await commit(async parent => {
+    const [tf, tm] = await Promise.all([readFile(`data/fichas/${slug}.json`, parent), readFile(ESPELHO(slug), parent)]);
+    const fj = tf ? JSON.parse(tf) : null;
+    F = fj ? nDin(fj.d && fj.d.dinheiro) : null; M = lerMarcador(tm);
+    return [];
+  }, `banco: ler (${slug})`);
+  if (F === null || M === null || F === M) return;
+  if (await BK.reconciliar(slug, F, M)) await commit(async () => [{ path: ESPELHO(slug), content: JSON.stringify({ total: F, em: new Date().toISOString() }) }], `banco: absorveu a ficha (${slug})`);
+}
+// o que aparece no histórico da ficha
+const ROT_BANCO = {
+  banco_transferir: b => (b.devolve ? 'Devolução de Óbolo enviada' : 'Óbolo enviado'), banco_cobranca_pagar: () => 'Cobrança paga',
+  banco_resgatar: () => 'Premiação resgatada', banco_emprestimo: () => 'Empréstimo contratado', banco_pagar: () => 'Parcela do empréstimo paga',
+  banco_estado: () => 'Débito automático e rendimentos', banco_caixinha_criar: () => 'Caixinha', banco_caixinha_guardar: () => 'Caixinha',
+  banco_caixinha_resgatar: () => 'Caixinha', banco_caixinha_excluir: () => 'Caixinha',
+};
+const ROT_OUTRO = { banco_transferir: b => (b.devolve ? 'Devolução de Óbolo recebida' : 'Óbolo recebido'), banco_cobranca_pagar: () => 'Cobrança recebida' };
 async function bancoAcao(action, b, token, slug, res) {
   const banco = String(b.banco || 'chrysos');
   const f = await donoOk(token, slug), d = f.d || {};
@@ -387,9 +440,11 @@ async function bancoAcao(action, b, token, slug, res) {
       .filter(e => e && e.slug && e.slug !== slug && e.desativada !== 'true' && com.has(e.slug))
       .map(e => ({ id: e.slug, ...BK.perfilDe(banco, e) }));
   }
+  if (action !== 'banco_config') await reconciliarFicha(slug, total);   // o que mudou na ficha por fora entra no banco ANTES da ação
   const out = await BK.banco(action, banco, slug, b, { perfil, pessoas, total });
   for (const e of out.espelhos || []) {
-    try { await espelharDinheiro(e.id, e.total); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); }
+    const rot = (e.id === slug ? ROT_BANCO : ROT_OUTRO)[action], nomeB = BK.BANCOS[banco].nome;
+    try { await espelharDinheiro(e.id, e.total, { por: nomeB, motivo: `${nomeB}: ${rot ? rot(b) : 'Movimentação'}` }); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); }
   }
   delete out.espelhos;
   // "Recentes" da Área Óbolo: quem transferiu ou recebeu nas últimas movimentações, com a foto da ficha
@@ -457,7 +512,9 @@ module.exports = async (req, res) => {
     if (/^ambrosia_/.test(action)) return await AM.acao(action, b, res, donoOk);   // aluno usa o token da ficha; ADM/MOD usam nome+senha
     if (/^npc_/.test(action)) return await NP.acao(action, b, res);   // ADM edita NPC com nome+senha do player
     if (/^torneio_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
-    if (/^banco_admin_/.test(action)) return await BK.admin(action, b, res);   // painel banco.html (chave BANCO_ADM_KEY)
+    if (/^banco_admin_/.test(action)) return await BK.admin(action, b, res, async es => {   // painel banco.html (chave BANCO_ADM_KEY); es = fichas cujo dinheiro mudou
+      for (const e of es || []) { try { await espelharDinheiro(e.id, e.total, { por: 'Banco Central', motivo: 'Prêmio revertido pela administração' }); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); } }
+    });   // painel banco.html (chave BANCO_ADM_KEY)
     if (!token || typeof token !== 'string') return res.status(401).json({ error: 'Sessão ausente.' });
     if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(slug || '')) return res.status(400).json({ error: 'Slug inválido.' });
 
@@ -655,6 +712,20 @@ module.exports = async (req, res) => {
       if (atualN && atualN !== b.base && !(Date.parse(atualN) < Date.parse(b.base))) return res.status(409).json({ error: 'A ficha foi alterada em outro lugar (uso de item, compra...). Recarregue a página antes de salvar para não perder essas mudanças.', code: 'conflito' });
     }
 
+    // DINHEIRO: só a ADM (nome+senha) altera o campo à mão. Para os outros vale sempre o que está gravado; quem mexe no dinheiro
+    // é o banco (espelho) e a loja. Única exceção: o bônus inicial do Pokétch (1.000 C$, uma vez, com saldo zero).
+    const exD = await lerEx(), dinAtual = exD && exD.d ? exD.d.dinheiro : undefined;
+    let liberaDin = true, dinheiroIgnorado = false;
+    if (nDin(b.d.dinheiro) !== nDin(dinAtual)) {
+      liberaDin = !!(await confereAdm(b.adm_nome, b.adm_senha));
+      if (!liberaDin && exD && !exD.d.pkt_bonus && b.d.pkt_bonus === true && nDin(dinAtual) === 0 && nDin(b.d.dinheiro) === 1000) liberaDin = true;
+      if (!liberaDin) {
+        if (!exD) b.d.dinheiro = '0'; else if (dinAtual !== undefined) b.d.dinheiro = dinAtual; else delete b.d.dinheiro;
+        dinheiroIgnorado = Array.isArray(b.mud) ? b.mud.includes('dinheiro') : true;   // só avisa se o navegador de fato mexeu nele
+        if (Array.isArray(b.mud)) b.mud = b.mud.filter(k => k !== 'dinheiro');
+      }
+    }
+
     // limite: cada player só pode ter LIM_ATIVAS fichas ativas (vale para criar ficha nova e para reativar uma desativada).
     // fichas criadas pelo ADM (player_id 'admin') não têm limite
     if (!b.d.desativada) {
@@ -753,6 +824,10 @@ module.exports = async (req, res) => {
         if (mantem.size) fin = { ...fin, foto: uf.foto, banner: uf.banner, thumb: uf.thumb };
       }
       urlsFinal = uf;
+      if (!liberaDin && cur0) {   // sem permissão: o dinheiro é o que está gravado NESTE commit (o banco pode ter mexido há pouco)
+        fin = { ...fin, d: { ...fin.d } };
+        if (cur0.d && cur0.d.dinheiro !== undefined) fin.d.dinheiro = cur0.d.dinheiro; else delete fin.d.dinheiro;
+      }
       const ch = [{ path: `data/fichas/${slug}.json`, content: JSON.stringify(fin) }];
       // as 3 leituras são independentes: disparam juntas (antes eram em fila)
       const pExist = listDir(`img/fichas/${slug}`, parent);
@@ -790,7 +865,7 @@ module.exports = async (req, res) => {
     try { await sbRpc('ficha_salvar', { p_token: token, p_slug: slug, p_nome: nome, p_foto: urlsFinal.foto, p_banner: urlsFinal.banner, p_d: mesclado ? mesclado.d : b.d }); }
     catch (e) { console.warn('ficha-salvar: espelho Supabase falhou:', e.message); }   // o GitHub é a fonte da verdade
 
-    return res.json({ ok: true, slug, foto: urlsFinal.foto, banner: urlsFinal.banner, thumb: urlsFinal.thumb, imagens, pk: pkUrls, atualizado_em, outros: mesclado ? mesclado.outros : undefined, player_id: ficha.player_id, player: (mesclado ? mesclado.d : b.d).player ?? '' });
+    return res.json({ ok: true, slug, foto: urlsFinal.foto, banner: urlsFinal.banner, thumb: urlsFinal.thumb, imagens, pk: pkUrls, atualizado_em, outros: mesclado ? mesclado.outros : undefined, player_id: ficha.player_id, player: (mesclado ? mesclado.d : b.d).player ?? '', dinheiro_ignorado: dinheiroIgnorado || undefined, dinheiro: dinheiroIgnorado ? ((mesclado ? mesclado.d : b.d).dinheiro ?? null) : undefined });
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message || 'Erro ao salvar.', code: e.code, campos: e.campos });
   }
