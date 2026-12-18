@@ -8,12 +8,15 @@ const REPO = process.env.BANK_REPO || 'alphx-r/kpfichas_db';
 
 // Regras de cada banco. Escopo do Nendo: docs/banco-nendo-escopo.md
 const BANCOS = {
-  chrysos: { nome: 'Chrysos Bank', sufixo: 'CHRYSOS', ativo: true, cartoes: true, juros: { 3: .03, 6: .05, 12: .08 }, limite: 10000, multa: .10 },
-  nendo: { nome: 'Banco de Nendo', sufixo: 'NENDO', ativo: true, cartoes: false, juros: { 3: .04, 6: .06, 12: .09 }, limite: 12000, multa: .05 },
+  chrysos: { nome: 'Chrysos Bank', sufixo: 'CHRYSOS', ativo: true, cartoes: true, juros: { 3: .03, 6: .05, 12: .08 }, limite: 10000, multa: .10,
+    caixinha: { livre: .01, travada: { 3: .015, 6: .02, 12: .03 }, teto: 50000 } }, // rendimento ao MÊS (juros compostos); teto por caixinha
+  nendo: { nome: 'Banco de Nendo', sufixo: 'NENDO', ativo: true, cartoes: false, juros: { 3: .04, 6: .06, 12: .09 }, limite: 12000, multa: .05,
+    caixinha: { livre: .005, travada: { 3: .008, 6: .012, 12: .018 }, teto: 20000 } },
 };
 // Limite semanal de Óbolo: no máximo LIMITE_SEMANAL C$ por semana (domingo a sábado) de um personagem para o MESMO personagem,
 // somando os dois bancos. Devolução de Óbolo não conta (e abate do total do personagem que enviou).
 const LIMITE_SEMANAL = 5000;
+const MAX_CAIXINHAS = 5;
 const MAX_COBRANCAS = 10; // cobranças pendentes de uma mesma pessoa para outra
 const br = n => Number(n).toLocaleString('pt-BR');
 // a semana usa a data REAL de Fortaleza: hoje() está 10 anos à frente e isso desloca o dia da semana
@@ -111,7 +114,8 @@ function pagarParcela(c, info) {
 function processar(c) {
   const h = hoje();
   let pagas = 0;
-  while (c.emp && venc(c.emp.ano, c.emp.mes, c.emp.dia) <= h && c.saldo >= cobranca(c.emp, BANCOS[c.banco].multa)) {
+  rendimentos(c);
+  while (c.emp && venc(c.emp.ano, c.emp.mes, c.emp.dia) <= h && cobrirParcela(c, cobranca(c.emp, BANCOS[c.banco].multa))) {
     pagarParcela(c, 'Débito automático'); pagas++;
   }
   const e = c.emp;
@@ -150,6 +154,7 @@ function garantir(c) {
   c.criada ||= hoje();
   c.est ||= derivar(c);
   c.cartoes ||= [];
+  c.caixinhas ||= []; // [{ id, nome, tipo: 'livre'|'travada', prazo, taxa, saldo, criada, libera, ult, rend }]
   c.cobrancas ||= []; // cobranças recebidas, ainda não pagas: [{ id, de, nome, valor, msg, data }]
   if (BANCOS[c.banco]?.cartoes && !c.cartoes.length) c.cartoes = [novoCartao(c, 'Cartão principal', 'ouro', true)];
 }
@@ -165,12 +170,13 @@ function score(c) {
   const e = c.est, emp = c.emp;
   const ganhos = Math.max(0, e.ent - (e.tomado || 0)), tot = ganhos + e.sai; // dinheiro de empréstimo não conta como ganho
   const [y1, m1] = c.criada.split('-').map(Number), [y2, m2] = hoje().split('-').map(Number);
-  const reserva = 200 * Math.min(1, Math.log10(1 + Math.max(0, c.saldo)) / 5);
+  const patr = Math.max(0, c.saldo) + guardado(c); // o que está nas caixinhas também é reserva
+  const reserva = 200 * Math.min(1, Math.log10(1 + patr) / 5);
   const equilibrio = tot ? 150 * Math.min(1, ganhos / tot / .6) : 75;
   const atividade = Math.min(60, e.n * 1.2) + Math.min(40, Math.max(0, (y2 - y1) * 12 + m2 - m1) * 4);
   const credito = Math.min(150, e.pagas * 10) + Math.min(100, e.quitados * 25);
   const multas = Math.min(150, e.multas * 30) + Math.min(150, (emp?.multadas || 0) * 50);
-  const divida = emp ? Math.min(60, 60 * emp.resta / (emp.resta + Math.max(0, c.saldo) + 1)) : 0;
+  const divida = emp ? Math.min(60, 60 * emp.resta / (emp.resta + patr + 1)) : 0;
   const pontos = Math.max(0, Math.min(1000, Math.round(300 + reserva + equilibrio + atividade + credito - multas - divida)));
   const faixa = pontos >= 900 ? 'Excelente' : pontos >= 750 ? 'Muito bom' : pontos >= 600 ? 'Bom' : pontos >= 400 ? 'Regular' : 'Baixo';
   const r = Math.round;
@@ -194,7 +200,7 @@ function novaConta(b, perfil, aqui, inicial, principal) {
 // total do personagem = saldo de cada banco aberto (+ o que ficou "no outro" enquanto aquele banco não foi aberto)
 async function totalBancos(id) {
   const cs = (await Promise.all(Object.keys(BANCOS).map(b => lerConta(b, id)))).filter(Boolean);
-  const t = cs.reduce((s, c) => s + c.saldo, 0);
+  const t = cs.reduce((s, c) => s + c.saldo + guardado(c), 0);
   return cs.length === 1 ? t + (cs[0].inicial?.resto || 0) : t;
 }
 
@@ -378,6 +384,94 @@ const recusarCobranca = (b, id, cid) => alterar(b, id, 'bank: cobrança recusada
   return c;
 });
 
+// ---- caixinhas: dinheiro guardado que rende todo mês (juros compostos, na virada do mês) ----
+// Livre: aceita depósitos e resgate a qualquer hora. Travada: taxa maior, um único depósito na criação e resgate só depois de `libera`.
+// O saldo guardado sai de c.saldo, mas continua sendo do personagem (conta no total e na reserva do score).
+// Guardar/resgatar/rendimento NÃO contam como ganho ou gasto nas estatísticas do score.
+const guardado = c => (c.caixinhas || []).reduce((s, k) => s + k.saldo, 0);
+const mesesEntre = (a, b) => { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + m2 - m1; };
+function mover(c, t, i, v) { // movimento interno: mexe no saldo e no extrato, sem estatística
+  c.saldo += v;
+  const m = { id: novoId(), t, i, v, data: hoje() };
+  c.movs.unshift(m);
+  c.movs.length = Math.min(c.movs.length, 50);
+  return m;
+}
+function rendimentos(c) {
+  const mes = hoje().slice(0, 7);
+  for (const k of c.caixinhas) {
+    let n = Math.min(36, Math.max(0, mesesEntre(k.ult || mes, mes)));
+    for (; n > 0 && k.saldo > 0; n--) { const g = Math.floor(k.saldo * k.taxa); k.saldo += g; k.rend = (k.rend || 0) + g; }
+    k.ult = mes;
+  }
+}
+// falta saldo para a parcela: puxa das caixinhas LIVRES (resgate automático) antes de multar; as travadas não entram
+function cobrirParcela(c, p) {
+  let falta = p - c.saldo;
+  if (falta <= 0) return true;
+  const livres = c.caixinhas.filter(k => k.tipo === 'livre' && k.saldo > 0);
+  if (livres.reduce((s, k) => s + k.saldo, 0) < falta) return false;
+  for (const k of livres) {
+    if (falta <= 0) break;
+    const t = Math.min(k.saldo, falta);
+    k.saldo -= t; falta -= t;
+    mover(c, 'Caixinha · ' + k.nome, 'Resgate automático para a parcela', t);
+  }
+  return true;
+}
+const cfgCaixinha = b => BANCOS[b].caixinha;
+const achaCaixinha = (c, cid) => { const k = c.caixinhas.find(x => x.id === cid); if (!k) throw new Error('Caixinha não encontrada'); return k; };
+const inteiro = (v, min = 1) => { v = Number(v); if (!Number.isInteger(v) || v < min) throw new Error('Informe um valor inteiro válido'); return v; };
+function depositar(c, k, v) {
+  const teto = cfgCaixinha(c.banco).teto;
+  if (v > c.saldo) throw new Error('Saldo insuficiente');
+  if (k.saldo + v > teto) throw new Error(`Cada caixinha guarda no máximo ${br(teto)} C$`);
+  mover(c, 'Caixinha · ' + k.nome, 'Guardado', -v);
+  k.saldo += v;
+}
+const criarCaixinha = (b, id, nome, tipo, prazo, valor) => alterar(b, id, 'bank: nova caixinha', c => {
+  const cfg = cfgCaixinha(b);
+  nome = String(nome ?? '').trim().slice(0, 20);
+  if (!nome) throw new Error('Dê um nome à caixinha');
+  if (c.caixinhas.length >= MAX_CAIXINHAS) throw new Error(`Limite de ${MAX_CAIXINHAS} caixinhas`);
+  if (tipo !== 'livre' && tipo !== 'travada') throw new Error('Tipo de caixinha inválido');
+  valor = inteiro(valor || 0, 0);
+  let taxa = cfg.livre, libera = '';
+  if (tipo === 'travada') {
+    prazo = Number(prazo);
+    if (!Object.hasOwn(cfg.travada, prazo)) throw new Error('Prazo inválido');
+    if (valor < 1) throw new Error('Informe quanto guardar na caixinha travada');
+    taxa = cfg.travada[prazo];
+    const [a, m, d] = hoje().split('-').map(Number);
+    libera = venc(a, m - 1 + prazo, d);
+  } else prazo = 0;
+  const k = { id: randomBytes(4).toString('hex'), nome, tipo, prazo, taxa, saldo: 0, criada: hoje(), libera, ult: hoje().slice(0, 7), rend: 0 };
+  c.caixinhas.push(k);
+  if (valor) depositar(c, k, valor);
+  return c;
+});
+const guardarCaixinha = (b, id, cid, valor) => alterar(b, id, 'bank: guardar', c => {
+  const k = achaCaixinha(c, cid);
+  if (k.tipo !== 'livre') throw new Error('Caixinha travada não recebe novos depósitos');
+  depositar(c, k, inteiro(valor));
+  return c;
+});
+const resgatarCaixinha = (b, id, cid, valor) => alterar(b, id, 'bank: resgatar', c => {
+  const k = achaCaixinha(c, cid);
+  valor = inteiro(valor);
+  if (k.tipo === 'travada' && hoje() < k.libera) throw new Error(`Caixinha travada até ${k.libera.split('-').reverse().join('/')}`);
+  if (valor > k.saldo) throw new Error('A caixinha não tem esse valor');
+  k.saldo -= valor;
+  mover(c, 'Caixinha · ' + k.nome, 'Resgatado', valor);
+  return c;
+});
+const excluirCaixinha = (b, id, cid) => alterar(b, id, 'bank: excluir caixinha', c => {
+  const k = achaCaixinha(c, cid);
+  if (k.saldo > 0) throw new Error('Resgate o dinheiro antes de excluir a caixinha');
+  c.caixinhas = c.caixinhas.filter(x => x !== k);
+  return c;
+});
+
 // ---- cartões (até 5 por conta; sempre exatamente um principal) ----
 const nomeCartao = n => {
   n = String(n ?? '').trim().slice(0, 20);
@@ -532,7 +626,7 @@ async function resumoContas(b) {
         const c = await lerConta(b, id);
         if (!c) return null;
         const e = c.emp;
-        return { id, nome: c.nome || id, saldo: c.saldo, criada: c.criada, principal: !!c.principal, cartoes: c.cartoes.length,
+        return { id, nome: c.nome || id, saldo: c.saldo, criada: c.criada, principal: !!c.principal, cartoes: c.cartoes.length, guardado: guardado(c),
           ent: c.est.ent, sai: c.est.sai, ultima: c.movs[0]?.data || '',
           emp: e ? { total: e.total, resta: e.resta, parcela: e.parcela, multadas: e.multadas } : null,
           movs: c.movs.slice(0, 50).map(m => ({ t: m.t, i: m.i, v: m.v, data: m.data })) };
@@ -595,7 +689,7 @@ async function admin(acao, body = {}, res) {
 }
 
 // ---- ponto único de entrada, para o api/ficha-salvar.js ----
-// acao: 'banco_estado' | 'banco_abrir' | 'banco_principal' | 'banco_achar' | 'banco_transferir' | 'banco_cobrar' | 'banco_cobranca_pagar' | 'banco_cobranca_recusar' | 'banco_emprestimo' |
+// acao: 'banco_estado' | 'banco_abrir' | 'banco_principal' | 'banco_achar' | 'banco_transferir' | 'banco_cobrar' | 'banco_cobranca_pagar' | 'banco_cobranca_recusar' | 'banco_caixinha_criar' | 'banco_caixinha_guardar' | 'banco_caixinha_resgatar' | 'banco_caixinha_excluir' | 'banco_emprestimo' |
 //       'banco_pagar' | 'banco_resgatar' | 'banco_cartao_criar' | 'banco_cartao_editar' | 'banco_cartao_excluir'
 // b: 'chrysos' | 'nendo' · id: slug da ficha DONO da sessão (já validado) · body: corpo da requisição
 // ctx.perfil: perfilDe(...) · ctx.total: dinheiro total que a ficha tem hoje · ctx.pessoas: [{ id, nome, usuario, email, chave }]
@@ -608,7 +702,7 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     const t = await totalBancos(id), espelhos = [{ id, total: t }];
     for (const o of outros) espelhos.push({ id: o, total: await totalBancos(o) });
     return { conta, perfil: { ...perfil, desde: String(conta.criada || '').slice(0, 4) }, score: score(conta),
-      banco: { id: b, nome: BANCOS[b].nome, cartoes: BANCOS[b].cartoes, outro: BANCOS[outroDe(b)].nome }, total: t, espelhos };
+      banco: { id: b, nome: BANCOS[b].nome, cartoes: BANCOS[b].cartoes, outro: BANCOS[outroDe(b)].nome, caixinha: { ...BANCOS[b].caixinha, max: MAX_CAIXINHAS } }, total: t, espelhos };
   };
   switch (acao) {
     case 'banco_estado': {
@@ -638,6 +732,10 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
       return saida(r.conta, [r.de]);
     }
     case 'banco_cobranca_recusar': return saida(await recusarCobranca(b, id, String(body.cid || '')));
+    case 'banco_caixinha_criar': return saida(await criarCaixinha(b, id, body.nome, body.tipo, body.prazo, body.valor));
+    case 'banco_caixinha_guardar': return saida(await guardarCaixinha(b, id, String(body.cid || ''), body.valor));
+    case 'banco_caixinha_resgatar': return saida(await resgatarCaixinha(b, id, String(body.cid || ''), body.valor));
+    case 'banco_caixinha_excluir': return saida(await excluirCaixinha(b, id, String(body.cid || '')));
     case 'banco_resgatar': {
       const r = await resgatar(b, id, body.chave, perfil);
       return { ...await saida(r.conta), premio: { valor: r.valor } };
