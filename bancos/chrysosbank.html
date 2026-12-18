@@ -75,6 +75,8 @@ li.cob{border-left:3px solid var(--g);padding-left:10px;background:var(--s)}
 .caix-it{border-radius:16px;border-color:#b8943f66}.caix-it b{color:var(--gt)}
 dialog .btn{margin-top:12px}
 .ico-share{position:absolute;top:14px;right:14px;width:38px;height:38px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid #b8943f66;background:none;color:var(--gt);cursor:pointer;transition:transform .12s,border-color .15s}.ico-share svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.ico-share:hover{border-color:#b8943f}.ico-share:active{transform:scale(.92)}
+.ico-pdf{flex:none;width:36px;height:36px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid #b8943f66;background:none;color:var(--gt);cursor:pointer;transition:transform .12s,border-color .15s}.ico-pdf svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.ico-pdf:hover{border-color:#b8943f}.ico-pdf:active{transform:scale(.92)}.ico-pdf:disabled{opacity:.4;cursor:default}
+.ext-top h2{margin-right:auto}
 .ok{width:76px;height:76px;margin:0 auto 14px;border-radius:50%;background:var(--g);color:var(--k);display:grid;place-items:center;font-size:34px;animation:pop .5s cubic-bezier(.2,1.6,.4,1) both}
 @keyframes pop{from{transform:scale(0)}}
 .av{width:32px;height:32px;flex:none;border-radius:50%;background:var(--k);color:var(--g);display:grid;place-items:center;font:600 18px 'Cormorant Garamond',serif}
@@ -798,7 +800,7 @@ try{var _s=JSON.parse(localStorage.getItem('kp_ficha_sessao'));if(!(_s&&_s.token
   <div class="cartao-btns"><button class="btn" id="c-bloq" aria-label="Bloquear" title="Bloquear"><svg class="i-lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3"/></svg><svg class="i-unlock" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM9 11V8a3 3 0 0 1 5.500-1.600"/></svg><span></span></button><button class="btn" id="c-prin" aria-label="Tornar principal" title="Tornar principal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500l2.600 5.300 5.900.9-4.300 4.100 1 5.800L12 16.800l-5.200 2.800 1-5.800L3.500 9.700l5.900-.9z"/></svg><span>Tornar principal</span></button><button class="btn" id="c-del" aria-label="Excluir cartão" title="Excluir cartão"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/></svg><span>Excluir cartão</span></button><button class="btn p" id="c-novo" aria-label="Novo cartão" title="Novo cartão"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Novo cartão</span></button></div>
  </section>
  <section class="view" id="extrato">
-  <div class="ext-top"><h2>Extrato</h2><div class="chips"><button class="chip" data-f="0" aria-pressed="true">Tudo</button><button class="chip" data-f="1" aria-pressed="false">Entradas</button><button class="chip" data-f="-1" aria-pressed="false">Saídas</button></div></div>
+  <div class="ext-top"><h2>Extrato</h2><div class="chips"><button class="chip" data-f="0" aria-pressed="true">Tudo</button><button class="chip" data-f="1" aria-pressed="false">Entradas</button><button class="chip" data-f="-1" aria-pressed="false">Saídas</button></div><button type="button" class="ico-pdf" id="extrato-pdf" title="Baixar extrato em PDF" aria-label="Baixar extrato em PDF"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/><path d="M12 11.500v5M9.500 14.500L12 17l2.500-2.500"/></svg></button></div>
   <ul id="lista"></ul>
  </section>
  </div>
@@ -1050,10 +1052,12 @@ function pessoasRec(){
 }
 const marcaPP=()=>$$('#rec-pessoas .pp').forEach(b=>b.classList.toggle('sel',!!para&&b.dataset.n===para));
 let paraId='',buscaT,enviando=false;
-const achou=p=>{para=p?p.nome:'';paraId=p&&p.id||'';$('#achado').textContent='';marcaPP();taxaInfo()};
+let bloqueioMsg='';
+const achou=p=>{bloqueioMsg='';para=p?p.nome:'';paraId=p&&p.id||'';$('#achado').textContent='';marcaPP();taxaInfo()};
 const sugestoes=j=>{
  const box=$('#achado');box.textContent='';
  if(j.achado)return;
+ if(j.bloqueado){box.textContent=j.bloqueado;return}
  (j.sugestoes||[]).forEach(p=>{const b=el('button',p.nome,'sug');b.type='button';
   b.onclick=()=>{$('#para').value=p.nome;achou(p);$('#valor').focus()};box.append(b)});
 };
@@ -1061,13 +1065,20 @@ $('#para').oninput=e=>{
  const q=e.target.value;$('#erro').textContent='';clearTimeout(buscaT);
  if(!ONLINE){achou(achar(q));return}
  achou(null);if(!q.trim())return;
- buscaT=setTimeout(async()=>{try{const j=await rpc('banco_achar',{q});if($('#para').value===q){achou(j.achado);sugestoes(j)}}catch(x){}},250);
+ buscaT=setTimeout(async()=>{try{const j=await rpc('banco_achar',{q});if($('#para').value===q){achou(j.achado);bloqueioMsg=j.bloqueado||'';sugestoes(j)}}catch(x){}},250);
 };
 $('#valor').oninput=e=>{const n=e.target.value.replace(/\D/g,'').slice(0,9);e.target.value=n?fm(+n):'';$('#erro').textContent='';taxaInfo()};
 
 $('#form').onsubmit=e=>{
  e.preventDefault();
  const v=+$('#valor').value.replace(/\D/g,''),msg=$('#msg').value.trim();
+if(!para&&bloqueioMsg){ // destino que não pode receber (mesmo player / si mesmo): explica numa tela, sem "não encontrado"
+ $('#erro').textContent='';const d=$('#dlg');
+ d.replaceChildren(el('h2',cobrando?'Cobrança não permitida':'Envio não permitido'),
+  el('p','Você está tentando '+(cobrando?'cobrar de':'enviar para')+' uma pessoa que não pode '+(cobrando?'ser cobrada':'receber')+'.'),
+  el('p',bloqueioMsg),
+  botao('Entendi','p',()=>{d.close();const i=$('#para');i.focus();i.select()}));
+ if(!d.open)d.showModal();return}
  const erro=!para?'Treinador não encontrado.':!v?'Informe o valor.':!cobrando&&v+taxaObolo(v)>dados.saldo?'Saldo insuficiente.':'';
  $('#erro').textContent=erro;
  if(erro){const f=$('#form');f.classList.remove('shake');void f.offsetWidth;f.classList.add('shake');return}
@@ -1305,8 +1316,108 @@ document.addEventListener('pointerdown',()=>{if(premioRetry){premioRetry=false;c
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(checarPremio,250)});
 
 const MOVTEMA=()=>{const cs=getComputedStyle(document.documentElement),v=(n,d)=>cs.getPropertyValue(n).trim()||d;
- return{nome:'Chrysos Bank',card:v('--s','#161616'),bg:v('--bg','#0b0b0b'),t:v('--t','#fff'),m:v('--m','#a8a49a'),l:v('--l','#2a2823'),ac:v('--g','#e4c878'),pos:v('--g','#e4c878'),neg:v('--t','#fff'),logo:v('--g','#e4c878'),fd:'Cormorant Garamond',fw:'600'}};
+ return{nome:'Chrysos Bank',card:v('--s','#161616'),bg:v('--bg','#0b0b0b'),t:v('--t','#fff'),m:v('--m','#a8a49a'),l:v('--l','#2a2823'),ac:v('--g','#e4c878'),pos:v('--g','#e4c878'),neg:v('--t','#fff'),logo:v('--g','#e4c878'),fd:'Cormorant Garamond',fw:'600',pa:'#a98428'}};
 function btnShare(fn){const b=document.createElement('button');b.type='button';b.className='ico-share';b.title='Compartilhar como imagem';b.setAttribute('aria-label','Compartilhar como imagem');b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>';b.onclick=fn;return b}
+/* EXTRATO EM PDF: desenha as páginas (A4) em canvas, converte em JPEG e monta o PDF na mão (sem biblioteca) */
+function _wrapTxt(mc,txt,font,maxW,maxL){mc.font=font;const out=[];let ln='';
+ for(const w of String(txt).replace(/\s+/g,' ').trim().split(' ')){const t=ln?ln+' '+w:w;if(mc.measureText(t).width<=maxW){ln=t;continue}
+  if(ln)out.push(ln);ln=w;
+  while(mc.measureText(ln).width>maxW){let k=ln.length;while(k>1&&mc.measureText(ln.slice(0,k)).width>maxW)k--;out.push(ln.slice(0,k));ln=ln.slice(k)}}
+ if(ln)out.push(ln);
+ if(out.length>maxL){out.length=maxL;out[maxL-1]=out[maxL-1].replace(/.{0,2}$/,'')+'…'}
+ return out}
+function _extratoDesenhar(logo){
+ const T=MOVTEMA(),PA=T.pa||'#555',W=1240,H=1754,M=90,CW=W-M*2,INK='#1a1a1a',MUT='#777',LN='#dcdcdc',FB='Inter,system-ui,sans-serif',FD=z=>T.fw+' '+z+'px "'+T.fd+'",serif',F=(w,z)=>w+' '+z+'px '+FB;
+ const QX=M,QW=170,DX=M+190,DW=440,TX=M+650,TW=200,VR=W-M;
+ const mc=document.createElement('canvas').getContext('2d');
+ const rr=(c,X,Y,w,h,r)=>{c.beginPath();c.moveTo(X+r,Y);c.arcTo(X+w,Y,X+w,Y+h,r);c.arcTo(X+w,Y+h,X,Y+h,r);c.arcTo(X,Y+h,X,Y,r);c.arcTo(X,Y,X+w,Y,r);c.closePath()};
+ const movs=(dados.movs||[]).map(m=>{const [tipo,...r]=String(m.i||'').split(' · ');return{t:String(m.t||'—'),tipo:tipo||'',q:r.join(' · '),v:+m.v||0,msg:String(m.msg||'')}});
+ const nome=dados.nome||'—',emit=agora().toLocaleDateString('pt-BR'),conta=dados.conta?(dados.agencia?'Agência '+dados.agencia+' · ':'')+'Conta '+dados.conta:'';
+ const ent=movs.reduce((a,m)=>m.v>0?a+m.v:a,0),sai=movs.reduce((a,m)=>m.v<0?a-m.v:a,0);
+ const rows=movs.map(m=>{const dl=_wrapTxt(mc,m.t,F(600,24),DW,2),tl=_wrapTxt(mc,m.tipo,F(400,21),TW,2),ml=m.msg?_wrapTxt(mc,m.msg,F(400,20),DW,2):[];
+  const h=Math.max(dl.length*30+(ml.length?ml.length*26+4:0),tl.length*28,30)+36;return{m,dl,tl,ml,h}});
+ const P1=560,PN=200,LIM=H-M-70,pages=[];let cur=[],y=P1+46;
+ rows.forEach(r=>{if(y+r.h>LIM&&cur.length){pages.push(cur);cur=[];y=PN+46}cur.push(r);y+=r.h});pages.push(cur);
+ let tint=null;
+ if(logo&&logo.width){let h=44,w=logo.width*h/logo.height;if(w>300){w=300;h=w*logo.height/logo.width}
+  tint=document.createElement('canvas');tint.width=Math.ceil(w);tint.height=Math.ceil(h);const x=tint.getContext('2d');x.drawImage(logo,0,0,tint.width,tint.height);x.globalCompositeOperation='source-in';x.fillStyle=INK;x.fillRect(0,0,tint.width,tint.height)}
+ return pages.map((rs,pi)=>{
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const c=cv.getContext('2d');
+  c.fillStyle='#fff';c.fillRect(0,0,W,H);
+  if(tint)c.drawImage(tint,M,M+(44-tint.height)/2);else{c.fillStyle=INK;c.font=FD(34);c.textBaseline='middle';c.fillText(T.nome,M,M+22)}
+  c.fillStyle=MUT;c.font=F(600,20);c.textAlign='right';c.textBaseline='middle';c.fillText('EXTRATO',W-M,M+22);
+  c.fillStyle=PA;c.fillRect(M,M+66,CW,3);
+  c.textAlign='left';c.textBaseline='alphabetic';
+  let ty=PN;
+  if(pi===0){ty=P1;
+   c.fillStyle=INK;c.font=FD(58);c.fillText('Extrato',M,248);
+   c.font=F(700,30);c.fillText(nome,M,304);
+   c.fillStyle=MUT;c.font=F(400,22);c.fillText(conta,M,340);
+   c.textAlign='right';c.fillText('Emitido em '+emit,VR,304);c.fillText(movs.length+(movs.length===1?' movimentação':' movimentações'),VR,340);c.textAlign='left';
+   const bw=(CW-40)/3;
+   [['ENTRADAS',ent,PA],['SAÍDAS',sai,INK],['SALDO ATUAL',dados.saldo||0,INK]].forEach(([l,v,col],i)=>{const bx=M+i*(bw+20);
+    rr(c,bx,380,bw,120,14);c.lineWidth=2;c.strokeStyle=LN;c.stroke();
+    c.fillStyle=MUT;c.font=F(600,18);c.fillText(l,bx+24,420);c.fillStyle=col;c.font=FD(44);c.fillText(fm(v)+' C$',bx+24,474)})}
+  c.fillStyle=MUT;c.font=F(600,18);c.fillText('DATA',QX,ty+24);c.fillText('DESCRIÇÃO',DX,ty+24);c.fillText('TIPO',TX,ty+24);c.textAlign='right';c.fillText('VALOR',VR,ty+24);c.textAlign='left';
+  c.fillStyle=INK;c.fillRect(M,ty+36,CW,2);
+  let yy=ty+46;
+  if(!rs.length){c.fillStyle=MUT;c.font=F(400,24);c.fillText('Nenhuma movimentação.',M,yy+44)}
+  rs.forEach(r=>{const b0=yy+18+24,m=r.m;
+   c.fillStyle=MUT;c.font=F(400,21);c.fillText(_wrapTxt(mc,m.q||'—',F(400,21),QW,1)[0],QX,b0);
+   c.fillStyle=INK;c.font=F(600,24);r.dl.forEach((s,i)=>c.fillText(s,DX,b0+i*30));
+   c.fillStyle=MUT;c.font=F(400,20);r.ml.forEach((s,i)=>c.fillText(s,DX,b0+(r.dl.length-1)*30+28+i*26));
+   c.font=F(400,21);r.tl.forEach((s,i)=>c.fillText(s,TX,b0+i*28));
+   c.textAlign='right';c.fillStyle=m.v>0?PA:INK;c.font=F(700,26);c.fillText((m.v>0?'+ ':'− ')+fm(m.v)+' C$',VR,b0);c.textAlign='left';
+   yy+=r.h;c.fillStyle=LN;c.fillRect(M,yy-1,CW,1)});
+  c.fillStyle=LN;c.fillRect(M,H-M-36,CW,1);
+  c.fillStyle=MUT;c.font=F(400,20);c.fillText(T.nome+' · Extrato de '+nome,M,H-M);c.textAlign='right';c.fillText('Página '+(pi+1)+' de '+pages.length,VR,H-M);c.textAlign='left';
+  return cv})}
+function _pdfDeJpegs(jpgs){
+ const enc=new TextEncoder(),parts=[],offs=[];let len=0;
+ const push=x=>{const b=typeof x==='string'?enc.encode(x):x;parts.push(b);len+=b.length};
+ const obj=(n,fn)=>{offs[n]=len;push(n+' 0 obj\n');fn();push('\nendobj\n')};
+ const n=jpgs.length,total=3*n+3;
+ push('%PDF-1.4\n');
+ obj(1,()=>push('<</Type/Catalog/Pages 2 0 R>>'));
+ obj(2,()=>push('<</Type/Pages/Count '+n+'/Kids['+jpgs.map((_,i)=>(3+3*i)+' 0 R').join(' ')+']>>'));
+ jpgs.forEach((j,i)=>{const p=3+3*i,c='q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+  obj(p,()=>push('<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</Im0 '+(p+2)+' 0 R>>>>/Contents '+(p+1)+' 0 R>>'));
+  obj(p+1,()=>push('<</Length '+c.length+'>>\nstream\n'+c+'\nendstream'));
+  obj(p+2,()=>{push('<</Type/XObject/Subtype/Image/Width '+j.w+'/Height '+j.h+'/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length '+j.bytes.length+'>>\nstream\n');push(j.bytes);push('\nendstream')})});
+ const xr=len;
+ push('xref\n0 '+total+'\n0000000000 65535 f \n');
+ for(let k=1;k<total;k++)push(String(offs[k]).padStart(10,'0')+' 00000 n \n');
+ push('trailer\n<</Size '+total+'/Root 1 0 R>>\nstartxref\n'+xr+'\n%%EOF');
+ return new Blob(parts,{type:'application/pdf'})}
+async function extratoPDF(btn){
+ if(btn){if(btn.disabled)return;btn.disabled=true}
+ const d=$('#dlg');
+ try{
+  const T=MOVTEMA();
+  try{await Promise.all([document.fonts.load(T.fw+' 40px "'+T.fd+'"'),document.fonts.load('400 24px Inter'),document.fonts.load('600 24px Inter'),document.fonts.load('700 24px Inter')])}catch(_){}
+  const logo=await _imgLoad((document.querySelector('img.logo')||{}).src),cvs=_extratoDesenhar(logo),jpgs=[];
+  for(const cv of cvs){const b=await new Promise((ok,no)=>cv.toBlob(x=>x?ok(x):no(new Error('vazio')),'image/jpeg',.92));jpgs.push({bytes:new Uint8Array(await b.arrayBuffer()),w:cv.width,h:cv.height});cv.width=cv.height=0}
+  _pdfModal(_pdfDeJpegs(jpgs),cvs.length)
+ }catch(e){d.replaceChildren(el('h2','Não foi possível gerar o PDF'),el('p','Tente de novo em instantes.'),botao('Fechar','p',()=>d.close()));if(!d.open)d.showModal()}
+ finally{if(btn)btn.disabled=false}}
+function _pdfModal(blob,pgs){
+ const d=$('#dlg'),url=URL.createObjectURL(blob),n=(dados.movs||[]).length,
+  nome=('extrato-'+(dados.nome||'conta')+'-'+MOVTEMA().nome).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-+|-+$/g,'').toLowerCase()+'.pdf',
+  file=new File([blob],nome,{type:'application/pdf'}),canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));
+ d.replaceChildren(el('span','EXTRATO PRONTO','lab'),el('p',n+(n===1?' movimentação':' movimentações')+' · '+pgs+(pgs===1?' página':' páginas')),
+  botao('Baixar PDF','p',()=>{const a=document.createElement('a');a.href=url;a.download=nome;a.click()}),
+  ...(canShare?[botao('Compartilhar','',()=>{navigator.share({files:[file],title:'Extrato'}).catch(()=>{})})]:[]),
+  botao('Fechar','',()=>d.close()));
+ d.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
+ if(!d.open)d.showModal()}
+{const b=$('#extrato-pdf');if(b)b.onclick=()=>extratoPDF(b)}
+
+/* TOCAR FORA FECHA O MODAL (só vale se o toque começa e termina fora da caixa; as telas de erro de carga com "Tentar de novo" ficam fixas) */
+(()=>{const d=$('#dlg');let ini=false;
+ const fora=e=>{const r=d.getBoundingClientRect();return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom};
+ const fixo=()=>/^(Banco indisponível|Não foi possível abrir a conta)/.test((d.querySelector('h2')||{}).textContent||'');
+ d.addEventListener('pointerdown',e=>{ini=e.target===d&&fora(e)});
+ d.addEventListener('click',e=>{if(ini&&e.target===d&&fora(e)&&!fixo())d.close();ini=false})})();
 /* COMPARTILHAR MOVIMENTAÇÃO COMO IMAGEM: mesmo fluxo das fichas (gera o PNG e oferece Baixar / Copiar / Compartilhar) */
 const _imgLoad=src=>new Promise(r=>{if(!src)return r(null);const im=new Image();im.onload=()=>r(im);im.onerror=()=>r(null);im.src=src;setTimeout(()=>r(null),8000)});
 function _movDesenhar(m,logo){
@@ -1323,7 +1434,7 @@ function _movDesenhar(m,logo){
   return out};
  const [tipo,...rs]=String(m.i||'').split(' · '),quando=rs.join(' · '),eu=dados.nome||'';
  const rec=m.v>0&&/^Transferência recebida/.test(m.i||''),env=m.v<0&&/^Transferência enviada/.test(m.i||'');
- const rows=[['TIPO',tipo||'—']];if(quando)rows.push(['DATA',quando]);
+ const rows=[];if(eu)rows.push(['TITULAR',eu]);rows.push(['TIPO',tipo||'—']);if(quando)rows.push(['DATA',quando]);
  if(rec&&eu)rows.push(['DE',m.t],['PARA',eu]);else if(env&&eu)rows.push(['DE',eu],['PARA',m.t]);
  const tl=wrap(m.t||'—',FD(44),CW,2),ml=m.msg?wrap(m.msg,F(400,28),CW-48,6):[];
  // desenha numa tela alta e recorta no fim (a altura depende do conteúdo)
