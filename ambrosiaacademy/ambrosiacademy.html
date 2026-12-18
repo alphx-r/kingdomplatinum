@@ -1907,12 +1907,16 @@ window.AMB_DOC=(function(){
       sel.disabled=false;
     }
   }
+  /* pedidos já entregues à secretaria nesta página: o botão segue ativo para reencaminhar o formulário,
+     mas o pedido (mesmo personagem, tipo, modalidade e curso) só é gravado uma vez no adm */
+  var enviadas={},enviando=false;
+  function chave(){return atual?[atual.slug,ehRem()?'rem':'mat',v('mod'),v('curso')].join('|'):'';}
   function atualizar(e){
     ajustarCurso();
     $('duracao-l').style.display=$('mod').value==='Matrícula Temporária'?'grid':'none';
     var extra=adicional(),rem=ehRem(),bt=f.querySelector('button[type=submit]'),ja=rem?situacaoRem():'';
     $('tipo-l').hidden=!(REM&&REM.aberta)||extra;
-    bt.textContent=rem?'Enviar rematrícula':extra?'Enviar matrícula':'Enviar admissão';bt.disabled=!!ja;
+    bt.textContent=rem?'Enviar rematrícula':extra?'Enviar matrícula':'Enviar admissão';bt.disabled=enviando||(!!ja&&!enviadas[chave()]);
     av.textContent=ja;desenhar();
   }
   f.addEventListener('input',atualizar);
@@ -1927,7 +1931,8 @@ window.AMB_DOC=(function(){
     if(REM&&REM.aberta&&!adicional()&&!$('tipo').value){av.textContent='Escolha o tipo de pedido: Matrícula ou Rematrícula.';$('tipo').focus();return;}
     if(!(atual&&window.AMB_api)){av.textContent='Escolha um dos seus personagens na lista para enviar a matrícula.';return;}
     var dur=v('duracao'),ini=v('inicial'),bt=f.querySelector('button[type=submit]');
-    if(bt.disabled)return;bt.disabled=true;av.textContent='Enviando…';
+    if(bt.disabled||enviando)return;enviando=true;bt.disabled=true;av.textContent='Enviando…';
+    var chv=chave();
     var rem=ehRem(),nome=rem?'Rematrícula':'Matrícula';
     /* o mesmo toque envia a matrícula à secretaria e abre o compartilhar do celular (escolha o grupo do WhatsApp);
        o arquivo é montado na hora, ainda dentro do toque, que é quando o navegador permite compartilhar */
@@ -1948,13 +1953,13 @@ window.AMB_DOC=(function(){
     txt.push(lin('🔴','Pokémon inicial',ini||rec),lin('✒️','Emissão',hoje),'','📩 Situação: Aguardando confirmação da secretaria.');
     var dados=arq?{files:[arq],title:'Formulário de '+(rem?'rematrícula':'admissão')+' · Ambrosia Academy',text:txt.join('\n')}:null;
     var podeCompartilhar=!!(dados&&navigator.share&&navigator.canShare&&navigator.canShare(dados));
-    var envio=window.AMB_api.matricular(atual,{player:v('player'),mod:v('mod'),curso:v('curso'),fmt:v('fmt'),duracao:v('mod')==='Matrícula Temporária'?dur:'',inicial:ini,rematricula:rem});
+    var envio=enviadas[chv]?Promise.resolve({reenvio:1}):window.AMB_api.matricular(atual,{player:v('player'),mod:v('mod'),curso:v('curso'),fmt:v('fmt'),duracao:v('mod')==='Matrícula Temporária'?dur:'',inicial:ini,rematricula:rem});
     var comp=podeCompartilhar?navigator.share(dados).then(function(){nota=' Documento compartilhado.';},function(er){nota=er&&er.name==='AbortError'?' Compartilhamento cancelado: use “Baixar PNG” ou “Baixar PDF” para enviar ao grupo.':'';}):Promise.resolve();
     if(!podeCompartilhar)nota=' Para enviar ao grupo, baixe o documento (PNG ou PDF).';
     envio
-      .then(function(r){return r.ja?(rem?'Já existe uma rematrícula para este personagem. Acompanhe pelo Portal.':'Este personagem já tem matrícula '+r.ja.status+'. Acompanhe pelo Portal.'):nome+' enviada à secretaria. Acompanhe pelo Portal.';},function(er){return er&&/período de rematrícula/.test(er.message)?er.message:'Não foi possível enviar agora. Baixe o documento e entregue à secretaria.';})
+      .then(function(r){if(r.ok||r.ja)enviadas[chv]=1;if(r.reenvio)return nome+' já estava na secretaria e não foi enviada de novo.';return r.ja?(rem?'Já existe uma rematrícula para este personagem. Acompanhe pelo Portal.':'Este personagem já tem matrícula '+r.ja.status+'. Acompanhe pelo Portal.'):nome+' enviada à secretaria. Acompanhe pelo Portal.';},function(er){return er&&/período de rematrícula/.test(er.message)?er.message:'Não foi possível enviar agora. Baixe o documento e entregue à secretaria.';})
       .then(function(msg){return comp.then(function(){av.textContent=msg+nota;});})
-      .then(function(){bt.disabled=false;if(rem)carregarRem().then(function(){av.textContent+=nota;});});
+      .then(function(){enviando=false;bt.disabled=false;if(rem)carregarRem().then(function(){av.textContent+=nota;});});
   });
   $('baixar').addEventListener('click',function(){
     if(!completo())return;
