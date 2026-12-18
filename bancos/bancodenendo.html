@@ -514,6 +514,7 @@ html.sem-login body>*:not(#kp-gate){display:none!important}
 .caix-ico:hover{opacity:1;background:#ffffff1f}.caix-ico:active{transform:scale(.92)}
 .caix-ico svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 @media(min-width:1000px){.caix-ico{display:none}}
+.sug{display:inline-block;margin:2px 6px 2px 0;padding:6px 14px;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;font-size:13px;cursor:pointer;transition:.15s}.sug:hover{background:#ffffff14}
 </style>
 <script>/* acesso só com o login do Kingdom Platinum ativo */
 try{var _s=JSON.parse(localStorage.getItem('kp_ficha_sessao'));if(!(_s&&_s.token))document.documentElement.classList.add('sem-login')}catch(e){document.documentElement.classList.add('sem-login')}
@@ -712,7 +713,7 @@ function aplicar(j){
  const c=j.conta,p=j.perfil||{};
  if(j.recentes)dados.pessoas=j.recentes;
  Object.assign(dados,{nome:p.nome||c.nome||'',classe:p.classe||'',conta:p.conta||'',agencia:p.agencia||'0001',nivel:p.nivel||'',desde:p.desde||'',usuario:p.usuario||'',email:p.email||'',chave:p.chave||''});
- dados.saldo=c.saldo;divida=c.emp||null;cobr=c.cobrancas||[];caix=c.caixinhas||[];CAIXCFG=(j.banco&&j.banco.caixinha)||CAIXCFG;dados.est=c.est||null;dados.score=j.score||null;
+ dados.gratis=j.gratis||[];dados.saldo=c.saldo;divida=c.emp||null;cobr=c.cobrancas||[];caix=c.caixinhas||[];CAIXCFG=(j.banco&&j.banco.caixinha)||CAIXCFG;dados.est=c.est||null;dados.score=j.score||null;
  dados.movs=c.movs.map(m=>sepMsg({t:m.t,i:m.i+(m.data?' · '+dataBR(m.data):''),v:m.v,msg:m.msg||'',id:m.id,dev:m.dev,devolvido:m.devolvido}));
  if(FICHA&&CLASSES[FICHA])dados.classe=CLASSES[FICHA];
  perfil();render();contar();emprestimo();classeDaFicha();
@@ -911,11 +912,17 @@ function achar(q){
 }
 const marcaPP=()=>$$('#rec-pessoas .pp').forEach(b=>b.classList.toggle('sel',!!para&&b.dataset.n===para));
 const achou=p=>{para=p?p.nome:'';paraId=p&&p.id||'';$('#achado').textContent='';marcaPP()};
+const sugestoes=j=>{
+ const box=$('#achado');box.textContent='';
+ if(j.achado)return;
+ (j.sugestoes||[]).forEach(p=>{const b=el('button',p.nome,'sug');b.type='button';
+  b.onclick=()=>{$('#para').value=p.nome;achou(p);$('#valor').focus()};box.append(b)});
+};
 $('#para').oninput=e=>{
  const q=e.target.value;$('#erro').textContent='';clearTimeout(buscaT);
  if(!ONLINE){achou(achar(q));return}
  achou(null);if(!q.trim())return;
- buscaT=setTimeout(async()=>{try{const j=await rpc('banco_achar',{q});if($('#para').value===q)achou(j.achado)}catch(x){}},250);
+ buscaT=setTimeout(async()=>{try{const j=await rpc('banco_achar',{q});if($('#para').value===q){achou(j.achado);sugestoes(j)}}catch(x){}},250);
 };
 $('#colar').onclick=async()=>{
  try{const t=(await navigator.clipboard.readText()).trim();if(!t)return;$('#para').value=t;$('#para').dispatchEvent(new Event('input'));$('#valor').focus()}
@@ -925,15 +932,17 @@ $('#valor').oninput=e=>{const n=e.target.value.replace(/\D/g,'').slice(0,9);e.ta
 $('#form').onsubmit=e=>{
  e.preventDefault();
  const v=+$('#valor').value.replace(/\D/g,''),msg=$('#msg').value.trim();
- const erro=!para?'Conta não encontrada.':!v?'Informe o valor.':!cobrando&&v>dados.saldo?'Saldo insuficiente.':'';
+ const erro=!para?'Conta não encontrada.':!v?'Informe o valor.':!cobrando&&v+taxaObolo(v)>dados.saldo?'Saldo insuficiente.':'';
  $('#erro').textContent=erro;
  if(erro){const f=$('#form');f.classList.remove('shake');void f.offsetWidth;f.classList.add('shake');return}
  confirmar(para,v,msg);
 };
 function botao(txt,cls,fn){const b=el('button',txt,'btn '+cls);b.onclick=fn;return b}
+const ehChaveObolo=q=>/^[a-z0-9]{4}-?ob-?(ch|ne)-?[a-z0-9]{4}$/i.test(String(q||'').trim());
+const taxaObolo=v=>cobrando||ehChaveObolo($('#para').value)||(paraId&&(dados.gratis||[]).includes(paraId))?0:Math.max(1,Math.ceil(v*.02)); // envio por nome: 2% (mín. 1 C$); pela Chave Óbolo é grátis
 function confirmar(nome,v,msg){
  const d=$('#dlg');
- d.replaceChildren(el('span',cobrando?'VOCÊ VAI COBRAR':'VOCÊ VAI ENVIAR VIA ÓBOLO','lab'),el('p',fm(v)+'C$','big'),el('p',(cobrando?'de ':'para ')+nome),el('p',msg,'lab'),
+ d.replaceChildren(el('span',cobrando?'VOCÊ VAI COBRAR':'VOCÊ VAI ENVIAR VIA ÓBOLO','lab'),el('p',fm(v)+'C$','big'),el('p',(cobrando?'de ':'para ')+nome),el('p',msg,'lab'),...(taxaObolo(v)?[el('p','Taxa por nome (2%): '+fm(taxaObolo(v))+'C$ · total '+fm(v+taxaObolo(v))+'C$','lab')]:[]),
   botao(cobrando?'Enviar cobrança':'Confirmar envio','p',()=>enviar(nome,v,msg)),botao('Cancelar','',()=>d.close()));
  d.showModal();
 }
@@ -941,7 +950,7 @@ async function enviar(nome,v,msg){
  if(enviando)return;
  if(ONLINE){
   enviando=true;
-  try{aplicar(await rpc(cobrando?'banco_cobrar':'banco_transferir',{para:paraId,valor:v,msg}))}
+  try{aplicar(await rpc(cobrando?'banco_cobrar':'banco_transferir',{para:paraId,valor:v,msg,q:$('#para').value}))}
   catch(x){$('#dlg').replaceChildren(el('h2',cobrando?'Não foi possível enviar a cobrança':'Não foi possível enviar pelo Óbolo'),el('p',x.message),botao('Fechar','p',()=>$('#dlg').close()));return}
   finally{enviando=false}
  }else if(!cobrando){dados.saldo-=v;dados.movs.unshift({t:nome,i:'Transferência enviada · agora',msg,v:-v})}
