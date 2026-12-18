@@ -962,7 +962,32 @@ function minhas(l){const me=nrm(ses.nome),ids=meusIds();return l.filter(x=>x&&x.
 
 /* dados da ficha atual */
 /* loja com moeda_item (ex.: Mega Shard): o saldo é a quantidade desse item na Bag, não o dinheiro da ficha */
-const saldo=()=>LJ?.moeda_item?ownQ(nk(LJ.moeda_item)):dig(F?.d?.dinheiro);
+/* ===== BANCOS (Chrysos Bank e Banco de Nendo) =====
+   O pagamento sai da conta do banco que o player escolher (padrão: o banco principal da ficha).
+   Servidor: /api/ficha-salvar, action `banco_estado` (lê o saldo) e `banco_loja` (debita/credita).
+   Se a ficha ainda não abriu conta em nenhum banco, ou BANCO_LOJA=false, vale o dinheiro da ficha como antes. */
+const BANCO_LOJA=true;
+const BANCOS={chrysos:{nome:'Chrysos Bank',cor:'#c9a227'},nendo:{nome:'Banco de Nendo',cor:'#2e7d6b'}};
+let BK={},BKSEL=null,BFP='obolo',BCID='';
+const bankOn=()=>BANCO_LOJA&&!LJ?.moeda_item&&!!BKSEL&&!!BK[BKSEL]?.ok;
+const bankNome=b=>BANCOS[b]?.nome||b;
+async function bankRpc(banco,action,extra={}){
+ const r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,ficha:F.slug,slug:F.slug,token:ses.token,banco,...extra})});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||j.erro||'Erro '+r.status);return j}
+const bankLer=j=>j&&!j.primeiroAcesso&&j.conta?{ok:true,saldo:+j.conta.saldo||0,principal:j.conta.principal!==false,
+  cartoes:j.banco?.cartoes?(j.conta.cartoes||[]).filter(k=>k&&!k.bloqueado).map(k=>({id:k.id,nome:k.nome,final:k.final,principal:!!k.principal})):[]}:{ok:false};
+const FORMAS={obolo:'Óbolo',debito:'Débito'};
+const formaTxt=(b,f)=>FORMAS[f||'obolo']+' · '+bankNome(b);
+const cartoesDe=b=>BK[b]?.cartoes||[];
+/* Óbolo vale em qualquer banco; Débito só onde há cartão (Chrysos) e só em compra (líquido a pagar) */
+const formaOk=(b,f,liq)=>BK[b]?.ok&&(f==='obolo'||(f==='debito'&&cartoesDe(b).length>0&&liq>0));
+function ajustaForma(){if(BFP==='debito'){const cs=cartoesDe(BKSEL);if(!cs.length)BFP='obolo';else if(!cs.some(k=>k.id===BCID))BCID=(cs.find(k=>k.principal)||cs[0]).id}}
+async function carregaBancos(){
+ BK={};BKSEL=null;BFP='obolo';BCID='';if(!BANCO_LOJA||!F||!ses?.token)return;
+ await Promise.all(Object.keys(BANCOS).map(async b=>{try{BK[b]=bankLer(await bankRpc(b,'banco_estado'))}catch{BK[b]={ok:false}}}));
+ const ok=Object.keys(BK).filter(b=>BK[b].ok);
+ BKSEL=ok.find(b=>BK[b].principal)||ok.sort((a,b)=>BK[b].saldo-BK[a].saldo)[0]||null}
+const saldo=()=>LJ?.moeda_item?ownQ(nk(LJ.moeda_item)):bankOn()?BK[BKSEL].saldo:dig(F?.d?.dinheiro);
 const bag=()=>(Array.isArray(F?.d?.inventario)?ecUnify(F.d.inventario):[]).filter(x=>x&&x.nome);
 const ownQ=k=>bag().filter(x=>nk(x.nome)===k).reduce((s,e)=>s+(parseInt(e.qtd)||1),0);
 let CUP=null,SORT='n',VCH={};
@@ -1222,6 +1247,7 @@ async function pick(slug){
  CB={};CS={};CUP=null;VCH={};
  try{const r=await lerFicha(slug);if(!r)throw new Error('Ficha não encontrada.');r.d=r.d||{};F=r;salvaFicha(slug);history.replaceState(null,'','?ficha='+encodeURIComponent(slug))}
  catch(e){$('app').innerHTML=msg('Erro: '+esc(e.message));return}
+ try{await carregaBancos()}catch{BK={};BKSEL=null}
  render()}
 function render(){
  if(F&&!isAdm()&&!reqOk(LJ,F)){$('app').innerHTML=msg(`A loja <b>${esc(LJ.nome)}</b> é exclusiva para jogadores <b>VIP</b>.<br>A ficha <b>${esc(F.nome||'')}</b> não tem acesso.<br><br>${FL.length>1?'<button class="btn s" onclick="openQm()">Trocar ficha</button> ':''}<a href="/stores">Ver outras lojas</a>`);ensureCart();return}
@@ -1235,7 +1261,7 @@ function render(){
  ${LJ.descricao?`<div class="sh-sub"><div>${esc(LJ.descricao)}</div></div>`:''}
  <div class="pmw">${promoHtml(LJ,'sh-pr sh-pr2')}<div class="card lh"><div class="lhf">${F?(th?`<img src="${esc(th)}" alt="">`:`<div class="ph">${esc((F.nome||'?')[0])}</div>`):`<div class="ph">?</div>`}<div><div class="lhn">${F?esc(F.nome):'Nenhuma ficha escolhida'}</div><div class="mu">${F?esc(F.d.player||''):(CATALOGO?(ses?'Escolha uma ficha para ver o seu saldo':'Entre para ver a sua ficha'):'Escolha uma ficha para comprar e vender')}</div></div></div>
  ${FL.length>1?`<button type="button" class="btn s" onclick="openQm()">${F?'Trocar ficha':'Escolher ficha'}</button>`:(CATALOGO&&!ses?`<button type="button" class="btn s" onclick="lg.showModal()">Entrar</button>`:'')}
- <div class="lhs"><span>Saldo</span><b id="sal">${F?fm(saldo()):'—'}</b></div></div>
+ <div class="lhs"><span>Saldo${F&&bankOn()?' · '+esc(bankNome(BKSEL)):''}</span><b id="sal">${F?fm(saldo()):'—'}</b></div></div>
  <div class="pmtl"><div class="pmtabs">${tabsLoja().map(t=>`<button type="button" id="tb-${t}" onclick="setTab('${t}')">${{b:'Comprar',s:'Vender',c:'Catálogo',r:'Reciclagem'}[t]}</button>`).join('')}</div>
  <select class="in pms" onchange="SORT=this.value;drawList()"><option value="n"${SORT==='n'?' selected':''}>Nome (A-Z)</option><option value="a"${SORT==='a'?' selected':''}>Menor preço</option><option value="d"${SORT==='d'?' selected':''}>Maior preço</option></select></div>
  <div class="chs" id="chs"></div><div class="pmg" id="lst" onclick="lstEv(event)" onchange="lstEv(event)"></div><div id="rec" style="display:none;margin-top:14px"></div></div>`;
@@ -1820,7 +1846,7 @@ function limpa(){CB={};CS={};CUP=null;VCH={};drawList();drawSum()}
 const SHI='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>';
 let HSH=[];   /* transações exibidas no modal (o botão de compartilhar usa o índice) */
 function histRow(h,quem,meta){const df=h.d-h.a,ls=a=>a.map(x=>x[1]+'× '+esc(x[0])).join(', '),k=HSH.push({h,...(meta||{})})-1;
- return`<div style="padding:8px 0;border-top:1px solid var(--bd);font:500 13px/1.45 var(--font-body)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(new Date(h.t).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}))}</b><span style="display:flex;align-items:center;gap:8px"><b class="${df<0?'neg':'pos'}">${df<0?'−':'+'}${fm(Math.abs(df))}</b><button type="button" class="btn s" onclick="shareHist(${k})" title="Compartilhar" aria-label="Compartilhar" style="padding:4px 8px;min-height:0;line-height:0">${SHI}</button></span></div>${quem?`<div style="font-weight:700;color:var(--muted)">${esc(quem)}</div>`:''}${h.b?.length?`<div>Compra: ${ls(h.b)}</div>`:''}${h.s?.length?`<div>Venda: ${ls(h.s)}</div>`:''}${h.vd?`<div>TM Voucher${h.vn>1?' ×'+h.vn:''}: −${fm(h.vd)}</div>`:''}${h.cp?`<div>${esc(h.cn||'Cupom')}: −${fm(h.cp)}</div>`:''}<small style="color:var(--muted)">Saldo ${fm(h.a)} → ${fm(h.d)}</small></div>`}
+ return`<div style="padding:8px 0;border-top:1px solid var(--bd);font:500 13px/1.45 var(--font-body)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(new Date(h.t).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}))}</b><span style="display:flex;align-items:center;gap:8px"><b class="${df<0?'neg':'pos'}">${df<0?'−':'+'}${fm(Math.abs(df))}</b><button type="button" class="btn s" onclick="shareHist(${k})" title="Compartilhar" aria-label="Compartilhar" style="padding:4px 8px;min-height:0;line-height:0">${SHI}</button></span></div>${quem?`<div style="font-weight:700;color:var(--muted)">${esc(quem)}</div>`:''}${h.b?.length?`<div>Compra: ${ls(h.b)}</div>`:''}${h.s?.length?`<div>Venda: ${ls(h.s)}</div>`:''}${h.vd?`<div>TM Voucher${h.vn>1?' ×'+h.vn:''}: −${fm(h.vd)}</div>`:''}${h.cp?`<div>${esc(h.cn||'Cupom')}: −${fm(h.cp)}</div>`:''}${h.bk?`<div>Pagamento: ${esc(formaTxt(h.bk,h.fp))}</div>`:''}<small style="color:var(--muted)">Saldo ${fm(h.a)} → ${fm(h.d)}</small></div>`}
 const histDoLoja=x=>x.l===chaveLoja()||x.l===SL||(LJ.antigos||[]).includes(x.l);
 function histDlg(w){let d=$('hsm');if(!d){d=document.createElement('dialog');d.id='hsm';document.body.appendChild(d)}d.style.width='min('+w+',94vw)';return d}
 const HFECHAR='<div class="mb"><button type="button" class="btn s" onclick="hsm.close()">Fechar</button></div>';
@@ -1912,6 +1938,21 @@ async function cupSave(i,tg){let c;
  try{await irpcL('pokemart_cupom_salvar',{p_admin:ses.nome,p_loja:chaveLoja(),...c});await drawCup()}catch(e){drawCup(e.message)}}
 async function cupDel(i){if(!confirm('Excluir o cupom '+CPL[i].codigo+'?'))return;try{await irpcL('pokemart_cupom_excluir',{p_admin:ses.nome,p_loja:chaveLoja(),p_codigo:CPL[i].codigo});await drawCup()}catch(e){drawCup(e.message)}}
 
+/* linha "Forma de pagamento": Óbolo em cada banco com conta + Débito (cartão) no banco que tem cartões */
+function bankSel(t){
+ if(!bankOn())return'';
+ const liq=(t.c-t.vd-t.ed-t.d)-t.v,ids=Object.keys(BK).filter(b=>BK[b].ok),ops=[];
+ for(const b of ids){ops.push([b,'obolo']);if(cartoesDe(b).length)ops.push([b,'debito'])}
+ if(!formaOk(BKSEL,BFP,liq)){BFP='obolo';if(!BK[BKSEL]?.ok||(liq>0&&BK[BKSEL].saldo<liq)){const o=ids.find(b=>BK[b].saldo>=liq);if(o)BKSEL=o}}
+ ajustaForma();
+ const rot='font:800 11px var(--fb);letter-spacing:.4px;text-transform:uppercase;color:var(--muted);margin-bottom:6px';
+ if(ops.length<2)return`<div class="cfr"><span>Forma de pagamento</span><b>${esc(formaTxt(BKSEL,BFP))}</b></div>`;
+ return`<div style="margin:0 0 10px"><div style="${rot}">Forma de pagamento</div>`+ops.map(([b,f])=>{
+  const dis=!formaOk(b,f,liq)||(liq>0&&BK[b].saldo<liq),on=b===BKSEL&&f===BFP,cs=cartoesDe(b);
+  const sub=f==='debito'?(liq>0?'Cartão'+(cs.length===1?' '+esc(cs[0].nome)+' ····'+esc(cs[0].final):''):'Só em compras'):(BK[b].principal?'Banco principal':'');
+  return`<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;margin-bottom:6px;border:1.5px solid ${on?(BANCOS[b]?.cor||'var(--brand)'):'var(--border)'};border-radius:10px;cursor:${dis?'not-allowed':'pointer'};opacity:${dis?.55:1}"><input type="radio" name="cfbk" value="${b}:${f}" ${on?'checked':''} ${dis?'disabled':''}><span style="flex:1;font-weight:700">${esc(formaTxt(b,f))}${sub?`<small style="display:block;color:var(--muted);font-weight:600">${sub}</small>`:''}</span><b>${fm(BK[b].saldo)}</b></label>`}).join('')+
+  (BFP==='debito'&&cartoesDe(BKSEL).length>1?`<select id="cfcid" class="in" style="width:100%;margin-top:2px">${cartoesDe(BKSEL).map(k=>`<option value="${esc(k.id)}" ${k.id===BCID?'selected':''}>${esc(k.nome)} ····${esc(k.final)}</option>`).join('')}</select>`:'')+`</div>`}
+
 /* modal de confirmação (itens, valores e saldo final); resolve true/false */
 function confirmaTx(t){return new Promise(res=>{
  const d=$('cfm');if(d.open)return res(false);
@@ -1920,7 +1961,11 @@ function confirmaTx(t){return new Promise(res=>{
  $('cfl').innerHTML=Object.entries(CB).map(([k,q])=>row('b',k,q)).join('')+Object.entries(CS).map(([k,q])=>row('s',k,q)).join('');
  $('cfp').textContent=F?.nome?'Ficha: '+F.nome:'';
  const r=(l,v,c='')=>`<div class="cfr ${c}"><span>${l}</span><b>${v}</b></div>`;
- $('cft').innerHTML=r('Saldo atual',fm(saldo()))+(t.c?r('Compras','−'+fm(t.c)):'')+(t.vd?r('TM Voucher','+'+fm(t.vd)):'')+(t.ed?r(dscLbl(),'+'+fm(t.ed)):'')+(t.d&&CUP?r(esc(cupLbl()),'+'+fm(t.d)):'')+(t.v?r('Vendas','+'+fm(t.v)):'')+r('Saldo final',fm(t.fin),'fin')+(t.ed&&!bfOn()?'<div class="eco-n" style="margin-top:8px">Os itens comprados com o desconto do Economista serão selados e não poderão ser revendidos.</div>':'');
+function pintaCft(){const t=totais();
+  $('cft').innerHTML=bankSel(t)+r('Saldo atual',fm(saldo()))+(t.c?r('Compras','−'+fm(t.c)):'')+(t.vd?r('TM Voucher','+'+fm(t.vd)):'')+(t.ed?r(dscLbl(),'+'+fm(t.ed)):'')+(t.d&&CUP?r(esc(cupLbl()),'+'+fm(t.d)):'')+(t.v?r('Vendas','+'+fm(t.v)):'')+r('Saldo final',fm(t.fin),'fin')+(t.ed&&!bfOn()?'<div class="eco-n" style="margin-top:8px">Os itens comprados com o desconto do Economista serão selados e não poderão ser revendidos.</div>':'');
+ $('cft').querySelectorAll('input[name=cfbk]').forEach(i=>i.onchange=()=>{[BKSEL,BFP]=i.value.split(':');pintaCft();drawSum()});
+  const sc=$('cfcid');if(sc)sc.onchange=()=>{BCID=sc.value}}
+ pintaCft();
  d.returnValue='';d.addEventListener('close',()=>res(d.returnValue==='ok'),{once:true});d.showModal()})}
 
 /* transação: relê a ficha, aplica compras/vendas e salva de uma vez */
@@ -1937,7 +1982,8 @@ async function finaliza(){
   const inv=fr.d.inventario=ecUnify(Array.isArray(fr.d.inventario)?fr.d.inventario:[]);
   const mk=LJ.moeda_item?nk(LJ.moeda_item):'',invQ=k=>{const e=inv.find(x=>x&&nk(x.nome)===k);return e?(parseInt(e.qtd)||1):0};
   if(mk&&(CB[mk]||CS[mk]))throw new Error(LJ.moeda_item+' é a moeda desta loja e não pode ser negociado nela.');
-  const sal=mk?invQ(mk):dig(fr.d.dinheiro);let ganho=0,gasto=0;
+  const usaBk=bankOn();if(usaBk){const bl=bankLer(await bankRpc(BKSEL,'banco_estado'));if(!bl.ok)throw new Error('Sua conta no '+bankNome(BKSEL)+' não está disponível.');BK[BKSEL]=bl}
+  const sal=mk?invQ(mk):usaBk?BK[BKSEL].saldo:dig(fr.d.dinheiro);let ganho=0,gasto=0;
   for(const[k,q]of Object.entries(CS)){const it=ITM.get(k),i=inv.findIndex(x=>x&&nk(x.nome)===k),en=i<0?0:ecN(inv[i]),cur=i<0?0:(parseInt(inv[i].qtd)||1)-en;
    if(cur<q&&en>0)throw new Error((it?.name||k)+' foi comprado com o desconto Economista e não pode ser revendido.');
    if(i>=0&&inv[i].vinculado)throw new Error((it?.name||k)+' é um item vinculado e não pode ser vendido.');
@@ -1954,10 +2000,14 @@ async function finaliza(){
   if(dsc>0&&CUP&&CUP.item){const i=inv.findIndex(x=>x&&dcNk(x.nome)&&dcPct(x)===CUP.valor);if(i<0)throw new Error('O Discount Coupon de '+CUP.valor+'% não está mais na Bag.');const q=parseInt(inv[i].qtd)||1;if(q>1)inv[i].qtd=q-1;else inv.splice(i,1)}
   if(sal+ganho-gasto<0)throw new Error('Saldo insuficiente ('+(mk?'a quantidade de '+LJ.moeda_item:'o dinheiro')+' da ficha mudou).');
   {const h=histAll(fr.d),nm=k=>ITM.get(k)?.name||k;
-   h.unshift({l:chaveLoja(),t:new Date().toISOString(),b:Object.entries(CB).map(([k,q])=>[nm(k),q,+ITM.get(k)?.price||0]),s:Object.entries(CS).map(([k,q])=>[nm(k),q,ITM.get(k)?sellUnit(ITM.get(k)):0]),vd,vn,...(ed>0?{ed}:{}),cp:dsc,cn:dsc>0&&CUP?CUP.codigo:'',a:sal,d:sal+ganho-gasto});
+   h.unshift({l:chaveLoja(),t:new Date().toISOString(),b:Object.entries(CB).map(([k,q])=>[nm(k),q,+ITM.get(k)?.price||0]),s:Object.entries(CS).map(([k,q])=>[nm(k),q,ITM.get(k)?sellUnit(ITM.get(k)):0]),vd,vn,...(ed>0?{ed}:{}),cp:dsc,cn:dsc>0&&CUP?CUP.codigo:'',...(usaBk?{bk:BKSEL,fp:BFP}:{}),a:sal,d:sal+ganho-gasto});
    const ct={};fr.d.historico_lojas=h.filter(x=>{ct[x.l]=(ct[x.l]||0)+1;return ct[x.l]<=30});delete fr.d.historico_pokemart}
-  {const nv=sal+ganho-gasto;if(mk){const i=inv.findIndex(x=>x&&nk(x.nome)===mk),mi=ITM.get(mk);if(nv>0){if(i>=0)inv[i].qtd=nv;else inv.push({nome:mi?.name||LJ.moeda_item,qtd:nv,...(mi?bagOf(mi):{})})}else if(i>=0)inv.splice(i,1)}else fr.d.dinheiro=fnum(nv)}
-  const j=await salvarFicha({slug:fr.slug,nome:fr.nome,foto:fr.foto,banner:fr.banner,thumb:fr.thumb,player_id:fr.player_id,d:fr.d});
+  {const nv=sal+ganho-gasto;if(mk){const i=inv.findIndex(x=>x&&nk(x.nome)===mk),mi=ITM.get(mk);if(nv>0){if(i>=0)inv[i].qtd=nv;else inv.push({nome:mi?.name||LJ.moeda_item,qtd:nv,...(mi?bagOf(mi):{})})}else if(i>=0)inv.splice(i,1)}else if(!usaBk)fr.d.dinheiro=fnum(nv)}
+  let bkPago=0;
+  if(usaBk){const liq=gasto-ganho;if(liq!==0){const rb=await bankRpc(BKSEL,'banco_loja',{valor:liq,forma:BFP,cid:BFP==='debito'?BCID:'',tipo:liq>0?'Compra':'Venda',loja:chaveLoja(),loja_nome:LJ.nome});
+   BK[BKSEL]=bankLer(rb);bkPago=liq;if(rb.total!=null)fr.d.dinheiro=fnum(rb.total)}}
+  let j;try{j=await salvarFicha({slug:fr.slug,nome:fr.nome,foto:fr.foto,banner:fr.banner,thumb:fr.thumb,player_id:fr.player_id,d:fr.d})}
+  catch(e){if(bkPago){try{await bankRpc(BKSEL,'banco_loja',{valor:bkPago,forma:BFP,cid:BFP==='debito'?BCID:'',tipo:'Estorno',loja:chaveLoja(),loja_nome:LJ.nome,estorno:true})}catch{}}throw e}
   if(j){fr.foto=j.foto;fr.banner=j.banner;fr.thumb=j.thumb;fr.atualizado_em=j.atualizado_em}
   if(dsc>0&&CUP&&!CUP.item)try{await irpc('pokemart_cupom_usar',{p_codigo:CUP.codigo,p_loja:chaveLoja()})}catch{}
   F=fr;CB={};CS={};CUP=null;VCH={};busy=false;toast('Transação concluída');toggleCart(false);render()
