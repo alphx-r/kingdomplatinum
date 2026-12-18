@@ -210,18 +210,19 @@ dialog#qrDlg::backdrop{background:#000b}
    <div><label class="lab" for="c-usos">Usos por chave</label><input id="c-usos" inputmode="numeric" value="1"></div>
    <div><label class="lab" for="c-exp">Validade (opcional)</label><input id="c-exp" type="date"></div>
   </div>
+  <div style="margin-top:14px"><label class="lab" for="c-para">Vincular a uma pessoa (opcional)</label><input id="c-para" maxlength="60" autocomplete="off" placeholder="Nome, @usuário ou chave Óbolo"><p class="hint">Se preencher, só essa pessoa consegue resgatar a chave. Vazio = qualquer pessoa.</p></div>
   <div style="margin-top:14px"><label class="lab" for="c-nota">Observação (só você vê)</label><input id="c-nota" maxlength="80" placeholder="Ex.: Torneio de dezembro"></div>
   <div class="row" style="margin-top:16px"><button class="btn p" id="gerar">Gerar chaves</button><span class="hint" id="c-erro" style="color:var(--bad);margin:0"></span></div>
   <div class="novas" id="novas" hidden></div>
-  <div class="row" id="novasAc" style="margin-top:10px" hidden><button class="btn" id="copiarNovas">Copiar todas</button><button class="btn p" id="qrBaixar">Baixar QR (PNG)</button><span class="hint" style="margin:0">Quem recebe cola a chave na aba Colar do banco (ou, se ela estiver copiada, o banco avisa ao abrir). O QR leva a mesma chave em texto.</span></div>
+  <div class="row" id="novasAc" style="margin-top:10px" hidden><button class="btn" id="copiarNovas">Copiar todas</button><button class="btn p" id="qrBaixar">Baixar QR (PNG)</button><span class="hint" style="margin:0">Quem recebe cola a chave ou envia a imagem do QR na aba Resgatar do banco (ou, se a chave estiver copiada, o banco avisa ao abrir).</span></div>
   <div class="qrgrid" id="qrGrid" hidden></div>
  </div>
  <div class="card">
   <div class="row" style="margin-bottom:12px"><h2 style="margin:0">Chaves criadas</h2><span class="sp"></span>
-   <input id="busca" type="search" placeholder="Buscar chave ou observação" aria-label="Buscar">
+   <input id="busca" type="search" placeholder="Buscar chave, pessoa ou observação" aria-label="Buscar">
    <select id="filtro" style="width:auto"><option value="">Todas</option><option value="Ativa">Ativas</option><option value="Esgotada">Esgotadas</option><option value="Expirada">Expiradas</option><option value="Revogada">Revogadas</option></select>
    <button class="btn" id="copiarAtivas">Copiar ativas</button><button class="btn" id="csv">Exportar CSV</button></div>
-  <div class="tw"><table><thead><tr><th>Chave</th><th class="cb">Banco</th><th>Valor</th><th>Usos</th><th>Validade</th><th>Obs.</th><th>Status</th><th></th></tr></thead><tbody id="lista"></tbody></table></div>
+  <div class="tw"><table><thead><tr><th>Chave</th><th class="cb">Banco</th><th>Valor</th><th>Usos</th><th>Validade</th><th>Obs.</th><th>Para</th><th>Status</th><th></th></tr></thead><tbody id="lista"></tbody></table></div>
   <div class="vazio" id="vazio" hidden>Nenhuma chave por aqui ainda.</div>
  </div>
 </section>
@@ -248,12 +249,13 @@ banco_admin_config_get  { banco, admin }                → { config }
 banco_admin_config_set  { banco, admin, config }        → { config }
 banco_admin_premios     { banco, admin }                → { premios: [...] }
 banco_admin_premio_criar   { banco, admin, premios }    → { premios }
+banco_admin_premio_vincular { banco, admin, chave, para }   // para = "" desfaz o vínculo
 banco_admin_premio_revogar { banco, admin, chave, revogada }
 banco_admin_premio_excluir { banco, admin, chave }
 
 config = { limite, multa, juros: { "3": 3, "6": 5, "12": 8 } }       // multa e juros em %
-premio = { chave, valor, usos, max_usos, expira, nota, revogada, criada }</pre>
-  <p class="hint">Ao resgatar, o servidor deve conferir: chave existe, não está revogada nem expirada, <code>usos &lt; max_usos</code> e a mesma ficha não usou a mesma chave; depois soma <code>valor</code> ao saldo e incrementa <code>usos</code>.</p>
+premio = { chave, valor, usos, max_usos, expira, nota, para, revogada, criada }   // para: opcional</pre>
+  <p class="hint">Ao resgatar, o servidor deve conferir: chave existe, não está revogada nem expirada, <code>usos &lt; max_usos</code> a mesma ficha não usou a mesma chave e, se <code>para</code> existir, quem resgata é essa pessoa (confere nome, usuário ou chave Óbolo, sem diferenciar maiúsculas e acentos); depois soma <code>valor</code> ao saldo e incrementa <code>usos</code>.</p>
  </div>
 </section>
 </main>
@@ -309,6 +311,10 @@ const DB={
   if(modo==='local'){const o=lerL();o.premios=[...lista,...(o.premios||[])];gravaL(o);return}
   await api('banco_admin_premio_criar',{premios:lista});
  },
+ async vincular(chave,para){
+  if(modo==='local'){const o=lerL(),p=(o.premios||[]).find(x=>x.chave===chave);if(p){if(para)p.para=para;else delete p.para}gravaL(o);return}
+  await api('banco_admin_premio_vincular',{chave,para});
+ },
  async revogar(chave,revogada){
   if(modo==='local'){const o=lerL(),p=(o.premios||[]).find(x=>x.chave===chave);if(p)p.revogada=revogada;gravaL(o);return}
   await api('banco_admin_premio_revogar',{chave,revogada});
@@ -341,21 +347,21 @@ const dataBR=d=>d?d.split('-').reverse().join('/'):'—';
 function desenharLista(){
  const src=(escopo==='todos'?BK:[banco]).flatMap(b=>{const d=b===banco?dados:todos[b];return d&&d.premios?d.premios.map(p=>({...p,_b:b})):[]});
  $('#t-chaves table').classList.toggle('mb',escopo==='todos');
- const f=$('#filtro').value,q=$('#busca').value.trim().toLowerCase(),l=src.filter(p=>(!f||status(p)===f)&&(!q||(p.chave+' '+(p.nota||'')).toLowerCase().includes(q)));
+ const f=$('#filtro').value,q=$('#busca').value.trim().toLowerCase(),l=src.filter(p=>(!f||status(p)===f)&&(!q||(p.chave+' '+(p.nota||'')+' '+(p.para||'')).toLowerCase().includes(q)));
  $('#vazio').hidden=!!l.length;$('#lista').closest('.tw').hidden=!l.length;
- $('#lista').innerHTML=l.map(p=>{const s=status(p);return`<tr data-k="${esc(p.chave)}" data-b="${p._b}"><td class="k" title="${esc(p.chave)}">${esc(curta(p.chave))}</td><td class="cb">${BANCOS[p._b].nome}</td><td>${fm(p.valor)} C$</td><td>${p.usos||0}/${p.max_usos||1}</td><td>${dataBR(p.expira)}</td><td>${esc(p.nota||'—')}</td><td><span class="badge ${cls[s]}">${s}</span></td><td><div class="row" style="flex-wrap:nowrap"><button class="btn" data-a="cp">Copiar</button><button class="btn" data-a="qr">QR</button><button class="btn" data-a="rv">${p.revogada?'Reativar':'Revogar'}</button><button class="btn" data-a="ex">Apagar</button></div></td></tr>`}).join('');
+ $('#lista').innerHTML=l.map(p=>{const s=status(p);return`<tr data-k="${esc(p.chave)}" data-b="${p._b}"><td class="k" title="${esc(p.chave)}">${esc(curta(p.chave))}</td><td class="cb">${BANCOS[p._b].nome}</td><td>${fm(p.valor)} C$</td><td>${p.usos||0}/${p.max_usos||1}</td><td>${dataBR(p.expira)}</td><td>${esc(p.nota||'—')}</td><td>${p.para?esc(p.para):'<span class="hint" style="margin:0">Qualquer pessoa</span>'}</td><td><span class="badge ${cls[s]}">${s}</span></td><td><div class="row" style="flex-wrap:nowrap"><button class="btn" data-a="cp">Copiar</button><button class="btn" data-a="qr">QR</button><button class="btn" data-a="vp">${p.para?'Trocar pessoa':'Vincular'}</button><button class="btn" data-a="rv">${p.revogada?'Reativar':'Revogar'}</button><button class="btn" data-a="ex">Apagar</button></div></td></tr>`}).join('');
  desenharVisao();
 }
 let ultimas=[];
 $('#gerar').onclick=async()=>{
  const sel=$('#c-banco').value;
- const v=num($('#c-valor').value),q=num($('#c-qtd').value),u=num($('#c-usos').value),e=$('#c-exp').value,n=$('#c-nota').value.trim(),er=$('#c-erro');er.textContent='';
+ const v=num($('#c-valor').value),q=num($('#c-qtd').value),u=num($('#c-usos').value),e=$('#c-exp').value,n=$('#c-nota').value.trim(),para=$('#c-para').value.trim(),er=$('#c-erro');er.textContent='';
  if(!v){er.textContent='Informe o valor do prêmio.';return}
  if(!Number.isSafeInteger(v)){er.textContent='Número grande demais para o sistema calcular (máx. 9 quatrilhões).';return}
  if(q<1||q>100){er.textContent='Quantidade de 1 a 100.';return}
  if(u<1){er.textContent='Usos por chave: pelo menos 1.';return}
  const alvos=sel==='ambos'?BK:[sel],fim=sel==='ambos'?banco:sel,ex=new Set([...dados.premios,...Object.values(todos).flatMap(d=>d&&d.premios||[])].map(p=>p.chave)),lista=[];
- while(lista.length<q){const c=gerarChave();if(!ex.has(c)){ex.add(c);lista.push({chave:c,valor:v,usos:0,max_usos:u,expira:e||'',nota:n,revogada:false,criada:new Date().toISOString()})}}
+ while(lista.length<q){const c=gerarChave();if(!ex.has(c)){ex.add(c);lista.push({chave:c,valor:v,usos:0,max_usos:u,expira:e||'',nota:n,...(para?{para}:{}),revogada:false,criada:new Date().toISOString()})}}
  $('#gerar').disabled=true;
  try{const feitos=[];
   for(const b of alvos){banco=b;try{await DB.criar(lista)}catch(x){banco=fim;if(feitos.length){recarregar();throw new Error(x.message+' (as chaves já foram criadas em '+feitos.map(f=>BANCOS[f].nome).join(', ')+')')}throw x}feitos.push(b)}
@@ -377,12 +383,13 @@ $('#lista').onclick=async e=>{
  try{
   if(b.dataset.a==='cp')return copiar(k);
   if(b.dataset.a==='rv'){await DB.revogar(k,!p.revogada);toast(p.revogada?'Chave reativada':'Chave revogada')}
+  if(b.dataset.a==='vp'){const n=prompt('Vincular a quem? Nome, @usuário ou chave Óbolo.\nDeixe vazio para liberar para qualquer pessoa.',p.para||'');if(n===null)return;await DB.vincular(k,n.trim());toast(n.trim()?'Chave vinculada a '+n.trim():'Vínculo removido')}
   if(b.dataset.a==='ex'){if(!confirm('Apagar a chave '+k+'? Isso não pode ser desfeito.'))return;await DB.excluir(k);toast('Chave apagada')}
   dados=await DB.carregar();await carregarOutros();
  }catch(x){toast(x.message,1)}
 };
 $('#csv').onclick=()=>{
- const l=['chave;valor;usos;max_usos;validade;status;observacao',...dados.premios.map(p=>[p.chave,p.valor,p.usos||0,p.max_usos||1,p.expira||'',status(p),(p.nota||'').replace(/;/g,',')].join(';'))];
+ const l=['chave;valor;usos;max_usos;validade;status;observacao;para',...dados.premios.map(p=>[p.chave,p.valor,p.usos||0,p.max_usos||1,p.expira||'',status(p),(p.nota||'').replace(/;/g,','),(p.para||'').replace(/;/g,',')].join(';'))];
  baixar('chaves-'+banco+'.csv','text/csv;charset=utf-8','\ufeff'+l.join('\n'));
 };
 function baixar(nome,tipo,txt){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:tipo}));a.download=nome;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
