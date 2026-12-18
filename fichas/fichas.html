@@ -1263,6 +1263,7 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
 <div class="hs-b"><div class="hs-s"><div class="hs-sf"><input class="in" id="hisq" type="search" autocomplete="off" placeholder="Buscar personagem..." oninput="histSide()"><select class="in" id="hiso" onchange="histSide()"><option value="recentes">Mais recentes</option><option value="nome">A–Z</option><option value="qtd">Mais alterações</option></select></div><div class="hs-sl" id="hiss"></div></div>
 <div class="hs-ct" id="hisl"></div></div></dialog>
 <dialog id="cqm" onclick="if(event.target===this)this.close()"><div id="cqmb"></div></dialog>
+<dialog id="hnm" onclick="if(event.target===this)this.close()" style="width:min(520px,94vw)"><style>.hnr{display:flex;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--s2);cursor:pointer;font-size:13px}.hnr small{color:var(--mu);margin-left:auto}</style><div id="hnb"></div></dialog>
 <dialog id="kcr" onclose="kcrEnd()"><div class="kct"><span id="kcr-t">Recortar foto</span><span class="kcb"><button type="button" onclick="kcrRot(-90)" title="Girar -90°">↺</button><button type="button" onclick="kcrRot(90)" title="Girar +90°">↻</button><button type="button" onclick="kcrFlip()" title="Espelhar">⇄</button></span></div>
 <div class="kcw"><img id="kcr-img" alt=""></div>
 <div class="kcz"><input type="range" id="kcr-z" min="0" max="1000" value="0" step="1" oninput="kcrZoom(this.value)" aria-label="Zoom"></div>
@@ -1374,7 +1375,8 @@ const T=(p,ph='')=>ed?`<input autocomplete="off" class="in" data-k="${p}" value=
 /* dinheiro: milhar com ponto e sufixo C$ */
 const fnum=v=>String(v??'').replace(/\D/g,'').replace(/^0+(?=\d)/,'').replace(/\B(?=(\d{3})+(?!\d))/g,'.');
 const money=v=>fnum(v)?fnum(v)+'C$':'';
-const M=p=>ed?`<span class="mny"><input autocomplete="off" inputmode="numeric" class="in" data-k="${p}" value="${esc(fnum(get(p)))}" placeholder="0" oninput="mny(this)"><b>C$</b></span>`:esc(money(get(p)))||'—';
+const podeDinheiro=()=>tagAdm();   /* só ADM altera o dinheiro à mão; o banco e a loja mexem nele pelo servidor */
+const M=p=>ed&&podeDinheiro()?`<span class="mny"><input autocomplete="off" inputmode="numeric" class="in" data-k="${p}" value="${esc(fnum(get(p)))}" placeholder="0" oninput="mny(this)"><b>C$</b></span>`:esc(money(get(p)))||'—';
 function mny(e){const v=e.value,c=e.selectionStart??v.length,nd=v.slice(0,c).replace(/\D/g,'').length,out=fnum(v);e.value=out;let p=0,k=0;while(p<out.length&&k<nd){if(/\d/.test(out[p]))k++;p++}try{e.setSelectionRange(p,p)}catch{}S(e)}
 /* players com poder de admin: podem editar qualquer ficha */
 const ADM_PLAYERS=['ricky','jef','lucas'];
@@ -2449,12 +2451,24 @@ async function salvarFicha(x){if(x.d)x.d.tipo_fisico=tfCalc(x.d);if(x.d)x.d.rank
  let mud,bd;const F0=x._F;   /* merge por campo: manda só QUAIS campos de d este usuário mudou + o valor-base deles */
  if(F0&&F0._bd&&F0.slug&&F0.slug===x.slug&&x.d){mud=[];bd={};x._bdNovo={};new Set([...Object.keys(x.d),...Object.keys(F0._bd)]).forEach(k=>{if(JSON.stringify(x.d[k])!==JSON.stringify(F0._bd[k])){mud.push(k);if(F0._bd[k]!==undefined)bd[k]=F0._bd[k];x._bdNovo[k]=x.d[k]===undefined?undefined:JSON.parse(JSON.stringify(x.d[k]))}})}
 let r,j,escolhas;
+ /* dinheiro: o servidor só aceita a alteração com nome+senha de ADM. Pergunta a senha só se o dinheiro mudou (e usa a da aba, se já houver) */
+ let ac=null;
+ if(tagAdm()){
+  try{const c=JSON.parse(sessionStorage.getItem('kp_adm_cred'));if(c&&c.n&&c.s)ac=c}catch{}
+  if(!ac&&mud&&mud.includes('dinheiro')&&window.KPAdm&&KPAdm.cred){ac=await KPAdm.cred('Para alterar o dinheiro de uma ficha, confirme a senha de ADM.');if(!ac)throw Object.assign(new Error('Você cancelou — nada foi gravado.'),{cancelado:true})}
+ }
  for(let t=0;;t++){
-  r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',token:ses.token,slug:x.slug,nome:x.nome,foto:x.foto||null,banner:x.banner||null,thumb:x.thumb||null,...(x.player_id!=null&&x.player_id!==''?{player_id:x.player_id}:{}),d:x.d,base:x.base||undefined,mud,bd,bi:(F0&&F0._bi&&F0.slug===x.slug)?F0._bi:undefined,motivo:x.motivo||undefined,sessao:x.sessao||undefined,por:ses?.nome||undefined,res:escolhas||undefined})});j=await r.json().catch(()=>null);
+  r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',token:ses.token,...(ac?{adm_nome:ac.n,adm_senha:ac.s}:{}),slug:x.slug,nome:x.nome,foto:x.foto||null,banner:x.banner||null,thumb:x.thumb||null,...(x.player_id!=null&&x.player_id!==''?{player_id:x.player_id}:{}),d:x.d,base:x.base||undefined,mud,bd,bi:(F0&&F0._bi&&F0.slug===x.slug)?F0._bi:undefined,motivo:x.motivo||undefined,sessao:x.sessao||undefined,por:ses?.nome||undefined,res:escolhas||undefined})});j=await r.json().catch(()=>null);
   if(r.ok||t>=3||r.status!==409||!j||j.code!=='conflito'||!Array.isArray(j.conflitos)||!j.conflitos.length)break;
   /* mesmo campo alterado dos dois lados: pergunta quem prevalece (como no ADM do NationalDex) e reenvia */
   const ch=await cfAbrir(j.conflitos,x);if(!ch)throw Object.assign(new Error('Você cancelou — nada foi gravado.'),{cancelado:true});escolhas={...(escolhas||{}),...ch}}
- if(!r.ok)throw new Error(j?.error||'HTTP '+r.status);if(j&&x._bdNovo)Object.entries(j.pk||{}).forEach(([k,u])=>{const[K,n]=k.split('.'),v=x._bdNovo[K]?.[+n];if(v&&typeof v==='object'&&typeof v.foto==='string'&&v.foto.startsWith('data:'))v.foto=u});if(j&&F0&&F0.slug===x.slug){F0._bi={foto:j.foto||null,banner:j.banner||null,thumb:j.thumb||null};if('player_id' in j)F0.player_id=j.player_id;if(F0.d&&'player' in j){F0.d.player=j.player;if(F0._bd)F0._bd.player=j.player}}return j}
+ if(!r.ok)throw new Error(j?.error||'HTTP '+r.status);
+ if(j&&j.dinheiro_ignorado){   /* o servidor não aceitou a mudança do dinheiro: volta o valor gravado e avisa */
+  try{if(window.KPAdm&&KPAdm.credLimpar&&tagAdm())KPAdm.credLimpar()}catch{}
+  if(j.dinheiro!=null){if(x.d)x.d.dinheiro=j.dinheiro;if(F0&&F0._bd)F0._bd.dinheiro=j.dinheiro;document.querySelectorAll('[data-v="d.dinheiro"]').forEach(e=>e.textContent=money(j.dinheiro)||'—')}
+  try{toast(tagAdm()?'O dinheiro NÃO foi alterado: não consegui confirmar a senha de ADM. Tente de novo.':'O dinheiro não pode ser alterado manualmente. Ele muda pelo banco ou pela loja.',5000)}catch{}
+ }
+ if(j&&x._bdNovo)Object.entries(j.pk||{}).forEach(([k,u])=>{const[K,n]=k.split('.'),v=x._bdNovo[K]?.[+n];if(v&&typeof v==='object'&&typeof v.foto==='string'&&v.foto.startsWith('data:'))v.foto=u});if(j&&F0&&F0.slug===x.slug){F0._bi={foto:j.foto||null,banner:j.banner||null,thumb:j.thumb||null};if('player_id' in j)F0.player_id=j.player_id;if(F0.d&&'player' in j){F0.d.player=j.player;if(F0._bd)F0._bd.player=j.player}}return j}
 async function apagarFicha(slug,motivo){const r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'delete',token:ses.token,slug,motivo:motivo||undefined,por:ses?.nome||undefined})});const j=await r.json().catch(()=>null);if(!r.ok)throw new Error(j?.error||'HTTP '+r.status)}
 async function lerFicha(slug){const r=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(slug)+'&_='+Date.now(),{cache:'no-store'});if(r.status===404)return null;if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
 function aplicaSalvo(j,F=f){if(!j||!F)return;if(j.pk&&F.d)Object.entries(j.pk).forEach(([k,u])=>{const[K,n]=k.split('.'),x=F.d[K]?.[+n];if(x&&typeof x.foto==='string'&&x.foto.startsWith('data:'))x.foto=u});F.foto=j.foto;F.banner=j.banner;F.thumb=j.thumb;F.atualizado_em=j.atualizado_em}
@@ -2869,6 +2883,64 @@ const MG_LISTA=[
  ['Ivy Blair',1000,1960],
  ['Ezra Blake',1000,2807]
 ];
+/* ===== ADM: dar um honorário às fichas selecionadas ===== */
+const HN=new Set();let HNdes=false;
+const hnHoje=()=>{const t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')};
+async function hnAbrir(){
+ if(!tagAdm()||!ses?.token)return alert('Somente ADM logado pode dar honorários. Entre como ADM e tente de novo.');
+ HN.clear();HNdes=false;toast('Carregando…',60000);
+ try{await Promise.all([carregaLista(),CQL()])}catch{tst.style.display='none';return alert('Não consegui carregar as fichas ou o catálogo de honorários.')}
+ tst.style.display='none';
+ const cat=(CQC?.premiacoes||[]).map(c=>c.nome);
+ hnb.innerHTML=`<div class="mtl">Dar honorário</div>
+<label class="fld"><span class="fl">Honorário</span><input class="in" id="hn-nome" list="hn-dl" autocomplete="off" placeholder="Escolha ou digite o nome"><datalist id="hn-dl">${cat.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></label>
+<label class="fld"><span class="fl">Data em que ganhou</span><input class="in" type="date" id="hn-data" value="${hnHoje()}"></label>
+<label class="fld"><span class="fl">Relato (opcional)</span><textarea class="in cqta" id="hn-rel" rows="3" maxlength="600"></textarea></label>
+<div class="fl" style="margin-top:10px">Fichas</div>
+<input class="in" id="hn-q" type="search" placeholder="Buscar por nome ou player..." oninput="hnLista()" autocomplete="off">
+<div style="display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap"><button type="button" class="btn s" onclick="hnAll(true)">Marcar visíveis</button><button type="button" class="btn s" onclick="hnAll(false)">Limpar</button><label style="font-size:12px"><input type="checkbox" onchange="HNdes=this.checked;hnLista()"> Mostrar desativadas</label><span id="hnc" class="hint" style="margin-left:auto"></span></div>
+<div id="hnl" style="max-height:38vh;overflow:auto;text-align:left"></div>
+<div class="mb"><button type="button" class="btn s" onclick="hnm.close()">Cancelar</button><button type="button" class="btn" onclick="hnDar()">Dar honorário</button></div>`;
+ hnLista();hnm.showModal()}
+function hnLista(){const q=nrm(document.getElementById('hn-q')?.value||'').trim();
+ const l=(LST||[]).filter(x=>x&&x.slug&&!isPZ(x)&&(HNdes||!off(x))&&(!q||nrm((x.nome||'')+' '+(x.player||'')).includes(q)));
+ hnl.innerHTML=l.length?l.map(x=>`<label class="hnr"><input type="checkbox" data-s="${esc(x.slug)}" ${HN.has(x.slug)?'checked':''} onchange="hnTog(this)"><b>${esc(x.nome)}</b><small>${semDono(x)?'Sem player':esc(x.player||'')}</small></label>`).join(''):'<div class="hint">Nenhuma ficha encontrada.</div>';
+ hnN()}
+function hnTog(e){e.checked?HN.add(e.dataset.s):HN.delete(e.dataset.s);hnN()}
+function hnAll(v){hnl.querySelectorAll('input[data-s]').forEach(e=>{e.checked=v;v?HN.add(e.dataset.s):HN.delete(e.dataset.s)});hnN()}
+function hnN(){const c=document.getElementById('hnc');if(c)c.textContent=HN.size+' selecionada(s)'}
+async function hnDar(){
+ if(loteBusy)return;
+ const nomeIn=document.getElementById('hn-nome').value.trim(),data=document.getElementById('hn-data').value,relato=document.getElementById('hn-rel').value.trim().slice(0,600);
+ if(!nomeIn)return alert('Informe o nome do honorário.');
+ if(!HN.size)return alert('Marque ao menos uma ficha.');
+ const c=(CQC?.premiacoes||[]).find(x=>nk(x.nome)===nk(nomeIn)),nome=c?c.nome:nomeIn,slugs=[...HN];
+ hnm.close();
+ const msg='O honorário "'+nome+'" ('+(data?cqDt(data):'sem data')+') será adicionado a '+slugs.length+' ficha(s).'+(c?'':'\n\nAtenção: esse nome não está no catálogo (rewards.json); o ícone só aparece se existir sprites/rewards/randoms/'+slugify(nome)+'.png.')+'\n\nFichas que já têm esse honorário são ignoradas.';
+ if(!await kpAsk('Dar honorário',msg,'Dar honorário'))return;
+ const moLote=await motivoPedir('Motivo desta alteração em lote','Será registrado no histórico de cada ficha alterada.');if(!moLote)return;
+ loteBusy=true;
+ try{
+  const sesLote=msId(),falhas=[],jaTem=[];let ok=0;
+  for(let n=0;n<slugs.length;n++){
+   toast('Salvando '+(n+1)+'/'+slugs.length+' — '+slugs[n],120000);
+   try{
+    const F=await lerFicha(slugs[n]);if(!F){falhas.push(slugs[n]+': ficha não encontrada');continue}
+    const d=JSON.parse(JSON.stringify(F.d||{})),bd=JSON.parse(JSON.stringify(F.d||{})),a=Array.isArray(d.premiacoes)?d.premiacoes:[];
+    if(a.some(x=>x&&nk(x.nome)===nk(nome))){jaTem.push(F.nome||F.slug);continue}
+    a.push({nome,data,relato});d.premiacoes=a;
+    bd.tipo_fisico=tfCalc(d);bd.ranking=String(rankDe(d.pts_ranking));
+    await _sf({motivo:moLote,sessao:sesLote,slug:F.slug,nome:F.nome,foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d,base:F.atualizado_em,_F:{slug:F.slug,_bd:bd,d}});ok++
+   }catch(e){falhas.push(slugs[n]+': '+e.message)}
+  }
+  LST=null;
+  toast(ok+' ficha(s) com o honorário'+(jaTem.length?' — '+jaTem.length+' já tinham':'')+(falhas.length?' — '+falhas.length+' com erro':''),6000);
+  if(falhas.length)alert('Algumas fichas não foram salvas:\n\n'+falhas.join('\n'));
+  if(f&&f.slug&&slugs.includes(f.slug))toast('Concluído. Recarregue a ficha aberta para ver o honorário.',6000);
+  if(document.getElementById('qi')){await carregaLista().catch(()=>0);drawL()}
+ }catch(e){tst.style.display='none';alert('Erro ao dar o honorário: '+(e.message||e))}
+ finally{loteBusy=false}
+}
 async function mysteryGift(){
  if(loteBusy)return;
  if(!tagAdm()||!ses?.token)return alert('Somente ADM logado pode aplicar o Mystery Gift. Entre como ADM e tente de novo.');
@@ -2935,7 +3007,7 @@ const inativa=()=>!!f?.d?.desativada||!!f?._pp;
 /* botões do topnav: seguem o botão ADM (ligado/desligado), não só o papel da sessão */
 const admBtn=()=>window.KPAdm?KPAdm.isAdm():tagAdm();
 const histBtn=()=>window.KPAdm?KPAdm.pode():canHist();
-function kpActs(){return `${admBtn()?'<button type="button" class="btn2 ic" onclick="statsLote()" title="Atualizar os stats de TODAS as fichas pelo sistema" aria-label="Atualizar stats de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>':''}${admBtn()?'<button type="button" class="btn2 ic" onclick="ocupLimpar()" title="Limpar a ocupação de TODAS as fichas" aria-label="Limpar a ocupação de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20H8.5L3.7 15.2a1.5 1.5 0 0 1 0-2.1l9-9a1.5 1.5 0 0 1 2.1 0l5.5 5.5a1.5 1.5 0 0 1 0 2.1L12 20"/><path d="M6.5 11.5l6 6"/></svg></button>':''}${admBtn()?'<button type="button" class="btn2 ic" onclick="mysteryGift()" title="Mystery Gift 29/11 — ajustar o dinheiro e entregar o item Note" aria-label="Aplicar Mystery Gift"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg></button>':''}${histBtn()?'<button type="button" class="btn2 ic" onclick="histAbrir()" title="Histórico de alterações" aria-label="Histórico de alterações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></button>':''}${DES?'<a class="btn2 ic" href="/fichas" data-r title="Fichas ativas" aria-label="Fichas ativas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></a>':'<a class="btn2 ic" href="/fichas/desativadas" data-r title="Desativadas" aria-label="Desativadas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V10a6 6 0 0 1 12 0v11"/><path d="M3 21h18"/><path d="M12 9v5"/><path d="M10 11h4"/></svg></a>'}<a class="btn2 p ic" href="/fichas/nova" data-r title="Nova ficha" aria-label="Nova ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></a>`}
+function kpActs(){return `${admBtn()?'<button type="button" class="btn2 ic" onclick="statsLote()" title="Atualizar os stats de TODAS as fichas pelo sistema" aria-label="Atualizar stats de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>':''}${admBtn()?'<button type="button" class="btn2 ic" onclick="ocupLimpar()" title="Limpar a ocupação de TODAS as fichas" aria-label="Limpar a ocupação de todas as fichas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20H8.5L3.7 15.2a1.5 1.5 0 0 1 0-2.1l9-9a1.5 1.5 0 0 1 2.1 0l5.5 5.5a1.5 1.5 0 0 1 0 2.1L12 20"/><path d="M6.5 11.5l6 6"/></svg></button>':''}${admBtn()?'<button type="button" class="btn2 ic" onclick="mysteryGift()" title="Mystery Gift 29/11 — ajustar o dinheiro e entregar o item Note" aria-label="Aplicar Mystery Gift"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg></button>':''}${admBtn()?'<button type="button" class="btn2 ic" onclick="hnAbrir()" title="Dar um honorário às fichas selecionadas" aria-label="Dar honorário"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 22l5-3 5 3-1.5-8"/></svg></button>':''}${histBtn()?'<button type="button" class="btn2 ic" onclick="histAbrir()" title="Histórico de alterações" aria-label="Histórico de alterações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></button>':''}${DES?'<a class="btn2 ic" href="/fichas" data-r title="Fichas ativas" aria-label="Fichas ativas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></a>':'<a class="btn2 ic" href="/fichas/desativadas" data-r title="Desativadas" aria-label="Desativadas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V10a6 6 0 0 1 12 0v11"/><path d="M3 21h18"/><path d="M12 9v5"/><path d="M10 11h4"/></svg></a>'}<a class="btn2 p ic" href="/fichas/nova" data-r title="Nova ficha" aria-label="Nova ficha"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></a>`}
 async function vLista(id,des){modo('L');corLimpa();DES=!!des;document.title=(DES?'Fichas desativadas':'Fichário')+' | Kingdom Platinum';kpBar(DES?'Fichas desativadas':'Fichário');
  kpBarLista(`<input class="in2" id="qi" type="search" name="busca-fichas" autocomplete="off" readonly onfocus="this.removeAttribute('readonly')" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Buscar por nome ou player..." oninput="drawL()">`,kpActs());
  app.innerHTML=`<div class="page"><div class="grid" id="grid"><div class="em">Carregando...</div></div></div>`;
