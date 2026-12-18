@@ -140,10 +140,14 @@ const CORES = ['ouro', 'safira', 'rubi', 'platina'], MAX_CARTOES = 5;
 // tipos de cartão exclusivos: cada cor exige um score mínimo (ouro = todos)
 const COR_MIN = { ouro: 0, safira: 600, rubi: 750, platina: 900 };
 
-function novoCartao(c, nome, cor, principal = false) {
+// tipo do cartão: 'debito' (só débito), 'credito' (só crédito) ou 'ambos'. Cartões antigos, sem tipo, valem como 'ambos'.
+const TIPOS_CARTAO = ['debito', 'credito', 'ambos'];
+const temDebito = k => k.tipo !== 'credito';
+const temCredito = k => k.tipo !== 'debito';
+function novoCartao(c, nome, cor, principal = false, tipo = 'ambos') {
   let final;
   do final = String(randomInt(1000, 10000)); while (c.cartoes?.some(k => k.final === final));
-  return { id: randomBytes(4).toString('hex'), nome, final, cor, principal, bloqueado: false, criado: hoje() };
+  return { id: randomBytes(4).toString('hex'), nome, final, cor, tipo, principal, bloqueado: false, criado: hoje() };
 }
 // totais acumulados (o extrato guarda só 50 lançamentos, o score precisa de mais memória que isso)
 function derivar(c) {
@@ -162,6 +166,7 @@ function garantir(c) {
   c.criada ||= hoje();
   c.est ||= derivar(c);
   c.cartoes ||= [];
+  c.cartoes.forEach(k => { if (!TIPOS_CARTAO.includes(k.tipo)) k.tipo = 'ambos'; });
   c.caixinhas ||= []; // [{ id, nome, tipo: 'livre'|'travada', prazo, taxa, saldo, criada, libera, ult, rend }]
   c.faturas ||= []; // faturas do crédito: [{ ref:'AAAA-MM', itens:[{ id, t, v, data, cid }], total, fechada, venc, multa, juros, jurosN }]
   c.cobrancas ||= []; // cobranças recebidas, ainda não pagas: [{ id, de, nome, valor, msg, data }]
@@ -621,11 +626,13 @@ const exigirCor = (c, cor) => {
   if (!CORES.includes(cor)) throw new Error('Cor inválida');
   if (score(c).pontos < COR_MIN[cor]) throw new Error(`O cartão ${cor} exige score ${COR_MIN[cor]}+`);
 };
-const criarCartao = (b, id, nome, cor) => alterar(b, id, 'bank: novo cartão', c => {
+const criarCartao = (b, id, nome, cor, tipo) => alterar(b, id, 'bank: novo cartão', c => {
   if (!BANCOS[b].cartoes) throw new Error('Este banco não tem cartões');
   if (c.cartoes.length >= MAX_CARTOES) throw new Error(`Limite de ${MAX_CARTOES} cartões`);
+  if (!TIPOS_CARTAO.includes(tipo)) throw new Error('Escolha se o cartão é de débito, crédito ou os dois');
+  if (tipo !== 'debito' && !BANCOS[b].credito) throw new Error(`O ${BANCOS[b].nome} não tem cartão de crédito`);
   exigirCor(c, cor);
-  c.cartoes.push(novoCartao(c, nomeCartao(nome), cor));
+  c.cartoes.push(novoCartao(c, nomeCartao(nome), cor, false, tipo));
   return c;
 });
 const editarCartao = (bk, id, cid, b) => alterar(bk, id, 'bank: cartão', c => {
@@ -927,8 +934,12 @@ async function pagarLoja(b, id, { valor, forma, cid, tipo, loja, estorno, parcel
   return alterar(b, id, 'bank: loja', c => {
     let via = FORMAS_LOJA[forma], k;
     if (forma === 'debito' || forma === 'credito') {
-      k = c.cartoes.find(x => cid ? x.id === cid : x.principal) || c.cartoes[0];
-      if (!k) throw new Error('Você não tem cartão neste banco');
+      const serve = x => forma === 'debito' ? temDebito(x) : temCredito(x);
+      if (cid) {
+        k = c.cartoes.find(x => x.id === cid);
+        if (k && !serve(k)) throw new Error(`O cartão ${k.nome} é só de ${forma === 'debito' ? 'crédito' : 'débito'}`);
+      } else k = c.cartoes.find(x => x.principal && serve(x)) || c.cartoes.find(serve); // sem cartão escolhido: o principal, se servir
+      if (!k) throw new Error(c.cartoes.length ? `Você não tem cartão de ${FORMAS_LOJA[forma].toLowerCase()} neste banco` : 'Você não tem cartão neste banco');
       if (k.bloqueado) throw new Error(`O cartão ${k.nome} está bloqueado`);
       via += ` ····${k.final}`;
     }
@@ -1027,7 +1038,7 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     case 'banco_emprestimo': return saida(await pedirEmprestimo(b, id, Number(body.valor), Number(body.n), Number(body.dia)));
     case 'banco_pagar': return saida(await pagar(b, id));
     case 'banco_loja': return saida(await pagarLoja(b, id, { valor: body.valor, forma: body.forma, cid: String(body.cid || ''), tipo: body.tipo, loja: body.loja_nome || body.loja, estorno: body.estorno === true, parcelas: body.parcelas }));
-    case 'banco_cartao_criar': return saida(await criarCartao(b, id, body.nome, body.cor));
+    case 'banco_cartao_criar': return saida(await criarCartao(b, id, body.nome, body.cor, body.tipo));
     case 'banco_cartao_editar': return saida(await editarCartao(b, id, body.cid, body));
     case 'banco_cartao_excluir': return saida(await excluirCartao(b, id, body.cid));
     default: throw new Error('Ação desconhecida');
