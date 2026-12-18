@@ -344,6 +344,11 @@ html{
 .info-flat{display:flex;flex-direction:column;border-top:1px solid var(--border)}
 .info-flat-row{padding:7px 14px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text);line-height:1.5}
 .info-flat-row:last-child{border-bottom:none}
+.loco-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.loco-chip{display:inline-flex;align-items:baseline;gap:5px;padding:3px 9px;border-radius:999px;border:1.5px solid var(--border);background:#fff;font-size:11.5px;font-weight:700;line-height:1.4}
+.loco-chip small{font-weight:600;color:var(--muted);font-size:10.5px}
+.loco-ritmo{margin-top:5px;font-size:11px;color:var(--muted)}
+.loco-vazio{font-size:12px;color:var(--muted)}
 .info-flat-lbl{font-family:var(--font-body);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.4px}
 .info-flat-split{display:flex;gap:0}
 .info-flat-split>div{flex:1;padding-right:12px}
@@ -2575,6 +2580,36 @@ function showNotFound(dc){
 // initialFormIdx: índice em formas_alt pra abrir direto numa forma regional
 // (ex: chegando via /squirtle-nendo ou clicando no card "(N) Squirtle" na
 // aba Nendo) em vez de sempre cair na forma principal.
+/* ── Locomoção (campo `locomocao` do pokemon.json, preenchido na National Dex adm) ──
+   { ride, surf, fly, escalada, mergulho } em km/h carregando o treinador + ritmo de descanso opcional. */
+const LOCO_MODOS_PUB = [
+  ['ride', 'Ride', 'Carrega o treinador em terra'],
+  ['surf', 'Surf', 'Carrega o treinador sobre a água'],
+  ['fly', 'Fly', 'Voa com o treinador em linha reta'],
+  ['escalada', 'Escalada', 'Sobe montanhas com o treinador'],
+  ['mergulho', 'Dive', 'Leva o treinador debaixo d’água']
+];
+function locoTemDados(l) { return !!(l && (LOCO_MODOS_PUB.some(([k]) => l[k] > 0) || l.ritmo)); }
+function locoRitmoTexto(txt) {
+  const r = [];
+  String(txt || '').split(/[,;\n]+/).forEach(p => {
+    const m = p.match(/(\d+(?:[.,]\d+)?)\s*h?\s*(?:@|a|:|\s)\s*(\d+(?:[.,]\d+)?)\s*%?/i);
+    if (m) { const h = parseFloat(m[1].replace(',', '.')), pct = Math.min(100, parseFloat(m[2].replace(',', '.'))); if (h > 0 && pct >= 0) r.push({ h, pct }); }
+  });
+  if (!r.length || !r.some(b => b.pct > 0)) return '';
+  const fh = h => String(+h.toFixed(2)).replace('.', ',') + ' h';
+  const ciclo = r.reduce((s, b) => s + b.h, 0);
+  return r.map((b, i) => b.pct === 0 ? `para ${fh(b.h)}` : `${i ? '' : 'anda '}${fh(b.h)} ${b.pct === 100 ? 'na velocidade normal' : 'a ' + b.pct + '% da velocidade'}`).join(' → ') + ` · repete a cada ${fh(ciclo)}`;
+}
+function locoHtmlPub(l, TT) {
+  const modos = LOCO_MODOS_PUB.filter(([k]) => l && l[k] > 0);
+  if (!modos.length) return '<span class="loco-vazio">Não carrega o treinador</span>';
+  const cor = (TT && TT.mid) || 'var(--text)';
+  const ritmo = l.ritmo ? locoRitmoTexto(l.ritmo) : '';
+  return `<div class="loco-chips">${modos.map(([k, lbl, dica]) => `<span class="loco-chip" title="${dica}" style="border-color:${cor}55"><span style="color:${cor}">${lbl}</span><small>${String(l[k]).replace('.', ',')} km/h</small></span>`).join('')}</div>`
+    + (ritmo ? `<div class="loco-ritmo">Ritmo de descanso: ${ritmo}</div>` : '');
+}
+
 async function renderRpgDetail(p, container, navToken, initialFormIdx){
   const tipos=[p.tipo1,p.tipo2].filter(Boolean);
   const primaryType=tipos[0]||'normal';
@@ -3033,7 +3068,8 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
     hp:statFields.hp, attack:statFields.attack, defense:statFields.defense,
     'special-attack':statFields['special-attack'], 'special-defense':statFields['special-defense'], speed:statFields.speed,
     moves:{level:levelMoves, tm:tmMoves, egg:eggMoves},
-    bio:bioText, biomas:p.biomas||null, sazonal:p.sazonal||null, evolucoes:p.evolucoes||null
+    bio:bioText, biomas:p.biomas||null, sazonal:p.sazonal||null, evolucoes:p.evolucoes||null,
+    locomocao:p.locomocao||null
   }];
   if(p.formas_alt&&p.formas_alt.length){
     for(const f of p.formas_alt){
@@ -3064,7 +3100,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
         moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
         height:f.height||null, weight:f.weight||null,
         genero:f.genero||null, classification:f.classification||null, egg_group:f.egg_group||null,
-        evolucoes:f.evolucoes||null
+        evolucoes:f.evolucoes||null, locomocao:f.locomocao||null
       });
     }
   }
@@ -3120,6 +3156,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
           </div>
           <div class="info-flat-row"><span class="info-flat-lbl" style="color:${TT.mid}">GENDER RATIO:</span> <span id="rpg-gender-val">${genderHtml}</span></div>
           <div class="info-flat-row"><span class="info-flat-lbl" style="color:${TT.mid}">EGG GROUP(S):</span> <span id="rpg-egg-val">${eggs}</span></div>
+          <div class="info-flat-row"><span class="info-flat-lbl" style="color:${TT.mid}" title="Velocidade com que carrega o treinador nas viagens do mapa">LOCOMOÇÃO:</span> <span id="rpg-loco-val">${locoHtmlPub(p.locomocao, TT)}</span></div>
           <div class="info-flat-row info-flat-abilities">
             <div class="info-flat-lbl" style="color:${TT.mid};margin-bottom:6px">ABILITIES:</div>
             <div style="display:flex;flex-direction:column;gap:5px" id="rpg-abilities-list">${abHtml.join('')}</div>
@@ -3259,6 +3296,9 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
     if(genderEl) genderEl.innerHTML=f.genero?formGenderHtml(f.genero):genderHtml;
     const eggEl=document.getElementById('rpg-egg-val');
     if(eggEl) eggEl.innerHTML=f.egg_group?formEggHtml(f.egg_group):eggs;
+    // Locomoção: a forma usa a sua própria; sem nada preenchido, vale a do Pokémon base
+    const locoEl=document.getElementById('rpg-loco-val');
+    if(locoEl) locoEl.innerHTML=locoHtmlPub(locoTemDados(f.locomocao)?f.locomocao:p.locomocao, fTT);
 
     const dmgEl=document.getElementById('rpg-dmg-body');
     if(dmgEl) dmgEl.innerHTML=buildDmgTakenHtml(fTypes);
@@ -3757,6 +3797,7 @@ async function renderDetail(p,s,container,navToken){
           </div>
           <div class="info-flat-row"><span class="info-flat-lbl" style="color:${TT.mid}">GENDER RATIO:</span> ${genderHtml}</div>
           <div class="info-flat-row"><span class="info-flat-lbl" style="color:${TT.mid}">EGG GROUP(S):</span> ${eggs}</div>
+          <div class="info-flat-row"><span class="info-flat-lbl" style="color:${TT.mid}" title="Velocidade com que carrega o treinador nas viagens do mapa">LOCOMOÇÃO:</span> ${locoHtmlPub(dbRec?.locomocao, TT)}</div>
           <div class="info-flat-row info-flat-abilities">
             <div class="info-flat-lbl" style="color:${TT.mid};margin-bottom:6px">ABILITIES:</div>
             <div style="display:flex;flex-direction:column;gap:5px" id="abilities-list-main">

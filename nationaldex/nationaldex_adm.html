@@ -5687,6 +5687,9 @@ function faltAddRow(listId, data = {}) {
       </div>
     </div>
 
+    <!-- Locomoção da forma (vazio = usa a do Pokémon base) -->
+    <div class="loco-box" data-loco-forma="1" style="margin-bottom:8px">${locoHtml(data.locomocao)}</div>
+
     <!-- Sprites -->
     <div class="two-col" style="margin-bottom:8px">
       <div>
@@ -6070,6 +6073,7 @@ function faltReadRowData(row) {
     const gF = row.querySelector('.falt-genero-f')?.value.trim();
     const genero = (gM !== '' || gF !== '') ? `${gM || 0},${gF || 0}` : null;
     const egg_group = row.querySelector('.falt-egg-group')?.value.trim() || null;
+    const locomocao = locoLer(row.querySelector(':scope .loco-box[data-loco-forma]')).valor;
     const hp  = parseInt(row.querySelector('.falt-hp').value)  || null;
     const atk = parseInt(row.querySelector('.falt-atk').value) || null;
     const def = parseInt(row.querySelector('.falt-def').value) || null;
@@ -6092,7 +6096,7 @@ function faltReadRowData(row) {
     return {
       nome, tipo1: tipo1 || null, tipo2: tipo2 || null,
       habilidade1, habilidade2, habilidade_oculta,
-      classification, height, weight, genero, egg_group,
+      classification, height, weight, genero, egg_group, locomocao,
       hp, atk, def, spa, spd, spe, bst, sprite, sprite_shiny,
       bio, formas_alfa: formas_alfa.length ? formas_alfa : null, sazonal,
       evolucoes: evolucoes.length ? evolucoes : null,
@@ -7368,9 +7372,8 @@ async function savePkModal(approve) {
   const weight    = parseFloat(document.getElementById('epk-weight')?.value) || null;
   const height    = parseFloat(document.getElementById('epk-height')?.value) || null;
   const egg_group = document.getElementById('epk-egg-group')?.value.trim() || null;
-  const _loco = locoLer('epk');
-  if (!_loco.ok) { toast(_loco.msg, 'err'); return; }
-  const locomocao = _loco.valor;
+  { const _err = locoValidarTudo('epk'); if (_err) { toast(_err, 'err'); return; } }
+  const locomocao = locoLer('epk').valor;
 
   // Formas Alfa (Mega X/Y, Gigantamax, Tera... com sprite próprio — faz upload se houver arquivo pendente)
   let formasAlfa = [];
@@ -8946,49 +8949,64 @@ function locoDescreverRitmo(r) {
   const ciclo = r.reduce((s, b) => s + b.h, 0);
   return r.map((b, i) => b.pct === 0 ? `para ${fh(b.h)}` : `${i ? '' : 'anda '}${fh(b.h)} ${b.pct === 100 ? 'na velocidade normal' : 'a ' + b.pct + '% da velocidade'}`).join(' → ') + ` · repete a cada ${fh(ciclo)}`;
 }
-function locoMontar(box) {
-  const pf = box.dataset.loco;
-  box.innerHTML = `
+const LOCO_DICA_RITMO = 'Blocos de horas e % da velocidade, repetidos desde a partida. Ex.: 8h 100%, 3h 40%, 13h 0%.';
+const locoEsc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+// HTML da seção (já preenchida com `loco`). Os campos usam classes (.loco-ride, .loco-ritmo…) para servir
+// tanto ao editor principal quanto a cada forma alternativa.
+function locoHtml(loco) {
+  const l = loco || {};
+  const r = l.ritmo ? locoLerRitmo(l.ritmo) : null;
+  return `
     <div class="field-lbl pt" style="margin-bottom:6px">Locomoção <span style="font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0">(velocidade em km/h carregando o treinador · vazio = não faz)</span></div>
     <div class="loco-grid">${LOCO_MODOS.map(([k, lbl, dica]) => `
       <div title="${dica}">
         <div class="field-lbl en" style="margin-bottom:4px">${lbl}</div>
         <div style="display:flex;align-items:center;gap:5px">
-          <input class="mv-meta-input" id="${pf}-loco-${k}" type="number" min="0" step="1" placeholder="—">
+          <input class="mv-meta-input loco-${k}" type="number" min="0" step="1" placeholder="—" value="${l[k] > 0 ? l[k] : ''}">
           <span class="loco-unit">km/h</span>
         </div>
       </div>`).join('')}
     </div>
     <div style="margin-top:8px">
       <div class="field-lbl en" style="margin-bottom:4px">Ritmo de descanso <span style="font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0">(opcional · vazio = ritmo geral dos Pokémon)</span></div>
-      <input class="mv-meta-input" id="${pf}-loco-ritmo" type="text" placeholder="Ex.: 6h 100%, 2h 0%" oninput="locoRitmoHint('${pf}')">
-      <div class="loco-hint" id="${pf}-loco-ritmo-hint">Blocos de horas e % da velocidade, repetidos desde a partida. Ex.: 8h 100%, 3h 40%, 13h 0%.</div>
+      <input class="mv-meta-input loco-ritmo" type="text" placeholder="Ex.: 6h 100%, 2h 0%" value="${locoEsc(l.ritmo || '')}" oninput="locoRitmoHint(this.closest('.loco-box'))">
+      <div class="loco-hint${l.ritmo && !r ? ' err' : ''}">${l.ritmo ? (r ? locoDescreverRitmo(r) : 'Não entendi este ritmo. Use, por exemplo: 6h 100%, 2h 0%') : LOCO_DICA_RITMO}</div>
     </div>`;
 }
-function locoRitmoHint(pf) {
-  const el = document.getElementById(pf + '-loco-ritmo'), h = document.getElementById(pf + '-loco-ritmo-hint');
+const locoBox = alvo => typeof alvo === 'string' ? document.querySelector(`[data-loco="${alvo}"]`) : alvo;
+function locoMontar(box) { box.innerHTML = locoHtml(null); }
+function locoRitmoHint(alvo) {
+  const box = locoBox(alvo); if (!box) return;
+  const el = box.querySelector('.loco-ritmo'), h = box.querySelector('.loco-hint');
   if (!el || !h) return;
   const v = el.value.trim(), r = locoLerRitmo(v);
   h.classList.toggle('err', !!v && !r);
-  h.textContent = !v ? 'Blocos de horas e % da velocidade, repetidos desde a partida. Ex.: 8h 100%, 3h 40%, 13h 0%.'
-    : r ? locoDescreverRitmo(r) : 'Não entendi este ritmo. Use, por exemplo: 6h 100%, 2h 0%';
+  h.textContent = !v ? LOCO_DICA_RITMO : r ? locoDescreverRitmo(r) : 'Não entendi este ritmo. Use, por exemplo: 6h 100%, 2h 0%';
 }
-function locoPreencher(pf, loco) {
-  const l = loco || {};
-  LOCO_MODOS.forEach(([k]) => { const el = document.getElementById(`${pf}-loco-${k}`); if (el) el.value = l[k] > 0 ? l[k] : ''; });
-  const r = document.getElementById(`${pf}-loco-ritmo`); if (r) r.value = l.ritmo || '';
-  locoRitmoHint(pf);
-}
-// Lê o formulário. Retorna { ok:false, msg } se o ritmo não for entendido; senão { ok:true, valor } (valor null = nada preenchido).
-function locoLer(pf) {
-  const out = {};
-  LOCO_MODOS.forEach(([k]) => { const v = parseFloat(document.getElementById(`${pf}-loco-${k}`)?.value); if (v > 0) out[k] = Math.round(v * 10) / 10; });
-  const ritmo = (document.getElementById(`${pf}-loco-ritmo`)?.value || '').trim();
+function locoPreencher(alvo, loco) { const box = locoBox(alvo); if (box) box.innerHTML = locoHtml(loco); }
+// Lê uma seção. Retorna { ok:false, msg } se o ritmo não for entendido; senão { ok:true, valor } (valor null = nada preenchido).
+function locoLer(alvo) {
+  const box = locoBox(alvo), out = {};
+  if (!box) return { ok: true, valor: null };
+  LOCO_MODOS.forEach(([k]) => { const v = parseFloat(box.querySelector('.loco-' + k)?.value); if (v > 0) out[k] = Math.round(v * 10) / 10; });
+  const ritmo = (box.querySelector('.loco-ritmo')?.value || '').trim();
   if (ritmo) {
     if (!locoLerRitmo(ritmo)) return { ok: false, msg: 'Não entendi o ritmo de descanso em Locomoção. Use, por exemplo: 6h 100%, 2h 0%' };
     out.ritmo = ritmo;
   }
   return { ok: true, valor: Object.keys(out).length ? out : null };
+}
+// Confere o editor principal e todas as formas alternativas antes de salvar (pf = 'epk' ou 'nrpg').
+function locoValidarTudo(pf) {
+  const boxes = [locoBox(pf), ...document.querySelectorAll(`#${pf}-formas-alt .loco-box`)].filter(Boolean);
+  for (const box of boxes) {
+    const r = locoLer(box);
+    if (!r.ok) {
+      const row = box.closest('.falt-row'), nome = row ? (row.querySelector('.falt-nome')?.value || 'forma alternativa') : '';
+      return nome ? r.msg.replace('em Locomoção', `em Locomoção (${nome})`) : r.msg;
+    }
+  }
+  return null;
 }
 document.querySelectorAll('[data-loco]').forEach(locoMontar);
 
@@ -9037,9 +9055,8 @@ async function saveNewRpgPokemon() {
   const weight   = parseFloat(document.getElementById('nrpg-weight')?.value) || null;
   const height   = parseFloat(document.getElementById('nrpg-height')?.value) || null;
   const eggGroup = document.getElementById('nrpg-egg-group')?.value.trim() || null;
-  const _loco = locoLer('nrpg');
-  if (!_loco.ok) { toast(_loco.msg, 'err'); return; }
-  const locomocao = _loco.valor;
+  { const _err = locoValidarTudo('nrpg'); if (_err) { toast(_err, 'err'); return; } }
+  const locomocao = locoLer('nrpg').valor;
   const sazonal = lerSazonalGrid('nrpg', false);
   const habilidade1 = abilityToSlug(document.getElementById('nrpg-hab1')?.value) || '';
   const habilidade2 = abilityToSlug(document.getElementById('nrpg-hab2')?.value) || '';
