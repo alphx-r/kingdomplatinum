@@ -2124,6 +2124,7 @@ function buildItemDetailHtml(it, slug) {
     <div class="entry-foot">
       <span class="save-ind" id="it-ind-${slug}">✓ Salvo!</span>
       <button class="btn btn-primary btn-sm" onclick="saveItem('${jsEsc(it.name)}')">💾 Salvar</button>
+      ${(it.flags?.conquista?.enabled && it.flags.conquista.tipo === 'premiacao') ? '' : `<button class="btn btn-outline btn-sm" onclick="transferirParaHonorario('${jsEsc(it.name)}')" title="Marca como Honorário, copia o ícone para sprites/rewards/randoms e commita items.json + rewards.json">🏅 Transferir para Honorário</button>`}
       <button class="btn btn-danger btn-sm" onclick="deleteItem('${jsEsc(it.name)}')" title="Remove este item do banco de dados" style="margin-left:auto">🗑️ Excluir</button>
     </div>`;
 }
@@ -2717,6 +2718,52 @@ function rewardsFromFiles(files, items) {
   for (const c in out) out[c].sort((x, y) => x.nome.localeCompare(y.nome, 'pt-BR', { numeric: true }));
   return { rewards: out, ignorados };
 }
+// ── Transferir item comum → Honorário ───────────────────────────────────
+// O rewards.json é montado a partir das imagens em sprites/rewards/randoms, não
+// do items.json. Então "transferir" = marcar o item como Conquista/Honorários
+// (categoria Rewards), copiar o ícone para sprites/rewards/randoms/<slug>.png,
+// commitar o items.json (que envia a imagem) e depois o rewards.json.
+async function dataUrlToPng(url) {
+  const blob = url.startsWith('data:') ? await (await fetch(url)).blob() : await fetchImageWithCorsFallback(url);
+  const obj = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((ok, err) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => err(new Error('imagem inválida')); i.src = obj; });
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth || img.width; c.height = img.naturalHeight || img.height;
+    c.getContext('2d').drawImage(img, 0, 0);
+    return c.toDataURL('image/png');
+  } finally { URL.revokeObjectURL(obj); }
+}
+async function transferirParaHonorario(name) {
+  const it = S.it.dbMap[name] || S.it.all.find(i => i.name === name);
+  if (!it) { toast('Item não encontrado.', 'err'); return; }
+  if (!it.sprite) { toast('Esse item não tem ícone. Envie um ícone antes de transferir.', 'err'); return; }
+  if (!confirm(`Transferir "${it.name}" para Honorários?\n\n• marca como Conquista › Honorários (categoria Rewards)\n• copia o ícone para sprites/rewards/randoms/\n• commita o items.json e o rewards.json\n\n(o ícone antigo em sprites/items não é apagado)`)) return;
+  try {
+    const slug = toSlugBase(it.name) || it.name;
+    const png = await dataUrlToPng(itemSrc(it.sprite));
+    const path = await ghItemTarget(slug, CAT_REWARDS, 'premiacao');
+    PENDING_IMGS.set(path, png);
+    const f = it.flags && typeof it.flags === 'object' ? it.flags : {};
+    const row = {
+      ...it,
+      category: CAT_REWARDS,
+      sprite: `/${path.split('/').map(encodeURIComponent).join('/')}?v=${Date.now().toString(36)}`,
+      flags: { ...f, conquista: { ...(f.conquista || {}), enabled: true, tipo: 'premiacao' } },
+      updated_at: new Date().toISOString(),
+    };
+    await sbUpsert('items', row);
+    S.it.dbMap[it.name] = row;
+    const idx = S.it.all.findIndex(i => i.name === it.name);
+    if (idx >= 0) S.it.all[idx] = row;
+    applyItFilter(); populateItemCategoryFilter();
+    toast('⏳ Enviando ícone e items.json…', 'ok');
+    await backupItemsNow();
+    if (PENDING_IMGS.has(path)) { toast('O ícone ainda está na fila. Clique em "Commitar items.json" e depois em "Commitar rewards.json".', 'err'); return; }
+    await commitRewardsNow();
+  } catch (e) { toast('Erro ao transferir: ' + e.message, 'err'); }
+}
+
 async function commitRewardsNow() {
   const btn = document.getElementById('it-rewards-btn');
   const origLabel = btn?.innerHTML;
