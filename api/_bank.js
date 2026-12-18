@@ -16,7 +16,7 @@ const BANCOS = {
 // Limite semanal de Óbolo: no máximo LIMITE_SEMANAL C$ por semana (domingo a sábado) de um personagem para o MESMO personagem,
 // somando os dois bancos. Devolução de Óbolo não conta (e abate do total do personagem que enviou).
 const LIMITE_SEMANAL = 5000;
-const TAXA_NOME = .02; // Óbolo enviado POR NOME paga 2% (mínimo 1 C$) a mais, paga pelo remetente; pela Chave Óbolo é grátis
+const TAXA_NOME = .05; // Óbolo enviado POR NOME paga 5% (mínimo 1 C$) a mais, paga pelo remetente; pela Chave Óbolo é grátis
 const MAX_CAIXINHAS = 5;
 const MAX_COBRANCAS = 10; // cobranças pendentes de uma mesma pessoa para outra
 const br = n => Number(n).toLocaleString('pt-BR');
@@ -332,7 +332,7 @@ async function transferir(b, de, p, valor, msg, devolve, opts = {}) {
       c.lim.para[p.id] = (c.lim.para[p.id] || 0) + valor;
     }
     lancar(c, nomeDest, 'Transferência enviada' + extra, -valor).para = p.id;
-    if (taxa) lancar(c, 'Taxa Óbolo', 'Envio por nome (2%) · para ' + nomeDest, -taxa);
+    if (taxa) lancar(c, 'Taxa Óbolo', 'Envio por nome (' + Math.round(TAXA_NOME * 100) + '%) · para ' + nomeDest, -taxa);
     return c;
   });
   try {
