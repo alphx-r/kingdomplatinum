@@ -164,6 +164,11 @@ dialog#qrDlg::backdrop{background:#000b}
 #qrPrev{display:block;width:100%;height:auto;background:#fff;border-radius:12px}
 #qrCap{margin:10px 0 14px;font-size:12px;color:var(--m);text-align:center;word-break:break-all}
 .qrd .row .btn{flex:1 1 auto}
+dialog#rgDlg{margin:auto;border:1px solid var(--l);border-radius:20px;background:var(--s);color:var(--t);padding:0;width:min(520px,94vw)}
+dialog#rgDlg::backdrop{background:#000b}
+.rgi{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:10px 0;border-top:1px solid var(--l)}
+.rgi small{display:block;color:var(--m);font-size:12px}
+.badge.ex{color:var(--bad);border-color:#e58a8a55}
 /* aba Contas */
 .pl{cursor:pointer}.pl:hover td,.pl:focus-visible td{background:var(--s2)}.pl:focus-visible{outline-offset:-2px}
 .pl td:last-child{width:28px;color:var(--m);text-align:center}
@@ -285,19 +290,22 @@ banco_admin_premio_criar   { banco, admin, premios }    → { premios }
 banco_admin_premio_vincular { banco, admin, chave, para }   // para = "" desfaz o vínculo
 banco_admin_premio_revogar { banco, admin, chave, revogada }
 banco_admin_premio_excluir { banco, admin, chave }
+banco_admin_premio_reverter { banco, admin, chave, id }   → { debitado, faltou }   // desfaz UM resgate (id = slug do player) e libera o uso
 banco_admin_contas      { banco, admin }                → { contas: [...] }   // aba Contas: uma entrada por conta aberta
 
 config = { limite, multa, juros: { "3": 3, "6": 5, "12": 8 } }       // multa e juros em %
 conta  = { id, nome, saldo, criada, principal, cartoes, ent, sai, ultima, emp: { total, resta, parcela, multadas } | null,
            movs: [{ t, i, v, data }] }                                     // movs: até 50, do mais novo para o mais antigo
-premio = { chave, valor, usos, max_usos, expira, nota, para, revogada, criada }   // para: opcional</pre>
+premio = { chave, valor, usos, max_usos, expira, nota, para, revogada, criada, excesso, resgates: [{ id, nome, b, em, v }] }   // usos soma os dois bancos   // para: opcional</pre>
   <p class="hint">Ao resgatar, o servidor deve conferir: chave existe, não está revogada nem expirada, <code>usos &lt; max_usos</code> a mesma ficha não usou a mesma chave e, se <code>para</code> existir, quem resgata é essa pessoa (confere nome, usuário ou chave Óbolo, sem diferenciar maiúsculas e acentos); depois soma <code>valor</code> ao saldo e incrementa <code>usos</code>.</p>
+  <p class="hint"><b>Chave do Neo Central Bank (a mesma <code>chave</code> nos dois bancos):</b> vale uma vez só. O servidor (<code>api/_bank.js</code>) guarda cada resgate em <code>data/premios/_usos.json</code> e soma os dois bancos antes de aceitar; <code>usos</code> já vem somado. Se alguma chave antiga aparecer como “em excesso”, use o botão <b>Resgates → Reverter</b>.</p>
  </div>
 </section>
 </main>
 </div>
 </div>
 </div>
+<dialog id="rgDlg" aria-label="Resgates da chave"><div class="qrd"><h2 style="margin:0 0 4px" id="rgTit">Resgates</h2><p class="hint" id="rgCap" style="margin:0 0 8px"></p><div id="rgLista"></div><div class="row" style="margin-top:14px"><button class="btn" id="rgFechar">Fechar</button></div></div></dialog>
 <dialog id="qrDlg" aria-label="QR Code da chave"><div class="qrd"><img id="qrPrev" alt="QR Code da chave"><p id="qrCap"></p><div class="row"><button class="btn p" id="qrDown">Baixar PNG</button><button class="btn" id="qrCopy">Copiar imagem</button><button class="btn" id="qrFechar">Fechar</button></div></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -358,6 +366,10 @@ const DB={
  async excluir(chave){
   if(modo==='local'){const o=lerL();o.premios=(o.premios||[]).filter(x=>x.chave!==chave);gravaL(o);return}
   await api('banco_admin_premio_excluir',{chave});
+ },
+ async reverter(chave,id){ /* desfaz UM resgate: debita o prêmio da conta e libera o uso */
+  if(modo==='local')throw new Error('Reverter só funciona no modo Servidor.');
+  return api('banco_admin_premio_reverter',{chave,id});
  }
 };
 
@@ -385,7 +397,7 @@ function desenharLista(){
  $('#t-chaves table').classList.toggle('mb',escopo==='todos');
  const f=$('#filtro').value,q=$('#busca').value.trim().toLowerCase(),l=src.filter(p=>(!f||status(p)===f)&&(!q||(p.chave+' '+(p.nota||'')+' '+(p.para||'')).toLowerCase().includes(q)));
  $('#vazio').hidden=!!l.length;$('#lista').closest('.tw').hidden=!l.length;
- $('#lista').innerHTML=l.map(p=>{const s=status(p);return`<tr data-k="${esc(p.chave)}" data-b="${p._b}"><td class="k" title="${esc(p.chave)}">${esc(curta(p.chave))}</td><td class="cb">${BANCOS[p._b].nome}</td><td>${fm(p.valor)} C$</td><td>${p.usos||0}/${p.max_usos||1}</td><td>${dataBR(p.expira)}</td><td>${esc(p.nota||'—')}</td><td>${p.para?esc(p.para):'<span class="hint" style="margin:0">Qualquer pessoa</span>'}</td><td><span class="badge ${cls[s]}">${s}</span></td><td><div class="row" style="flex-wrap:nowrap"><button class="btn" data-a="cp">Copiar</button><button class="btn" data-a="qr">QR</button><button class="btn" data-a="vp">${p.para?'Trocar pessoa':'Vincular'}</button><button class="btn" data-a="rv">${p.revogada?'Reativar':'Revogar'}</button><button class="btn" data-a="ex">Apagar</button></div></td></tr>`}).join('');
+ $('#lista').innerHTML=l.map(p=>{const s=status(p);return`<tr data-k="${esc(p.chave)}" data-b="${p._b}"><td class="k" title="${esc(p.chave)}">${esc(curta(p.chave))}</td><td class="cb">${BANCOS[p._b].nome}</td><td>${fm(p.valor)} C$</td><td>${p.usos||0}/${p.max_usos||1}${p.excesso?` <span class="badge ex" title="Resgatada mais vezes do que o permitido">em excesso</span>`:''}</td><td>${dataBR(p.expira)}</td><td>${esc(p.nota||'—')}</td><td>${p.para?esc(p.para):'<span class="hint" style="margin:0">Qualquer pessoa</span>'}</td><td><span class="badge ${cls[s]}">${s}</span></td><td><div class="row" style="flex-wrap:nowrap"><button class="btn" data-a="cp">Copiar</button>${(p.resgates||[]).length?`<button class="btn${p.excesso?' p':''}" data-a="rg">Resgates</button>`:''}<button class="btn" data-a="qr">QR</button><button class="btn" data-a="vp">${p.para?'Trocar pessoa':'Vincular'}</button><button class="btn" data-a="rv">${p.revogada?'Reativar':'Revogar'}</button><button class="btn" data-a="ex">Apagar</button></div></td></tr>`}).join('');
  desenharVisao();
 }
 let ultimas=[];
@@ -415,6 +427,7 @@ $('#lista').onclick=async e=>{
  const tr=b.closest('tr'),k=tr.dataset.k,bk=tr.dataset.b,dd=bk===banco?dados:todos[bk],p=dd&&dd.premios.find(x=>x.chave===k);if(!p)return;
  if(b.dataset.a==='cp')return copiar(k);
  if(b.dataset.a==='qr')return abrirQR(k,simDe(k,bk));
+ if(b.dataset.a==='rg')return abrirResgates(k,p);
  banco=bk;
  try{
   if(b.dataset.a==='cp')return copiar(k);
@@ -423,6 +436,27 @@ $('#lista').onclick=async e=>{
   if(b.dataset.a==='ex'){if(!confirm('Apagar a chave '+k+'? Isso não pode ser desfeito.'))return;await DB.excluir(k);toast('Chave apagada')}
   dados=await DB.carregar();await carregarOutros();
  }catch(x){toast(x.message,1)}
+};
+/* ---------- resgates de uma chave (e reverter um deles) ---------- */
+function abrirResgates(k,p){
+ const l=p.resgates||[];
+ $('#rgTit').textContent='Resgates · '+curta(k);
+ $('#rgCap').textContent=p.excesso?`Resgatada ${l.length}x, mas o limite é ${p.max_usos||1}. Reverta o(s) resgate(s) a mais.`:`${l.length} de ${p.max_usos||1} uso(s).`;
+ $('#rgLista').innerHTML=l.map(r=>`<div class="rgi"><div><b>${esc(r.nome||r.id)}</b> · ${BANCOS[r.b]?BANCOS[r.b].nome:esc(r.b)}<small>${fm(r.v??p.valor)} C$${r.em?' · '+new Date(r.em).toLocaleString('pt-BR'):''} · ${esc(r.id)}</small></div><button class="btn" data-id="${esc(r.id)}" data-b="${esc(r.b)}" data-k="${esc(k)}" data-v="${r.v??p.valor}" data-n="${esc(r.nome||r.id)}">Reverter</button></div>`).join('');
+ $('#rgDlg').showModal();
+}
+$('#rgFechar').onclick=()=>$('#rgDlg').close();
+$('#rgLista').onclick=async e=>{
+ const b=e.target.closest('button[data-id]');if(!b)return;
+ const {id,b:bk,k,v,n}=b.dataset;
+ if(!confirm(`Reverter o prêmio de ${fm(v)} C$ de ${n} no ${BANCOS[bk].nome}?\n\nO valor é debitado da conta (se o player já gastou, só sai o que ainda tem) e o uso da chave é liberado.`))return;
+ b.disabled=true;banco=bk;
+ try{
+  const r=await DB.reverter(k,id);
+  toast(r.faltou?`Revertido: debitei ${fm(r.debitado)} C$; faltaram ${fm(r.faltou)} C$ (o player já gastou).`:`Revertido: ${fm(r.debitado)} C$ debitados.`,!!r.faltou);
+  $('#rgDlg').close();
+  dados=await DB.carregar();await carregarOutros();
+ }catch(x){toast(x.message,1);b.disabled=false}
 };
 $('#csv').onclick=()=>{
  const l=['chave;valor;usos;max_usos;validade;status;observacao;para',...dados.premios.map(p=>[p.chave,p.valor,p.usos||0,p.max_usos||1,p.expira||'',status(p),(p.nota||'').replace(/;/g,','),(p.para||'').replace(/;/g,',')].join(';'))];
