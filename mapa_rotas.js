@@ -86,22 +86,34 @@
   // Tipos de caminho/terreno: multiplicador de velocidade por transporte (null = proibido).
   // "fixo" = feito num meio próprio, seja qual for o transporte (ex.: balsa).
   const RT_CAMINHOS = {
-    estrada:  { label: 'Estrada',            cor: '#d9a520', mult: { pe: 1,   acrobike: 1,   machbike: 1,    montaria: 1 } },
-    ciclovia: { label: 'Ciclovia',           cor: '#27ae60', mult: { pe: null, acrobike: 1.1, machbike: 1.25, montaria: null } }, // só bicicletas
-    trilha:   { label: 'Trilha',             cor: '#a0522d', mult: { pe: 0.9, acrobike: 0.9, machbike: 0.5,  montaria: 0.9 } },
-    montanha: { label: 'Montanha / escalada', cor: '#6d6d6d', mult: { pe: 0.5, acrobike: null, machbike: null, montaria: 0.6 } },
-    caverna:  { label: 'Caverna',            cor: '#6a4c93', mult: { pe: 0.8, acrobike: 0.6, machbike: 0.4,  montaria: 0.7 } },
-    neve:     { label: 'Neve',               cor: '#7fb3d5', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.8 } },
-    pantano:  { label: 'Pântano',            cor: '#556b2f', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.7 } },
-    floresta: { label: 'Floresta densa',     cor: '#2e7d32', mult: { pe: 0.7, acrobike: 0.5, machbike: null, montaria: 0.7 } },
-    deserto:  { label: 'Deserto / areia',    cor: '#e0b060', mult: { pe: 0.6, acrobike: 0.4, machbike: 0.5,  montaria: 0.7 } },
-    campo:    { label: 'Planície / campo',   cor: '#9ccc65', mult: { pe: 1,   acrobike: 0.85, machbike: 0.9, montaria: 1.1 } },
-    praia:    { label: 'Praia / litoral',    cor: '#f2d98c', mult: { pe: 0.8, acrobike: 0.6, machbike: 0.6,  montaria: 0.8 } },
-    metropole:{ label: 'Metrópole (trânsito)', cor: '#8e9aaf', mult: { pe: 0.9, acrobike: 0.8, machbike: 0.7, montaria: 0.6 } },
-    cidade:   { label: 'Cidade / vila',      cor: '#c08457', mult: { pe: 1,   acrobike: 0.9, machbike: 0.85, montaria: 0.9 } },
-    vulcanico:{ label: 'Vulcânico / rochoso', cor: '#b23a2a', mult: { pe: 0.6, acrobike: null, machbike: null, montaria: 0.6 } },
+    // Bicicletas andam em qualquer terreno fora d'água. Acro Bike (manobras) rende mais no terreno técnico
+    // (trilha, montanha, rochoso, floresta, caverna); Mach Bike (velocidade) rende mais no plano, na estrada,
+    // na ciclovia e na areia (embala nas dunas). Ciclovia: só bicicletas, e com bônus. Valores editáveis em Ajustes.
+    estrada:  { label: 'Estrada',            cor: '#d9a520', mult: { pe: 1,   acrobike: 1,    machbike: 1,    montaria: 1 } },
+    ciclovia: { label: 'Ciclovia',           cor: '#27ae60', mult: { pe: null, acrobike: 1.25, machbike: 1.4, montaria: null } }, // só bicicletas
+    trilha:   { label: 'Trilha',             cor: '#a0522d', mult: { pe: 0.9, acrobike: 1,    machbike: 0.55, montaria: 0.9 } },
+    montanha: { label: 'Montanha / escalada', cor: '#6d6d6d', mult: { pe: 0.5, acrobike: 0.45, machbike: 0.2,  montaria: 0.6 } },
+    caverna:  { label: 'Caverna',            cor: '#6a4c93', mult: { pe: 0.8, acrobike: 0.7,  machbike: 0.4,  montaria: 0.7 } },
+    neve:     { label: 'Neve',               cor: '#7fb3d5', mult: { pe: 0.6, acrobike: 0.35, machbike: 0.3,  montaria: 0.8 } },
+    pantano:  { label: 'Pântano',            cor: '#556b2f', mult: { pe: 0.6, acrobike: 0.3,  machbike: 0.2,  montaria: 0.7 } },
+    floresta: { label: 'Floresta densa',     cor: '#2e7d32', mult: { pe: 0.7, acrobike: 0.65, machbike: 0.35, montaria: 0.7 } },
+    deserto:  { label: 'Deserto / areia',    cor: '#e0b060', mult: { pe: 0.6, acrobike: 0.35, machbike: 0.6,  montaria: 0.7 } },
+    campo:    { label: 'Planície / campo',   cor: '#9ccc65', mult: { pe: 1,   acrobike: 0.85, machbike: 1,    montaria: 1.1 } },
+    praia:    { label: 'Praia / litoral',    cor: '#f2d98c', mult: { pe: 0.8, acrobike: 0.55, machbike: 0.7,  montaria: 0.8 } },
+    metropole:{ label: 'Metrópole (trânsito)', cor: '#8e9aaf', mult: { pe: 0.9, acrobike: 0.85, machbike: 0.75, montaria: 0.6 } },
+    cidade:   { label: 'Cidade / vila',      cor: '#c08457', mult: { pe: 1,   acrobike: 0.95, machbike: 0.9,  montaria: 0.9 } },
+    vulcanico:{ label: 'Vulcânico / rochoso', cor: '#b23a2a', mult: { pe: 0.6, acrobike: 0.55, machbike: 0.3,  montaria: 0.6 } },
     agua:     { label: 'Água (mar, oceano, lago)', cor: '#1e88e5', fixo: { vel: 25, label: 'Balsa', ico: '⛴️' } },
+    // trecho de ferrovia: todo mundo vai de trem (paga a passagem), seja qual for o transporte escolhido
+    trem:     { label: 'Ferrovia (trem)', cor: '#5d4037', fixo: { vel: 60, label: 'Trem', ico: '🚆' }, soTrecho: true },
   };
+  // multiplicador terreno × transporte, com os ajustes da administração (RT.mult[terreno][transporte]; 0 = proibido)
+  function multDe(caminho, trId) {
+    const o = RT.mult && RT.mult[caminho];
+    if (o && o[trId] !== undefined && o[trId] !== '') { const v = Number(o[trId]); return v > 0 ? v : null; }
+    const c = RT_CAMINHOS[caminho]; return c && c.mult ? c.mult[trId] : undefined;
+  }
+  const velTrem = () => num(RT.trem_vel) > 0 ? num(RT.trem_vel) : RT_CAMINHOS.trem.fixo.vel;
   const camDe = k => RT_CAMINHOS[k] || RT_CAMINHOS.estrada;
   const CAM_VOO = { label: 'Voo', cor: '#e8a020' };
 
@@ -482,7 +494,7 @@
         if (t1 - t0 < 1e-7) continue;
         const p0 = lerp(a, b, t0), p1 = lerp(a, b, t1), m = lerp(a, b, (t0 + t1) / 2);
         const terr = terrEm(m);
-        const caminho = agua ? 'agua' : (terrenoEm(m) || (terr && RT.territorios[terr].caminho) || base);
+        const caminho = agua ? 'agua' : base === 'trem' ? 'trem' : (terrenoEm(m) || (terr && RT.territorios[terr].caminho) || base);
         const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
         const ult = out[out.length - 1];
         if (ult && ult.terr === terr && ult.caminho === caminho) { ult.b = p1; ult.px += len; ult.pts.push(p1); }
@@ -505,8 +517,8 @@
   function velPeca(x, tr, t) {
     if (x.voo) return tr.vel;
     const cam = camDe(x.caminho);
-    if (cam.fixo) return x.caminho === 'agua' ? modoPeca(x, t).vel : cam.fixo.vel;
-    const m = cam.mult[tr.base || tr.id];
+    if (cam.fixo) return x.caminho === 'agua' ? modoPeca(x, t).vel : x.caminho === 'trem' ? velTrem() : cam.fixo.vel;
+    const m = multDe(x.caminho, tr.base || tr.id);
     let v = m == null ? null : tr.vel * m;
     // Pokémon de escalada leva o grupo montanha acima (qualquer que seja o transporte em terra)
     if (x.caminho === 'montanha' && pkEf('escalada')) v = Math.max(v || 0, pkEf('escalada').vel);
@@ -903,10 +915,12 @@
     granizo:    { terra: 0.7, fly: null, taxi: 0.7, surf: 0.8, balsa: 0.8 },
     areia:      { terra: 0.6, fly: 0.6, taxi: 0.7, surf: 1, balsa: 1 },
   };
-  const CAT_LABEL = { terra: 'por terra', fly: 'Fly', taxi: 'Flying Táxi', surf: 'Surf', mergulho: 'Dive', balsa: 'a balsa' };
-  Object.values(CLIMA_VIAGEM).forEach(r => { r.mergulho = 1; }); // debaixo d'água o tempo não atrapalha
+  const CAT_LABEL = { terra: 'por terra', fly: 'Fly', taxi: 'Flying Táxi', surf: 'Surf', mergulho: 'Dive', balsa: 'a balsa', trem: 'o trem' };
+  Object.values(CLIMA_VIAGEM).forEach(r => { r.mergulho = 1; if (!('trem' in r)) r.trem = 1; }); // debaixo d'água o tempo não atrapalha
+  Object.assign(CLIMA_VIAGEM.neve, { trem: 0.7 }); Object.assign(CLIMA_VIAGEM.tempestade, { trem: 0.8 }); Object.assign(CLIMA_VIAGEM.cinzas, { trem: 0.8 });
+  if (CLIMA_VIAGEM.granizo) CLIMA_VIAGEM.granizo.trem = 0.85; if (CLIMA_VIAGEM.areia) CLIMA_VIAGEM.areia.trem = 0.8;
   const rtClimaCache = new Map();
-  function catPeca(x) { if (x.voo) return x.tr === 'fly' ? 'fly' : 'taxi'; if (x.caminho === 'agua') return x.modo || (pkEf('surf') ? 'surf' : 'balsa'); return 'terra'; }
+  function catPeca(x) { if (x.voo) return x.tr === 'fly' ? 'fly' : 'taxi'; if (x.caminho === 'trem') return 'trem'; if (x.caminho === 'agua') return x.modo || (pkEf('surf') ? 'surf' : 'balsa'); return 'terra'; }
   const dataPartida = () => new Date(rtPartidaEm && rtPartidaEm > agora() ? rtPartidaEm : agora());
   function climaRota(q, data) {
     if (!WC() || !(RT.climas || []).length || RT.clima_rota === false) return null;
@@ -1044,7 +1058,7 @@
       for (const t of RT.trechos) {
         const l2 = linhaDo(t); if (!l2) continue;
         const cam = camDe(t.caminho), pts = ptsPct(l2), fechada = t.status === 'fechada';
-        const dash = fechada ? 'rt-d-fechada' : (t.caminho === 'agua' ? 'rt-d-agua' : (t.rascunho ? 'rt-d-rasc' : ''));
+        const dash = fechada ? 'rt-d-fechada' : (t.caminho === 'agua' ? 'rt-d-agua' : t.caminho === 'trem' ? 'rt-d-trem' : (t.rascunho ? 'rt-d-rasc' : ''));
         const edit = !rtDraw && !rtVert;
         h += `<g class="rt-trecho${edit ? ' rt-clicavel' : ''}" data-id="${esc(t.id)}">` +
           `<title>${t.nome ? esc(t.nome) + ' · ' : ''}${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${reqsT(t).length ? ' · requer ' + esc(reqTxt(t)) : ''}${fechada ? ' · FECHADA' : ''}</title>` +
@@ -1463,7 +1477,7 @@
   // Passagem de balsa (item da Bag, por travessia e por pessoa) e Flying Táxi (dinheiro C$, por pessoa).
   // Comida e Repel ficam de fora: no RPG são narrativos. Na partida o servidor desconta de cada ficha
   // do grupo, no mesmo commit da viagem; se faltar, a viagem não sai (api/_mapa.js).
-  const ITENS_PADRAO = { balsa: 'Ferry Ticket', taxi_base: 1000, taxi_km: 20 };
+  const ITENS_PADRAO = { balsa: 'Ferry Ticket', trem: 'Train Ticket', taxi_base: 1000, taxi_km: 20 };
   const itensCfg = () => Object.assign({}, ITENS_PADRAO, RT.itens_viagem || {});
   const nkI = v => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
   const qtdInv = (inv, nome) => (inv || []).reduce((s, x) => (x && nkI(x.nome) === nkI(nome) ? s + (String(x.qtd ?? '').trim() === '' ? 1 : (parseInt(String(x.qtd).replace(/\D/g, ''), 10) || 0)) : s), 0);
@@ -1479,6 +1493,8 @@
     const I = itensCfg(), out = [];
     const nb = new Set(o.cont.filter(x => !x.voo && x.caminho === 'agua' && catPeca(x) === 'balsa').map(x => x.passo)).size;
     if (I.balsa && nb) out.push({ nome: I.balsa, cada: nb, txt: nb + ' travessia(s) de balsa, por pessoa' });
+    const nt = new Set(o.cont.filter(x => !x.voo && x.caminho === 'trem').map(x => x.passo)).size;
+    if (I.trem && nt) out.push({ nome: I.trem, cada: nt, txt: nt + ' viagem(ns) de trem, por pessoa' });
     return out;
   }
   function htmlConsumo(o) {
@@ -1538,10 +1554,11 @@
     return (x.voo || (x.caminho === 'agua' && x.modo !== 'balsa') || x.tr === 'ride' || x.tr === 'montaria') ? 'Pokémon (geral)' : 'a pé e bicicletas';
   }
   const fmtRitmo = r => r.map(b => `${String(b.h).replace('.', ',')} h ${b.pct === 0 ? 'parado' : b.pct + '%'}`).join(' → ');
-  // ritmo de cada pedaço: transporte público (balsa, Flying Táxi) não cansa
+  // ritmo de cada pedaço: transporte público (balsa, trem, Flying Táxi) não cansa
   function ritmoDaPeca(x) {
     const R = RT.ritmos || {};
     if (x.voo) return x.tr === 'fly' ? lerRitmo((rtPk.fly && rtPk.fly.ritmo) || R.pokemon) : null;
+    if (x.caminho === 'trem') return null;
     if (x.caminho === 'agua') { const pk = x.modo === 'mergulho' ? rtPk.mergulho : x.modo === 'surf' ? rtPk.surf : null; return pk ? lerRitmo(pk.ritmo || R.pokemon) : null; }
     if (x.tr === 'ride') return lerRitmo((rtPk.ride && rtPk.ride.ritmo) || R.pokemon);
     if (x.tr === 'montaria') return lerRitmo(R.pokemon);
@@ -2267,7 +2284,7 @@
       xs.forEach(x => {
         const u = partes[partes.length - 1];
         if (u && u.caminho === x.caminho && u.terr === x.terr) { u.km += x.km; u.horas += x.horas; }
-        else partes.push({ caminho: x.caminho, modo: x.modo, terr: x.terr, km: x.km, horas: x.horas, vel: x.vel, voo: x.voo, mult: x.voo ? 1 : (camDe(x.caminho).fixo ? null : camDe(x.caminho).mult[x.tr]) });
+        else partes.push({ caminho: x.caminho, modo: x.modo, terr: x.terr, km: x.km, horas: x.horas, vel: x.vel, voo: x.voo, mult: x.voo ? 1 : (camDe(x.caminho).fixo ? null : multDe(x.caminho, (trDe(x.tr).base || x.tr))) });
       });
       const xa = xs.find(x => x.caminho === 'agua' && x.modo), pka = xa && (xa.modo === 'surf' ? pkEf('surf') : xa.modo === 'mergulho' ? pkEf('mergulho') : null);
       const meioTr = p.voo ? trDe(p.tr || 'voo').label : trDe(p.tr).label + (xa ? ' · ' + MODO_AGUA_TXT[xa.modo] + (pka ? ' · ' + pka.rotulo : '') : '') + (xs.some(x => x.caminho === 'montanha') && rtPk.escalada ? ' · Escalada · ' + rtPk.escalada.rotulo : '');
@@ -2360,7 +2377,7 @@
       ${sec('terrenos', 'Terrenos pintados', (RT.terrenos || []).length, `
         <div class="rt-dica">Áreas de terreno por cima de qualquer território (ex.: a parte nevada da Rota 4). O pedaço do trecho que passa por cima usa este terreno; se duas áreas se sobrepõem, vale a pintada por último.</div>
         <div class="rt-dica">Bloqueio de voo: marque ✈︎ numa área (ex.: picos altos demais) para que ninguém sobrevoe nem pouse ali; o Fly e o Flying Táxi contornam pela borda. “Só bloqueio de voo” não muda o chão.</div>
-        <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}<option value="_voo"${rtPatCam === '_voo' ? ' selected' : ''}>Só bloqueio de voo (não muda o chão)</option></select>
+        <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).filter(k => !RT_CAMINHOS[k].soTrecho).map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}<option value="_voo"${rtPatCam === '_voo' ? ' selected' : ''}>Só bloqueio de voo (não muda o chão)</option></select>
           <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'pat'})">${ic('mais', 15)}Pintar área</button></div>
         ${(RT.terrenos || []).length ? `<ul class="rt-lista">${RT.terrenos.map(p => { const sv = p.caminho === '_voo', c = sv ? { label: 'Bloqueio de voo', cor: '#dc2626' } : camDe(p.caminho), bv = sv || p.bloqueia_voo, ed = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id; return `<li${ed ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${c.cor}"></span><div class="rt-li-txt"><b>${esc(p.nome || c.label)}</b><small>${p.nome ? esc(c.label) + ' · ' : ''}${p.pts.length} vértices${bv ? ' · <span class="rt-vermelho">bloqueia voo</span>' : ''}${ed ? ' · ajustando' : ''}</small></div>
           <button class="rt-ib" onclick="RTRotas.nomeTerreno('${esc(p.id)}')" title="Dar nome (aparece para a administração no desvio)">${ic('ajustes', 14)}</button>
@@ -2384,7 +2401,7 @@
     const t = RT.territorios[id], tem = temTerr(id), ed = rtVert && rtVert.tipo === 'terr' && rtVert.id === id;
     return `<div class="rt-terform">
       ${tem ? `<label class="rt-lbl">Terreno padrão do território</label>
-        <select onchange="RTRotas.setTerCam('${esc(id)}',this.value)"><option value="">— usar o tipo de cada trecho —</option>${Object.keys(RT_CAMINHOS).map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
+        <select onchange="RTRotas.setTerCam('${esc(id)}',this.value)"><option value="">— usar o tipo de cada trecho —</option>${Object.keys(RT_CAMINHOS).filter(k => !RT_CAMINHOS[k].soTrecho).map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
         <div class="rt-row rt-wrap">
           <button class="rt-btn${ed ? ' rt-btn-on' : ''}" onclick="RTRotas.editarVertices(${ed ? 'null' : `{tipo:'terr',id:'${esc(id)}'}`})">${ic(ed ? 'alvo' : 'lapis', 14)}${ed ? 'Concluir ajuste' : 'Ajustar vértices'}</button>
           <button class="rt-btn" onclick="RTRotas.desenharPoli({tipo:'terr',id:'${esc(id)}'})">Redesenhar</button>
@@ -2955,9 +2972,13 @@
 
       <div class="rt-sub">Terrenos × transporte</div>
       <table class="rt-tab"><tr><th></th>${RT_TRANSPORTES.filter(t => !t.linhaReta).map(t => `<th title="${esc(t.label)}">${ic(TR_ICO[t.id], 15)}</th>`).join('')}</tr>
-      ${Object.keys(RT_CAMINHOS).map(k => { const c = RT_CAMINHOS[k]; return `<tr><td><span class="rt-dot" style="background:${c.cor}"></span>${esc(c.label)}</td>${RT_TRANSPORTES.filter(t => !t.linhaReta).map(t => `<td>${c.fixo ? c.fixo.vel : (c.mult[t.id] == null ? '<span style="color:#d63031">✕</span>' : Math.round(t.vel * c.mult[t.id]))}</td>`).join('')}</tr>`; }).join('')}
+      ${Object.keys(RT_CAMINHOS).map(k => { const c = RT_CAMINHOS[k]; return `<tr><td><span class="rt-dot" style="background:${c.cor}"></span>${esc(c.label)}</td>${RT_TRANSPORTES.filter(t => !t.linhaReta).map(t => {
+        if (c.fixo) return `<td>${k === 'trem' ? velTrem() : c.fixo.vel}</td>`;
+        const m = multDe(k, t.id), mudou = RT.mult && RT.mult[k] && RT.mult[k][t.id] !== undefined;
+        return `<td><input class="rt-vel${mudou ? ' mud' : ''}" type="number" min="0" step="1" value="${m == null ? 0 : Math.round(t.vel * m)}" title="km/h (0 = proibido)${mudou ? ' · ajustado' : ''}" onchange="RTRotas.setVel('${k}','${t.id}',this.value)"></td>`;
+      }).join('')}</tr>`; }).join('')}
       </table>
-      <div class="rt-dica">Velocidade efetiva em km/h (✕ = proibido). Flying Táxi: ${trDe('voo').vel} km/h em linha reta, só entre locais com pouso.</div>
+      <div class="rt-dica">Velocidade efetiva em km/h (0 = proibido; edite para ajustar, apague para voltar ao padrão). Balsa e trem valem para qualquer transporte. Flying Táxi: ${trDe('voo').vel} km/h em linha reta, só entre locais com pouso.</div>
 
       <div class="rt-sub">Capacidades dos Pokémon <small>(reserva)</small></div>
       <div class="rt-dica">A velocidade de cada espécie vem do campo <b>Locomoção</b> da National Dex (adm). Esta tabela só vale para espécies que ainda não têm Locomoção preenchida na Dex. O nome precisa ser igual ao da ficha.</div>
@@ -2968,6 +2989,8 @@
       <div class="rt-grid2">
         <div><label class="rt-lbl">Passagem de balsa <small>(item da Bag)</small></label><input value="${esc(itensCfg().balsa)}" onchange="RTRotas.setItemViagem('balsa',this.value)"></div>
         <div><label class="rt-lbl">&nbsp;</label><div class="rt-dica" style="margin:6px 0 0">1 por travessia, por pessoa. Vazio = não cobra.</div></div>
+        <div><label class="rt-lbl">Passagem de trem <small>(item da Bag)</small></label><input value="${esc(itensCfg().trem)}" onchange="RTRotas.setItemViagem('trem',this.value)"></div>
+        <div><label class="rt-lbl">Velocidade do trem (km/h)</label><input type="number" min="1" step="5" value="${esc(velTrem())}" onchange="RTRotas.setTremVel(this.value)"></div>
         <div><label class="rt-lbl">Flying Táxi: tarifa base (C$)</label><input type="number" min="0" step="50" value="${esc(itensCfg().taxi_base)}" onchange="RTRotas.setItemViagem('taxi_base',this.value)"></div>
         <div><label class="rt-lbl">+ por km voado (C$)</label><input type="number" min="0" step="1" value="${esc(itensCfg().taxi_km)}" onchange="RTRotas.setItemViagem('taxi_km',this.value)"></div>
       </div>
@@ -3897,6 +3920,9 @@
     agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo, cancelarNatural,
     setEvAtivo(t, v) { RT.eventos_ativos = Object.assign({}, RT.eventos_ativos || {}, { [t]: !!v }); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes(); },
     setClimaRota(v) { RT.clima_rota = !!v; salvar(); rtClimaCache.clear(); desenharPainel(); rtRender(); },
+    setTremVel(v) { const n = num(v); if (n > 0) RT.trem_vel = n; else delete RT.trem_vel; salvar(); desenharPainel(); rtRender(); },
+    setVel(c, t, v) { const tr = RT_TRANSPORTES.find(x => x.id === t); v = String(v).trim(); this.setMult(c, t, v === '' ? '' : String(Math.max(0, num(v)) / tr.vel)); },
+    setMult(c, t, v) { RT.mult = RT.mult || {}; const o = RT.mult[c] = Object.assign({}, RT.mult[c]); v = String(v).trim().replace(',', '.'); const d = (RT_CAMINHOS[c].mult || {})[t]; if (v === '' || Number(v) === (d == null ? 0 : d)) delete o[t]; else o[t] = Math.max(0, Number(v) || 0); if (!Object.keys(o).length) delete RT.mult[c]; salvar(); rtOpcoes = null; desenharPainel(); rtRender(); },
     setItemViagem(k, v) { RT.itens_viagem = Object.assign({}, RT.itens_viagem || {}, { [k]: /^taxi_/.test(k) ? Math.max(0, num(v)) : String(v).trim() }); salvar(); desenharPainel(); },
     escolherFicha,
     adicionarAdm, moverAdm, removerAdm, verNpc, enviarAdm,
@@ -3904,6 +3930,8 @@
     enviarAplicar() { if (!vjEnviar || !vjEnviar.modif) return; const q = vjEnviar.destId && posLocal(vjEnviar.destId); enviarPara((q || vjEnviar.destPt).slice(), q ? vjEnviar.destId : null); },
     async enviarPainel() { const f = vjEnviar && vjEnviar.ficha; vjEnviar = null; barra(); if (!f) return; rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem'); await escolherFicha(f); partidaNaPosicao(true); desenharPainel(); rtRender(); toast('Escolha o destino e a forma de viagem no painel.'); },
     modificarViagem, cancelarModif, localMovido,
+    // switch ADM ⇄ Player: redesenha tudo com as permissões do modo atual
+    modoMudou() { if (!rtIniciado) return; if (rtAba === 'clima' && !staffOk()) rtAba = 'viagem'; rtFichas = null; if (painelAberto()) { trocarAba(rtAba); desenharPainel(); } atualizarViajantes(); rtRender(); if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores(); },
     enviarCancelar() { vjEnviar = null; barra(); },
     admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'), d = $('rtVjCampoDest'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; if (d) d.style.display = t === 'pokemon' ? '' : 'none'; },
     lerImagemAdm,

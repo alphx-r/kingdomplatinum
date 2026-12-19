@@ -3796,8 +3796,9 @@ async function restaurarSessaoMapaAdm(){
   try{
     if(!window.KPAdm){ admLogado = null; return false; }
     await Promise.race([KPAdm.ready, new Promise(r => setTimeout(r, 8000))]);
-    if(!KPAdm.pode()){ admLogado = null; return false; }
-    admLogado = {email: String(KPAdm.nome() || ''), papel: KPAdm.papel()};
+    // Equipe (ADM/MOD) sempre entra; o switch ADM ⇄ Player decide se vê o mapa como administração ou como jogador.
+    if(!KPAdm.isStaff()){ admLogado = null; return false; }
+    admLogado = KPAdm.pode() ? {email: String(KPAdm.nome() || ''), papel: KPAdm.papel()} : null;
     return true;
   }catch(e){ admLogado = null; return false; }
 }
@@ -3842,7 +3843,27 @@ function mostrarAcessoNegado(neg){
 async function entrarMapaAdm(){
   mostrarAcessoNegado(false);
   if(!_mapaIniciado){ _mapaIniciado = true; await initMapa(); }
-  mostrarPainelAdm();
+  if(admLogado) mostrarPainelAdm(); else fazerLogout();   // modo player: mesmo mapa, sem os controles da administração
+  botaoModoMapa();
+  if(typeof renderMapaPins === 'function') renderMapaPins();
+  if(window.RTRotas && RTRotas.modoMudou) RTRotas.modoMudou();
+}
+
+// Botão "Ver como player / Ver como ADM" nos controles do mapa (só para a equipe). É o mesmo switch
+// ADM ⇄ Player do menu lateral (KPAdm.toggle), que vale para o site todo.
+function botaoModoMapa(){
+  const ctr = document.querySelector('.mapa-controles'); if(!ctr || !window.KPAdm) return;
+  let b = document.getElementById('mapaModoBtn');
+  if(!KPAdm.isStaff()){ if(b) b.remove(); return; }
+  if(!b){
+    b = document.createElement('button'); b.id = 'mapaModoBtn'; b.className = 'mapa-ctrl-btn mapa-modo-btn'; b.type = 'button';
+    b.onclick = () => KPAdm.toggle();
+    ctr.insertBefore(b, ctr.firstChild);
+  }
+  const adm = KPAdm.pode(), tipo = KPAdm.papel() === 'mod' ? 'MOD' : 'ADM';
+  b.classList.toggle('player', !adm);
+  b.title = adm ? 'Ver o mapa como player' : 'Voltar para o modo ' + tipo;
+  b.innerHTML = `<span>${adm ? tipo : 'Player'}</span>`;
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -3858,7 +3879,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (window.KPAdm) KPAdm.onChange(async () => {
     const ok2 = await restaurarSessaoMapaAdm();
     if (ok2) await entrarMapaAdm();
-    else { fazerLogout(); mostrarAcessoNegado(true); }
+    else { fazerLogout(); mostrarAcessoNegado(true); botaoModoMapa(); }
   });
 });
 
@@ -3949,6 +3970,7 @@ function closeNavDrop(){
 #rtSvg .rt-clicavel:hover .rt-linha{stroke-width:calc(4px*var(--rt-inv,1))}
 #rtSvg .rt-d-fechada{stroke-dasharray:calc(7px*var(--rt-inv,1)) calc(5px*var(--rt-inv,1))}
 #rtSvg .rt-d-agua{stroke-dasharray:calc(2px*var(--rt-inv,1)) calc(5px*var(--rt-inv,1))}
+#rtSvg .rt-d-trem{stroke-dasharray:calc(10px*var(--rt-inv,1)) calc(3px*var(--rt-inv,1));stroke-linecap:butt}
 #rtSvg .rt-d-rasc{stroke-dasharray:calc(10px*var(--rt-inv,1)) calc(5px*var(--rt-inv,1));opacity:.6}
 #rtSvg .rt-caminho-glow{fill:none;stroke:#fff;stroke-width:calc(9px*var(--rt-inv,1));stroke-linecap:round;stroke-linejoin:round;opacity:.92;filter:drop-shadow(0 1px 2px rgba(15,23,42,.35))}
 #rtSvg .rt-caminho{fill:none;stroke:#f59e0b;stroke-width:calc(4.5px*var(--rt-inv,1));stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:calc(9px*var(--rt-inv,1)) calc(7px*var(--rt-inv,1))}
@@ -4146,6 +4168,10 @@ body.rt-poli .mapa-wrap{cursor:crosshair}
 .rt-terform{margin:10px 0 4px;padding:12px;background:var(--rt-soft);border-radius:12px}
 .rt-terform .rt-lbl{margin-top:0}
 .rt-tab{width:100%;border-collapse:collapse;font-size:12px}
+.rt-tab input.rt-vel{width:44px;padding:3px 2px;text-align:center;border:1px solid var(--rt-line);border-radius:6px;font:inherit;background:#fff}
+.rt-tab input.rt-vel.mud{border-color:var(--rt-acc);background:var(--rt-acc-soft)}
+.mapa-ctrl-btn.mapa-modo-btn{padding:0;font:800 9px var(--font-body);letter-spacing:.2px;background:#0f172a!important;color:#fff!important}
+.mapa-ctrl-btn.mapa-modo-btn.player{background:#fff!important;color:#0f172a!important;box-shadow:inset 0 0 0 2px #7c3aed}
 .rt-tab th,.rt-tab td{padding:6px 4px;border-bottom:1px solid var(--rt-line);text-align:center}
 .rt-tab th{color:var(--rt-mut)}
 .rt-tab th .rt-ic{margin:0 auto}
