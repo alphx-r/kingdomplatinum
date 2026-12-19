@@ -487,7 +487,8 @@
   function fmtFaixa(o) { return quase(o.hmax, o.hmin) ? fmtH(o.hmin) : fmtH(o.hmin) + ' a ' + fmtH(o.hmax); }
   function fmtKmFaixa(o) { return o.kmMax - o.km < 0.5 ? fmtKm(o.km) : fmtKm(o.km) + ' a ' + fmtKm(o.kmMax); }
   function direcao(a, b) {
-    const p = px(posLocal(a)), q = px(posLocal(b));
+    const pa = posLocal(a), pb = posLocal(b); if (!pa || !pb) return '';   // local sem pin no mapa: sem direção (antes quebrava o popup)
+    const p = px(pa), q = px(pb);
     const ang = Math.atan2(-(q[1] - p[1]), q[0] - p[0]) * 180 / Math.PI;
     const dirs = ['L', 'NE', 'N', 'NO', 'O', 'SO', 'S', 'SE'];
     return dirs[((Math.round(ang / 45) % 8) + 8) % 8];
@@ -2187,6 +2188,7 @@
     criarColocado(d, p.slice(), nomeDe(d.local));
   }
   function criarColocado(d, pPct, onde) {
+    if (!staffOk()) return toast('Só a administração pode fazer isso.');
     const key = d.mover || (d.tipo === 'personagem' ? d.ficha : d.tipo + '-' + novoId(''));
     if (!ehMarco(d) && emViagem(key)) return toast('Este personagem está em viagem. Interrompa a viagem antes de reposicioná-lo.');
     let nome = d.nome, dono = { nome: 'Administração' };
@@ -2831,6 +2833,7 @@
     return o;
   }
   function addEvento() {
+    if (!staffOk()) return toast('Só a administração pode fazer isso.');
     const g = id => $(id) && $(id).value, esc_ = g('rtEvEsc');
     const mod = evModelo(g('rtEvMod') || '');
     const ar = esc_ === 'area' && (g('rtEvA') || '').split(':'), arObj = ar && ar[1] && ((ar[0] === 'micro' ? RT.microclimas : RT.climas) || []).find(x => x.id === ar[1]);
@@ -3131,6 +3134,7 @@
 
   // ── Territórios e terrenos (polígonos) ───────────────────────────────────
   function desenharPoli(alvo) {
+    if (!staffOk()) return toast('Só a administração pode fazer isso.');
     if (alvo.tipo === 'pat' && !alvo.id) alvo.caminho = rtPatCam;
     if (alvo.tipo === 'clima' && !alvo.zona) alvo.zona = rtZonaSel;
     if (alvo.tipo === 'micro' && !alvo.micro) alvo.micro = rtMicroSel;
@@ -3186,6 +3190,7 @@
 
   // ── Desenho de trechos ────────────────────────────────────────────────────
   function iniciarDesenho(editId) {
+    if (!staffOk()) return toast('Só a administração pode fazer isso.');
     const t = editId ? RT.trechos.find(x => x.id === editId) : null;
     rtVert = null;
     rtDraw = { modo: 'trecho', a: t ? t.a : null, pts: [], editId: editId || null, bFixo: t ? t.b : null, mouse: null };
@@ -3639,6 +3644,7 @@
   function htmlArea() {
     const id = rtArea, l = loc(id) || {}, cor = corTipo(l.tipo), pts = pontosDe(id), soltos = turisticosSoltos(id);
     const f = (typeof _mapaFichas !== 'undefined' && _mapaFichas[id]) || {};
+    const adm = staffOk();   // criar/editar/excluir mini-locais é só da administração
     return `
       <div class="rt-area-top">
         <button class="rt-ib" onclick="RTRotas.sairArea()" title="Voltar ao mapa (Esc)">${ic('voltar', 16)}</button>
@@ -3651,11 +3657,11 @@
           <div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}</small>${on && q.desc ? `<p>${esc(q.desc)}</p>` : ''}</div>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')" title="Partir daqui">${ic('pin', 14)}</button>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')" title="Ir até aqui">${ic('alvo', 14)}</button>
-          <button class="rt-ib" onclick="event.stopPropagation();RTRotas.editarPonto('${esc(q.id)}')" title="Editar">${ic('lapis', 14)}</button>
-          <button class="rt-ib rt-del" onclick="event.stopPropagation();RTRotas.apagarPonto('${esc(q.id)}')" title="Excluir">${ic('lixo', 14)}</button></li>`; }).join('')}</ul>`
+          ${adm ? `<button class="rt-ib" onclick="event.stopPropagation();RTRotas.editarPonto('${esc(q.id)}')" title="Editar">${ic('lapis', 14)}</button>
+          <button class="rt-ib rt-del" onclick="event.stopPropagation();RTRotas.apagarPonto('${esc(q.id)}')" title="Excluir">${ic('lixo', 14)}</button>` : ''}</li>`; }).join('')}</ul>`
         : '<div class="rt-vazio">Nenhum mini-local ainda.</div>'}
-      <button class="rt-btn rt-btn-pri rt-w" onclick="RTRotas.novoPonto()">${ic('mais', 15)}Adicionar mini-local</button>
-      ${soltos.length ? `<div class="rt-area-sub">Pontos turísticos da ficha <em>${soltos.length}</em></div>
+      ${adm ? `<button class="rt-btn rt-btn-pri rt-w" onclick="RTRotas.novoPonto()">${ic('mais', 15)}Adicionar mini-local</button>` : ''}
+      ${adm && soltos.length ? `<div class="rt-area-sub">Pontos turísticos da ficha <em>${soltos.length}</em></div>
         <div class="rt-dica">Já cadastrados na ficha do local, ainda sem lugar no mapa. Clique em posicionar e depois no mapa.</div>
         <ul class="rt-area-lista">${soltos.map((x, i) => `<li><span class="rt-mp-ic rt-mp-ic-off">${ic('marco', 14)}</span><div class="rt-li-txt"><b>${esc(x.nome)}</b>${x.desc ? `<small>${esc(x.desc)}</small>` : ''}</div>
           <button class="rt-btn rt-btn-sm" onclick="RTRotas.posicionarTuristico(${i})">${ic('pin', 13)}Posicionar</button></li>`).join('')}</ul>` : ''}`;
@@ -3698,10 +3704,12 @@
     rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem');
     toast('Partida: ' + m.q.nome + ' (' + nomeDe(m.local) + ')');
   }
-  function novoPonto(pre) { rtAddPonto = { pre: pre || null }; barra(); rtRender(); }
-  function posicionarTuristico(i) { const x = turisticosSoltos(rtArea)[i]; if (x) novoPonto({ nome: x.nome, desc: x.desc, tipo: 'marco' }); }
+  function soAdm() { if (staffOk()) return true; toast('Só a administração pode mexer nos mini-locais.'); return false; }
+  function novoPonto(pre) { if (!soAdm()) return; rtAddPonto = { pre: pre || null }; barra(); rtRender(); }
+  function posicionarTuristico(i) { if (!soAdm()) return; const x = turisticosSoltos(rtArea)[i]; if (x) novoPonto({ nome: x.nome, desc: x.desc, tipo: 'marco' }); }
   function colocarPonto(p) {
     const a = rtAddPonto; rtAddPonto = null;
+    if (!staffOk()) { barra(); return; }
     RT.pontos = RT.pontos || {};
     const lista = RT.pontos[rtArea] = RT.pontos[rtArea] || [];
     if (a.mover) { const q = lista.find(x => x.id === a.mover); if (q) { q.x = p[0]; q.y = p[1]; } salvar(); barra(); desenharArea(); return; }
@@ -3711,6 +3719,7 @@
     if (!a.pre) editarPonto(q.id, true);
   }
   function editarPonto(pid, novo) {
+    if (!soAdm()) return;
     const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
     const m = $('rtModal');
     m.innerHTML = `<div class="rt-modal">
@@ -3733,6 +3742,7 @@
     setTimeout(() => { const i = $('rtMpNome'); if (i && novo) i.select(); }, 30);
   }
   function salvarPonto(pid) {
+    if (!soAdm()) return;
     const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
     q.nome = $('rtMpNome').value.trim() || q.nome;
     const t = document.querySelector('#rtModal .rt-tipos button.on'); q.tipo = t ? t.dataset.t : 'ponto';
@@ -3742,8 +3752,9 @@
     if (lg.altitude != null) q.altitude = lg.altitude; else delete q.altitude;
     salvar(); fecharModal(); desenharArea();
   }
-  function moverPonto(pid) { fecharModal(); rtAddPonto = { mover: pid }; barra(); rtRender(); }
+  function moverPonto(pid) { if (!soAdm()) return; fecharModal(); rtAddPonto = { mover: pid }; barra(); rtRender(); }
   async function apagarPonto(pid) {
+    if (!soAdm()) return;
     const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
     if (!await confirmar('Excluir o mini-local ' + q.nome + '?')) return;
     RT.pontos[rtArea] = pontosDe(rtArea).filter(x => x.id !== pid);
@@ -3807,7 +3818,7 @@
     const inv = () => {
       const sc = (typeof _mapaScale !== 'undefined' && _mapaScale) || 1;
       const s2 = svg(); if (s2) s2.style.setProperty('--rt-inv', (1 / sc).toFixed(4));
-      document.documentElement.style.setProperty('--pin-inv', (1 / sc).toFixed(4)); // pins de local com tamanho fixo na tela
+      document.documentElement.style.setProperty('--pin-inv', ((window.matchMedia('(max-width:600px)').matches ? 0.82 : 1) / sc).toFixed(4)); // pins de local com tamanho fixo na tela
       const d = labels();
       if ((sc >= RT_ZOOM_MINI) !== rtZoomMini) { rtZoomMini = sc >= RT_ZOOM_MINI; if (rtIniciado) setTimeout(rtRender, 0); }
       if (d) { d.style.setProperty('--sc', sc); d.style.setProperty('--px', (typeof _mapaPanX !== 'undefined' ? _mapaPanX : 0) + 'px'); d.style.setProperty('--py', (typeof _mapaPanY !== 'undefined' ? _mapaPanY : 0) + 'px'); }
@@ -3985,7 +3996,7 @@
     async enviarPainel() { const f = vjEnviar && vjEnviar.ficha; vjEnviar = null; barra(); if (!f) return; rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem'); await escolherFicha(f); partidaNaPosicao(true); desenharPainel(); rtRender(); toast('Escolha o destino e a forma de viagem no painel.'); },
     modificarViagem, cancelarModif, localMovido,
     // switch ADM ⇄ Player: redesenha tudo com as permissões do modo atual
-    modoMudou() { if (!rtIniciado) return; if (rtAba !== 'viagem' && !staffOk()) { rtAba = 'viagem'; rtDraw = null; rtVert = null; } rtFichas = null; if (painelAberto()) { trocarAba(rtAba); desenharPainel(); } atualizarViajantes(); rtRender(); if (VJC.length) carregarFichas().then(desenharConvites); if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores(); },
+    modoMudou() { if (!rtIniciado) return; if (rtAba !== 'viagem' && !staffOk()) { rtAba = 'viagem'; rtDraw = null; rtVert = null; } if (!staffOk()) rtAddPonto = null; rtFichas = null; desenharArea(); barra(); if (painelAberto()) { trocarAba(rtAba); desenharPainel(); } atualizarViajantes(); rtRender(); if (VJC.length) carregarFichas().then(desenharConvites); if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores(); },
     enviarCancelar() { vjEnviar = null; barra(); },
     admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'), d = $('rtVjCampoDest'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; if (d) d.style.display = t === 'pokemon' ? '' : 'none'; },
     lerImagemAdm,
