@@ -25,6 +25,10 @@ let LOCAIS = [];
 let PINS_CLIMATICOS = { norte: null, sul: null }; // {x,y,ajuste} cada
 let WEATHER_OVERRIDES = [];
 let ESTACAO_ATIVA = null;
+// Ligação com o mapa (clima_mapa.js → ClimaMapa.ligar): { pontoDe(local) -> {x,y,camada,altitude,eventosArea}|null, opts(estacao) }.
+// Com ela, o local que existe no mapa e fica dentro de uma zona desenhada usa o clima do ponto dele no mapa
+// (zonas, microclimas, altitude, camada, eventos por área) — o mesmo que o /mapa mostra.
+let MAPA = null;
 
 const GRADIENTE_ZONAS_EXCLUIDAS = new Set(['Vulcânica', 'Subterrânea']);
 const TETO_AJUSTE_SUPERFICIE = 10;
@@ -200,7 +204,8 @@ function sensacaoTermica(temp, umid, ventoKmh){
 // Chame isso depois de carregar os dados do Supabase (locais, pontos
 // climáticos, overrides, config de gradiente, estação ativa). Os dois
 // HTMLs (weathercast e weathercast_adm) usam a mesma assinatura.
-function configurar({ locais, pinsClimaticos, overrides, limiteLatitude, estacaoAtiva } = {}){
+function configurar({ locais, pinsClimaticos, overrides, limiteLatitude, estacaoAtiva, mapa } = {}){
+  if (mapa !== undefined) MAPA = mapa;
   if (locais) LOCAIS = locais;
   if (pinsClimaticos) PINS_CLIMATICOS = pinsClimaticos;
   if (overrides) WEATHER_OVERRIDES = overrides;
@@ -223,7 +228,22 @@ function fmtData(d){
 }
 
 function zonaDoLocal(local){
+  const z = zonaNoMapa(local);
+  if (z) return z;
   return local.zona_climatica || BIOMA_TO_ZONA[local.bioma_primario] || 'Temperada';
+}
+// ponto do local no mapa (só se o Weather Cast foi ligado ao mapa e o local existe lá)
+function pontoNoMapa(local){
+  if (!MAPA || !local || typeof local._faixaFn === 'function' || typeof MAPA.pontoDe !== 'function') return null;
+  try { return MAPA.pontoDe(local) || null; } catch(e){ return null; }
+}
+function zonaNoMapa(local){
+  const p = pontoNoMapa(local);
+  if (!p) return null;
+  if (p.camada === 'subterraneo') return 'Subterrânea';
+  const o = MAPA.opts(ESTACAO_ATIVA || estacaoPorMesFallback());
+  const m = misturaDeZonas({ x: p.x, y: p.y }, o.zonas, o.escala, o.faixaKm);
+  return m.length ? m[0].zona : null;
 }
 
 function estacaoPorMesFallback(){
@@ -373,6 +393,20 @@ function overrideParaLocalData(local, data){
 /* ── CLIMA FINAL DO DIA / DA HORA ────────────────────────────── */
 function climaDoLocal(local, data, estacaoOverride){
   const estacao = estacaoOverride || ESTACAO_ATIVA || estacaoPorMesFallback();
+  const pm = pontoNoMapa(local);
+  if (pm){
+    // os pins norte/sul do banco estão no sistema do mapa antigo; no ponto do mapa valem os convertidos (MAPA.pins)
+    const salvo = PINS_CLIMATICOS;
+    if (MAPA.pins) PINS_CLIMATICOS = MAPA.pins;
+    let r = null;
+    try {
+      r = climaNoPonto({ x: pm.x, y: pm.y }, data, Object.assign(MAPA.opts(estacao), {
+        estacao, camada: pm.camada || 'superficie', altitude: pm.altitude != null && pm.altitude !== '' ? Number(pm.altitude) : null,
+        eventosArea: pm.eventosArea || null, nomeLocal: local.nome
+      }));
+    } finally { PINS_CLIMATICOS = salvo; }
+    if (r){ r.viaMapa = { x: pm.x, y: pm.y, id: pm.id }; return r; }
+  }
   const posKey = (local.pos_x != null && local.pos_y != null)
     ? `${Number(local.pos_x).toFixed(2)},${Number(local.pos_y).toFixed(2)}`
     : local.nome;
@@ -644,6 +678,15 @@ function explicarLocal(local, data, hora){
   const { faixa, limite, travouLimite, baseTemp, forcado } = dia._debug;
   const passos = [];
 
+  if (dia.viaMapa){
+    const mix = (faixa._mistura || dia.mistura || []).map(z => `${z.nome ? z.nome + ' (' + z.zona + ')' : z.zona} ${(z.peso*100).toFixed(0)}%`).join(' + ');
+    passos.push({ etapa: 'Mapa (zonas desenhadas)', detalhe: dia.subterraneo ? 'Local na camada subterrânea do mapa: clima de caverna.' : `Ponto do local no mapa → ${mix || faixa.zona}.` });
+    const mi = faixa._micro;
+    if (mi && (mi.micros.length || mi.altitude)){
+      const ml = mi.micros.map(m => `${(MICROCLIMAS[m.tipo]||{}).label || m.tipo} ${(m.peso*100).toFixed(0)}%`).join('; ');
+      passos.push({ etapa: 'Microclimas e altitude', detalhe: `${ml || 'nenhum microclima'}${mi.altitude ? ` · altitude ${Math.round(mi.altitude)} m (${mi.dAlt.toFixed(1)}°C)` : ''} → ${mi.dTemp>=0?'+':''}${mi.dTemp.toFixed(1)}°C, umidade ${mi.dUmid>=0?'+':''}${mi.dUmid.toFixed(0)}.` });
+    }
+  }
   passos.push({
     etapa: 'Zona × estação',
     detalhe: `Zona "${faixa.zona}" na estação "${dia.estacao}" → faixa base ${faixa._base.tempMin.toFixed(1)}°C a ${faixa._base.tempMax.toFixed(1)}°C.`
@@ -711,7 +754,8 @@ global.WeathercastCalc = {
   ZONA_PERFIL_EXTRA, perfilZona, sensacaoTermica,
   misturaDeZonas, faixaPorMistura, climaNoPonto, faixaNoPonto, microNoPonto, aplicarMicro, MICROCLIMAS,
   BIOMA_TO_ZONA, CONDICOES, ZONA_PERFIL, LIMITE_LATITUDE, RAIO_INFLUENCIA_VIZINHOS,
-  get LOCAIS(){ return LOCAIS; }
+  get LOCAIS(){ return LOCAIS; },
+  get MAPA(){ return MAPA; }
 };
 
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

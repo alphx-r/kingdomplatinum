@@ -55,6 +55,25 @@ async function salvarRede(b, res) {
   return res.json({ ok: true, atualizado_em: new Date().toISOString() });
 }
 
+// cancelar / restaurar um evento natural automático (Weather Cast ADM ou mapa), sem reenviar a rede inteira
+// POST { action:'mapa_natural', adm_nome, adm_senha, id, cancelar:true|false }
+async function eventoNatural(b, res) {
+  const eu = await staffDe(b);
+  if (!eu) throw erro(401, 'Confirme o nome e a senha do seu player.');
+  const id = String(b.id || '');
+  if (!/^nat-[a-z]+-[\w-]+-\-?\d+$/i.test(id)) throw erro(400, 'Evento inválido.');
+  let lista = null;
+  await commit(async parent => {
+    const rede = parse(await readFile(REDE, parent));
+    if (!rede) throw erro(404, 'O mapa ainda não tem rede salva.');
+    const l = new Set(rede.eventos_cancelados || []);
+    if (b.cancelar === false) l.delete(id); else l.add(id);
+    rede.eventos_cancelados = lista = [...l].slice(-500);
+    return [{ path: REDE, content: JSON.stringify(rede) }];
+  }, `mapa: evento natural ${b.cancelar === false ? 'restaurado' : 'cancelado'} (${eu.nome})`);
+  return res.json({ ok: true, eventos_cancelados: lista });
+}
+
 // ---------- viagens ----------
 const slugsDe = v => [v.ficha, ...(Array.isArray(v.grupo) ? v.grupo.map(g => g && g.slug) : [])].filter(Boolean);
 const ehMarco = v => v.tipo === 'npc' || v.tipo === 'pokemon';
@@ -293,6 +312,7 @@ async function acao(action, b, res, ctx) {
     if (action === 'mapa_rede') return await salvarRede(b, res);
     if (action === 'mapa_viagens') return await salvarViagens(b, res, ctx);
     if (action === 'mapa_convite') return await convite(b, res, ctx);
+    if (action === 'mapa_natural') return await eventoNatural(b, res);
     return res.status(400).json({ error: 'Ação desconhecida.' });
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message });

@@ -2711,20 +2711,9 @@
   // ── Eventos naturais (automáticos) ──
   // Sorteados por TIPO de zona e estação, uma chance por semana; o mesmo sorteio para todo mundo (semente fixa).
   // A administração cancela um evento ou força um modelo. efeito = velocidade que sobra (como CLIMA_VIAGEM).
-  const EV_NATURAIS = [
-    { tipo: 'furacao', nome: 'Furacão', ico: '🌀', condicao: 'tempestade', chance: 0.08, dur: [2, 4], est: ['verao', 'outono'],
-      zonas: ['Oceânica', 'Tropical'], efeito: { terra: null, fly: null, taxi: null, surf: null, balsa: null } },
-    { tipo: 'areia', nome: 'Tempestade de areia', ico: '🏜️', condicao: 'vento', chance: 0.12, dur: [1, 2], est: ['primavera', 'verao', 'outono'],
-      zonas: ['Desértica'], efeito: { terra: 0.5, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
-    { tipo: 'calor', nome: 'Onda de calor', ico: '🔥', condicao: 'sol', dT: 7, chance: 0.10, dur: [3, 5], est: ['verao'],
-      zonas: ['Tropical', 'Temperada', 'Desértica'], efeito: { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1 } },
-    { tipo: 'frio', nome: 'Onda de frio', ico: '🥶', condicao: 'nublado', dT: -9, chance: 0.10, dur: [3, 5], est: ['inverno'],
-      zonas: ['Temperada', 'Fria'], efeito: { terra: 0.85, fly: 0.85, taxi: 1, surf: 0.9, balsa: 1 } },
-    { tipo: 'nevasca', nome: 'Nevasca', ico: '🌨️', condicao: 'neve', chance: 0.12, dur: [1, 3], est: ['inverno', 'outono'],
-      zonas: ['Polar', 'Fria'], efeito: { terra: 0.35, fly: null, taxi: null, surf: 0.5, balsa: 0.6 } },
-    { tipo: 'erupcao', nome: 'Erupção', ico: '🌋', condicao: 'cinzas', chance: 0.05, dur: [1, 3], est: ['primavera', 'verao', 'outono', 'inverno'],
-      zonas: ['Vulcânica'], efeito: { terra: 0.6, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
-  ];
+  // modelos e sorteio compartilhados com o Weather Cast (weathercast/clima_mapa.js)
+  const CM = () => window.ClimaMapa;
+  const EV_NATURAIS = window.ClimaMapa ? ClimaMapa.EV_NATURAIS : [];
   const evModelo = t => EV_NATURAIS.find(m => m.tipo === t);
   const hashS = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
   const diaNum = str => { const [y, m, d] = str.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 864e5); };
@@ -2756,43 +2745,22 @@
   }
   // eventos naturais de -7 a +21 dias do relógio atual
   function eventosNaturais() {
-    const areas = areasComEv().filter(x => Object.keys(evDaArea(x.a)).length);
-    if (!WC() || !areas.length) return [];
-    const est = estAtiva(), hoje = diaNum(hojeStr()), out = [];
-    for (let w = Math.floor((hoje - 7) / 7); w <= Math.floor((hoje + 21) / 7); w++) {
-      areas.forEach(({ a, tipo }) => {
-        const ev = evDaArea(a);
-        for (const m of EV_NATURAIS.filter(m => ev[m.tipo] != null && m.est.includes(est))) {
-          const h = hashS(m.tipo + '|' + a.id + '|' + w);
-          if ((h % 1000) / 1000 >= Number(ev[m.tipo])) continue;
-          const ini = w * 7 + (hashS('d' + h) % 7), dur = m.dur[0] + (hashS('n' + h) % (m.dur[1] - m.dur[0] + 1));
-          out.push(eventoDeArea(m, a, tipo, diaStr(ini), diaStr(ini + dur - 1), 'nat-' + m.tipo + '-' + a.id + '-' + w, est));
-          break; // no máximo um por área por semana
-        }
-      });
-    }
-    return out.map(e => Object.assign(e, { natural: true, cancelado: (RT.eventos_cancelados || []).includes(e.id) }));
+    if (!WC() || !CM()) return [];
+    areasComEv(); // migra a escolha antiga, se houver
+    return CM().eventosNaturais(WC(), RT, estAtiva(), hojeStr(), microLabel);
   }
   // eventos que valem num ponto por estar dentro de uma área (microclima antes da zona; teste antes do natural)
   let rtAreaEv = { v: -1, l: [] };
   function eventosAreaEm(p) {
-    if (rtAreaEv.v !== rtEvVer + '|' + rtVer) {
-      const poli = e => { const l = e.area_tipo === 'micro' ? RT.microclimas : RT.climas, a = (l || []).find(x => x.id === e.escopo_valor); return a && (a.pts || []).length >= 3 ? a.pts.map(px) : null; };
-      const teste = (RT.eventos_teste || []).filter(e => e.escopo === 'area').map(e => Object.assign({}, e, { ativo: true }));
-      const nat = eventosNaturais().filter(e => !e.cancelado).map(e => Object.assign({}, e, { ativo: true }));
-      rtAreaEv = { v: rtEvVer + '|' + rtVer, l: teste.concat(nat).map(e => ({ e, poli: poli(e) })).filter(x => x.poli).sort((x, y) => (x.e._teste ? 0 : 1) - (y.e._teste ? 0 : 1) || (x.e.area_tipo === 'micro' ? 0 : 1) - (y.e.area_tipo === 'micro' ? 0 : 1)) };
-    }
-    if (!rtAreaEv.l.length || !p) return null;
-    const q = px(p), l = rtAreaEv.l.filter(x => dentro(q, x.poli)).map(x => x.e);
-    return l.length ? l : null;
+    if (!CM()) return null;
+    if (rtAreaEv.v !== rtEvVer + '|' + rtVer) rtAreaEv = { v: rtEvVer + '|' + rtVer, l: CM().eventosDeArea(RT, eventosNaturais()) };
+    return CM().eventosAreaEm(rtAreaEv.l, p);
   }
   const climaPt = (pt, data, o) => WC().climaNoPonto(pt, data, Object.assign({}, o, { eventosArea: eventosAreaEm([pt.x, pt.y]) }));
   function aplicarEventos() {
     if (!WC()) return;
-    const teste = (RT.eventos_teste || []).filter(e => e.escopo !== 'area').map(e => Object.assign({}, e, { ativo: true, _teste: true }));
-    const nat = eventosNaturais().filter(e => !e.cancelado && e.escopo !== 'area').map(e => Object.assign({}, e, { ativo: true }));
-    // ordem = prioridade no mesmo escopo: teste da adm › forçados do Weather Cast › naturais
-    WC().configurar({ overrides: teste.concat(rtOvrReais, nat) });
+    // ordem = prioridade no mesmo escopo: forçados no mapa › forçados do Weather Cast › naturais
+    WC().configurar({ overrides: CM() ? CM().overrides(RT, rtOvrReais, eventosNaturais()) : rtOvrReais });
     rtEvVer++; rtClimaCache.clear();
   }
   function cancelarNatural(id, voltar) {
