@@ -113,6 +113,89 @@ const ZONA_PERFIL = {
   }}
 };
 
+/* ── ZONAS EXTRAS (PROTÓTIPO — só o /mapa-teste usa) ─────────────
+   Inspiradas na classificação climática de Köppen-Geiger (a usada hoje pela
+   climatologia). Nenhum local real usa estes nomes, então o Weather Cast atual
+   não muda: só as zonas DESENHADAS no mapa de teste podem escolhê-las.     */
+const ZONA_PERFIL_EXTRA = {
+  'Equatorial': { koppen:'Af', bg:['#1f6f45','#0b2e1c'], estacoes:{
+    primavera:{ tempMin:23, tempMax:31, umid:85, vento:8,  condPesos:{ chuva:35, tempestade:20, parcial:25, nublado:15, sol:5 } },
+    verao:    { tempMin:24, tempMax:32, umid:87, vento:8,  condPesos:{ chuva:35, tempestade:25, parcial:20, nublado:15, sol:5 } },
+    outono:   { tempMin:23, tempMax:31, umid:85, vento:8,  condPesos:{ chuva:35, tempestade:20, parcial:25, nublado:15, sol:5 } },
+    inverno:  { tempMin:22, tempMax:30, umid:83, vento:8,  condPesos:{ chuva:30, tempestade:15, parcial:30, nublado:15, sol:10 } } }},
+  'Monções': { koppen:'Am', bg:['#2f7a5b','#103326'], estacoes:{
+    primavera:{ tempMin:24, tempMax:33, umid:70, vento:12, condPesos:{ sol:35, parcial:30, chuva:20, tempestade:15 } },
+    verao:    { tempMin:25, tempMax:31, umid:90, vento:20, condPesos:{ chuva:40, tempestade:35, nublado:20, vento:5 } },
+    outono:   { tempMin:23, tempMax:31, umid:80, vento:14, condPesos:{ chuva:35, tempestade:15, parcial:30, nublado:20 } },
+    inverno:  { tempMin:19, tempMax:29, umid:60, vento:10, condPesos:{ sol:50, parcial:35, neblina:10, chuva:5 } } }},
+  'Savana': { koppen:'Aw', bg:['#8a8a2e','#3a3a10'], estacoes:{
+    primavera:{ tempMin:20, tempMax:34, umid:45, vento:14, condPesos:{ sol:45, parcial:30, vento:15, tempestade:10 } },
+    verao:    { tempMin:22, tempMax:32, umid:75, vento:12, condPesos:{ chuva:35, tempestade:25, parcial:25, sol:15 } },
+    outono:   { tempMin:19, tempMax:31, umid:55, vento:12, condPesos:{ parcial:35, sol:35, chuva:20, vento:10 } },
+    inverno:  { tempMin:15, tempMax:30, umid:35, vento:13, condPesos:{ sol:60, vento:25, parcial:15 } } }},
+  'Semiárida': { koppen:'BSh/BSk', bg:['#9c7b45','#43321a'], estacoes:{
+    primavera:{ tempMin:12, tempMax:27, umid:35, vento:18, condPesos:{ sol:45, vento:30, parcial:20, chuva:5 } },
+    verao:    { tempMin:19, tempMax:35, umid:28, vento:16, condPesos:{ sol:55, vento:25, tempestade:10, parcial:10 } },
+    outono:   { tempMin:10, tempMax:25, umid:35, vento:18, condPesos:{ sol:40, vento:35, parcial:20, chuva:5 } },
+    inverno:  { tempMin:0,  tempMax:14, umid:45, vento:20, condPesos:{ sol:35, vento:35, nublado:20, neve:10 } } }},
+  'Desértica fria': { koppen:'BWk', bg:['#8c7a63','#3a3126'], estacoes:{
+    primavera:{ tempMin:2,  tempMax:20, umid:22, vento:20, condPesos:{ sol:50, vento:35, parcial:15 } },
+    verao:    { tempMin:14, tempMax:33, umid:18, vento:18, condPesos:{ sol:60, vento:30, lua:10 } },
+    outono:   { tempMin:0,  tempMax:18, umid:25, vento:20, condPesos:{ sol:45, vento:40, parcial:15 } },
+    inverno:  { tempMin:-14,tempMax:2,  umid:35, vento:22, condPesos:{ sol:40, vento:35, neve:15, nublado:10 } } }},
+  'Mediterrânea': { koppen:'Csa/Csb', bg:['#b08a3c','#4a3812'], estacoes:{
+    primavera:{ tempMin:11, tempMax:22, umid:60, vento:14, condPesos:{ sol:45, parcial:30, chuva:15, vento:10 } },
+    verao:    { tempMin:19, tempMax:32, umid:42, vento:12, condPesos:{ sol:75, parcial:15, vento:10 } },
+    outono:   { tempMin:13, tempMax:24, umid:62, vento:14, condPesos:{ sol:35, parcial:30, chuva:25, tempestade:10 } },
+    inverno:  { tempMin:6,  tempMax:15, umid:75, vento:16, condPesos:{ chuva:40, nublado:30, parcial:20, sol:10 } } }},
+  'Subtropical úmida': { koppen:'Cfa/Cwa', bg:['#3f7d5c','#173326'], estacoes:{
+    primavera:{ tempMin:15, tempMax:25, umid:70, vento:12, condPesos:{ parcial:30, sol:30, chuva:30, tempestade:10 } },
+    verao:    { tempMin:22, tempMax:33, umid:78, vento:10, condPesos:{ tempestade:25, chuva:25, sol:30, parcial:20 } },
+    outono:   { tempMin:14, tempMax:24, umid:72, vento:12, condPesos:{ sol:35, parcial:30, chuva:25, neblina:10 } },
+    inverno:  { tempMin:4,  tempMax:15, umid:70, vento:14, condPesos:{ nublado:30, sol:30, chuva:25, neblina:15 } } }},
+  'Continental': { koppen:'Dfa/Dfb', bg:['#4b6a52','#1b2a20'], estacoes:{
+    primavera:{ tempMin:3,  tempMax:16, umid:62, vento:16, condPesos:{ parcial:30, chuva:30, sol:25, vento:15 } },
+    verao:    { tempMin:16, tempMax:28, umid:65, vento:12, condPesos:{ sol:35, parcial:25, tempestade:20, chuva:20 } },
+    outono:   { tempMin:2,  tempMax:13, umid:70, vento:16, condPesos:{ nublado:30, chuva:30, vento:20, sol:20 } },
+    inverno:  { tempMin:-16,tempMax:-4, umid:75, vento:18, condPesos:{ neve:45, nublado:25, vento:20, sol:10 } } }},
+  'Subártica (taiga)': { koppen:'Dfc', bg:['#35594a','#12231c'], estacoes:{
+    primavera:{ tempMin:-8, tempMax:5,  umid:65, vento:16, condPesos:{ neve:30, nublado:30, parcial:25, sol:15 } },
+    verao:    { tempMin:8,  tempMax:20, umid:68, vento:12, condPesos:{ parcial:30, chuva:30, sol:30, neblina:10 } },
+    outono:   { tempMin:-6, tempMax:4,  umid:75, vento:18, condPesos:{ nublado:30, neve:30, chuva:20, vento:20 } },
+    inverno:  { tempMin:-32,tempMax:-18,umid:70, vento:14, condPesos:{ neve:45, sol:25, nublado:20, vento:10 } } }},
+  'Tundra': { koppen:'ET', bg:['#6a8a8f','#26393c'], estacoes:{
+    primavera:{ tempMin:-15,tempMax:-3, umid:70, vento:26, condPesos:{ neve:35, vento:35, neblina:20, sol:10 } },
+    verao:    { tempMin:0,  tempMax:10, umid:75, vento:22, condPesos:{ neblina:30, nublado:25, chuva:20, vento:15, sol:10 } },
+    outono:   { tempMin:-12,tempMax:-2, umid:75, vento:28, condPesos:{ neve:35, vento:35, nublado:20, neblina:10 } },
+    inverno:  { tempMin:-32,tempMax:-20,umid:68, vento:30, condPesos:{ neve:40, vento:40, lua:20 } } }},
+  'Alta montanha': { koppen:'H', bg:['#7b7f8c','#2c2e36'], estacoes:{
+    primavera:{ tempMin:-6, tempMax:6,  umid:60, vento:30, condPesos:{ neve:25, vento:30, neblina:25, sol:20 } },
+    verao:    { tempMin:2,  tempMax:14, umid:55, vento:26, condPesos:{ sol:30, tempestade:20, neblina:25, vento:25 } },
+    outono:   { tempMin:-8, tempMax:4,  umid:62, vento:32, condPesos:{ neve:30, vento:35, neblina:25, sol:10 } },
+    inverno:  { tempMin:-20,tempMax:-8, umid:60, vento:38, condPesos:{ neve:45, vento:40, neblina:15 } } }},
+};
+const perfilZona = z => ZONA_PERFIL[z] || ZONA_PERFIL_EXTRA[z];
+
+/* ── SENSAÇÃO TÉRMICA (protótipo) ───────────────────────────────
+   Mesmas fórmulas dos serviços meteorológicos: no frio com vento, o índice de
+   resfriamento pelo vento (wind chill, NWS/Environment Canada); no calor, o
+   índice de calor (heat index, NOAA/Rothfusz); no meio, a própria temperatura. */
+function sensacaoTermica(temp, umid, ventoKmh){
+  const T = Number(temp), U = Number(umid), V = Number(ventoKmh) || 0;
+  if (!Number.isFinite(T)) return null;
+  if (T <= 10 && V > 4.8){
+    const v = Math.pow(V, 0.16);
+    return { valor: Math.round(13.12 + 0.6215 * T - 11.37 * v + 0.3965 * T * v), motivo: 'vento' };
+  }
+  if (T >= 27 && Number.isFinite(U) && U >= 40){
+    const F = T * 9 / 5 + 32, R = U;
+    let HI = -42.379 + 2.04901523 * F + 10.14333127 * R - 0.22475541 * F * R - 0.00683783 * F * F - 0.05481717 * R * R + 0.00122874 * F * F * R + 0.00085282 * F * R * R - 0.00000199 * F * F * R * R;
+    if (R > 85 && F >= 80 && F <= 87) HI += ((R - 85) / 10) * ((87 - F) / 5);
+    return { valor: Math.round((HI - 32) * 5 / 9), motivo: 'umidade' };
+  }
+  return { valor: Math.round(T), motivo: '' };
+}
+
 /* ── CONFIGURAÇÃO ────────────────────────────────────────────── */
 // Chame isso depois de carregar os dados do Supabase (locais, pontos
 // climáticos, overrides, config de gradiente, estação ativa). Os dois
@@ -193,7 +276,7 @@ function ajusteSuperficieMapa(local, zona){
 /* ── PERFIL DO LOCAL (zona × estação + ajustes) ─────────────── */
 function perfilDoLocal(local, estacao){
   const zona = zonaDoLocal(local);
-  const porZona = ZONA_PERFIL[zona] || ZONA_PERFIL['Temperada'];
+  const porZona = ZONA_PERFIL[zona] || ZONA_PERFIL_EXTRA[zona] || ZONA_PERFIL['Temperada'];
   const porEstacao = porZona.estacoes[estacao] || porZona.estacoes.primavera;
   const superficie = ajusteSuperficieMapa(local, zona);
   return {
@@ -265,17 +348,25 @@ function sortearCondicao(condPesos, seed){
 }
 
 /* ── EVENTOS FORÇADOS (weathercast_overrides) ───────────────── */
+// Protótipo do mapa de rotas: evento natural de UMA área desenhada (zona ou microclima),
+// passado em opts.eventosArea do climaNoPonto. Vale só se nenhum outro evento vale ali.
+function eventoDaArea(local, dataStr){
+  const l = local && local._eventosArea;
+  if (!l || !l.length) return null;
+  return l.find(o => o.ativo !== false && o.data_inicio <= dataStr && dataStr <= o.data_fim) || null;
+}
 function overrideParaLocalData(local, data){
-  if (!WEATHER_OVERRIDES.length) return null;
+  if (!WEATHER_OVERRIDES.length && !(local && local._eventosArea && local._eventosArea.length)) return null;
   const dataStr = fmtData(data);
   const zona = zonaDoLocal(local);
   const ativos = WEATHER_OVERRIDES.filter(o =>
     o.ativo !== false && o.data_inicio <= dataStr && dataStr <= o.data_fim
   );
-  if (!ativos.length) return null;
+  if (!ativos.length) return eventoDaArea(local, dataStr);
   return ativos.find(o => o.escopo === 'local' && o.escopo_valor === local.nome)
       || ativos.find(o => o.escopo === 'zona' && o.escopo_valor === zona)
       || ativos.find(o => o.escopo === 'global')
+      || eventoDaArea(local, dataStr)
       || null;
 }
 
@@ -286,7 +377,9 @@ function climaDoLocal(local, data, estacaoOverride){
     ? `${Number(local.pos_x).toFixed(2)},${Number(local.pos_y).toFixed(2)}`
     : local.nome;
   const seedBase = `${posKey}-${fmtData(data)}`;
-  const faixa = faixaBlendadaComVizinhos(local, estacao);
+  // _faixaFn: usado só pelo protótipo de zonas climáticas desenhadas (climaNoPonto);
+  // os locais normais continuam exatamente no cálculo de sempre.
+  const faixa = typeof local._faixaFn === 'function' ? local._faixaFn(estacao) : faixaBlendadaComVizinhos(local, estacao);
 
   const forcado = overrideParaLocalData(local, data);
   const iconEscolhido = (forcado && CONDICOES[forcado.condicao])
@@ -305,7 +398,7 @@ function climaDoLocal(local, data, estacaoOverride){
 
   const semEventoDeTemp = !(forcado && (forcado.temp_min != null || forcado.temp_max != null));
   let limite = null, travouLimite = false;
-  if (semEventoDeTemp){
+  if (semEventoDeTemp && !faixa._semTrava){
     limite = limiteDeLatitude(local, faixa.zona);
     if (limite){
       const antesDoLimite = temp;
@@ -342,6 +435,205 @@ function climaNaHora(local, data, hora){
   const noite = hora < 6 || hora >= 19;
   if (icon === 'sol' && noite) icon = 'lua';
   return { temp, chuva, icon, _base: base, _oscil: oscil };
+}
+
+
+/* ── ZONAS CLIMÁTICAS DESENHADAS (PROTÓTIPO — só o /mapa-teste usa) ──
+   Em vez de depender do bioma de cada pin e da média com os pins vizinhos,
+   o mapa ganha POLÍGONOS de zona climática (ex.: o contorno do deserto). O
+   clima de QUALQUER ponto sai da zona onde ele está; perto da borda de outra
+   zona, numa FAIXA DE TRANSIÇÃO (em km), os perfis se misturam pela distância:
+   na borda exata é meio a meio, e a influência some no fim da faixa. Misturam
+   temperatura, umidade, vento E as chances de cada condição (o deserto perto
+   da floresta tropical ganha chance de chuva; perto da zona fria, de neve).
+   Pins norte/sul, trava de latitude e eventos forçados continuam valendo.
+   Nada aqui muda climaDoLocal para os locais normais. */
+function distSegmento(p, a, b){
+  const dx = b[0]-a[0], dy = b[1]-a[1], l2 = dx*dx + dy*dy;
+  const u = l2 ? Math.max(0, Math.min(1, ((p[0]-a[0])*dx + (p[1]-a[1])*dy) / l2)) : 0;
+  return Math.hypot(p[0] - (a[0] + dx*u), p[1] - (a[1] + dy*u));
+}
+function dentroPoligono(p, poly){
+  let d = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+    const a = poly[i], b = poly[j];
+    if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0]-a[0]) * (p[1]-a[1]) / (b[1]-a[1]) + a[0]) d = !d;
+  }
+  return d;
+}
+// zonas: [{ id, zona, nome?, ajustes?, pts:[[x%,y%],...] }] · escala: { W, H, kmPorPx } (tamanho da imagem)
+//   ajustes (opcional): { primavera:{ tempMin, tempMax, umid }, verao:{...}, ... } — valores finais
+//   da zona naquela estação (o que ficar vazio segue o tipo + pins norte/sul).
+// Devolve a mistura no ponto: [{ id, zona, nome, ajustes, peso }] (pesos somam 1), ou [] se não há zona
+// perto. .sobrepostas = outras zonas que também cobrem o ponto (vale a desenhada por último).
+function misturaDeZonas(ponto, zonas, escala, faixaKm){
+  const { W = 1400, H = 674, kmPorPx = 0.25 } = escala || {};
+  const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
+  const B = Math.max(1, Number(faixaKm) || 30);
+  const polys = (zonas || []).filter(z => z && perfilZona(z.zona) && (z.pts || []).length >= 3)
+    .map(z => ({ id: z.id, zona: z.zona, nome: z.nome || '', ajustes: z.ajustes || null, km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
+  // dentro de mais de uma (sobreposição): vale a desenhada por último
+  let casa = -1;
+  const dentro = [];
+  polys.forEach((z, i) => { if (dentroPoligono(P, z.km)) { casa = i; dentro.push(z); } });
+  const pesos = [];
+  polys.forEach((z, i) => {
+    let w;
+    if (i === casa) w = 1;
+    else {
+      // fora dela: distância até a borda dela · coberta por uma zona desenhada depois (ex.: um
+      // oásis dentro do deserto): distância até a borda da zona de cima
+      const borda = dentro.includes(z) ? polys[casa].km : z.km;
+      let d = Infinity;
+      for (let k = 0; k < borda.length; k++) d = Math.min(d, distSegmento(P, borda[k], borda[(k + 1) % borda.length]));
+      if (d >= B) return;
+      const s = 1 - d / B; w = s * s * (3 - 2 * s); // suave na saída da faixa
+    }
+    pesos.push({ id: z.id, zona: z.zona, nome: z.nome, ajustes: z.ajustes, w });
+  });
+  const tot = pesos.reduce((a, b) => a + b.w, 0);
+  if (!tot) return [];
+  const out = pesos.map(({ w, ...z }) => Object.assign(z, { peso: w / tot })).sort((a, b) => b.peso - a.peso);
+  out.sobrepostas = dentro.slice(0, -1).map(z => z.nome || z.zona);
+  return out;
+}
+function faixaPorMistura(ponto, mistura, estacao){
+  let tMin = 0, tMax = 0, umid = 0, vento = 0, grad = 0;
+  const cond = {};
+  let sup = null;
+  mistura.forEach(({ zona, peso, ajustes }) => {
+    const p = perfilDoLocal({ pos_x: ponto.x, pos_y: ponto.y, zona_climatica: zona }, estacao);
+    const aj = ajustes && ajustes[estacao];
+    const ok = v => v !== '' && v != null && Number.isFinite(Number(v));
+    if (aj && ok(aj.tempMin)) p.tempMin = Number(aj.tempMin);
+    if (aj && ok(aj.tempMax)) p.tempMax = Number(aj.tempMax);
+    if (aj && ok(aj.umid)) p.umid = Number(aj.umid);
+    tMin += p.tempMin * peso; tMax += p.tempMax * peso; umid += p.umid * peso; vento += p.vento * peso; grad += p.gradiente * peso;
+    if (!sup) sup = p._superficie;
+    const tot = Object.values(p.condPesos).reduce((a, b) => a + b, 0) || 1;
+    Object.keys(p.condPesos).forEach(k => { cond[k] = (cond[k] || 0) + p.condPesos[k] / tot * 100 * peso; });
+  });
+  Object.keys(cond).forEach(k => { cond[k] = Math.round(cond[k] * 10) / 10; if (!cond[k]) delete cond[k]; });
+  // zona dominante com temperatura própria nesta estação: a trava de latitude não corta
+  const ajDom = mistura[0].ajustes && mistura[0].ajustes[estacao];
+  const semTrava = !!(ajDom && ['tempMin', 'tempMax'].some(k => ajDom[k] !== '' && ajDom[k] != null));
+  const dom = mistura[0].zona, base = perfilZona(dom).estacoes[estacao] || perfilZona(dom).estacoes.primavera;
+  return {
+    zona: dom, bg: perfilZona(dom).bg, condPesos: cond, gradiente: grad,
+    tempMin: tMin, tempMax: tMax, umid, vento,
+    _base: { tempMin: base.tempMin, tempMax: base.tempMax }, _superficie: sup, _vizinhos: [], _mistura: mistura, _semTrava: semTrava
+  };
+}
+/* ── MICROCLIMAS, ALTITUDE E CAMADA (protótipo) ─────────────────
+   MICROCLIMA: área pintada por cima das zonas que não troca o clima, só o
+   MODIFICA (ajustes relativos): o mesmo "Pântano" serve dentro de uma zona
+   Tropical ou Temperada. Entra suave a partir da borda (faixa de entrada em km).
+   ALTITUDE: −6,5 °C a cada 1.000 m (gradiente real), mais vento, e chuva vira
+   neve quando a máxima fica perto de zero. Vem do microclima "Montanha"
+   (máxima no miolo, diminuindo até a borda) ou da altitude do próprio local.
+   CAMADA: um ponto SUBTERRÂNEO usa o clima de caverna, seja qual for a zona
+   em cima (a caverna sob o pico não divide o clima do pico).               */
+const MICROCLIMAS = {
+  pantano:       { label:'Pântano',                   dTemp: 0,   dUmid: 20, amp: 0.8,  cond:{ neblina:15, chuva:10, nublado:5, sol:-15, vento:-5 } },
+  floresta_fria: { label:'Floresta fria / coníferas', dTemp:-3,   dUmid: 8,  amp: 0.9,  cond:{ neblina:10, nublado:5, sol:-10 } },
+  floresta:      { label:'Floresta densa',            dTemp:-1.5, dUmid: 10, amp: 0.85, cond:{ neblina:5, chuva:5, sol:-10 } },
+  lago:          { label:'Lago / margem',             dTemp: 0,   dUmid: 12, amp: 0.85, cond:{ neblina:10, sol:-5 } },
+  cidade:        { label:'Cidade',                    dTemp: 1.5, dUmid:-3,  amp: 1,    cond:{} },
+  montanha:      { label:'Montanha (altitude)',       dTemp: 0,   dUmid: 0,  amp: 1,    cond:{ vento:10, neblina:5 }, altitude: 1500 },
+  // extras (efeitos descritos pela climatologia de microclimas)
+  litoral:       { label:'Litoral / brisa marítima',  dTemp: 0,   dUmid: 8,  amp: 0.7,  cond:{ vento:10, neblina:5 } },
+  manguezal:     { label:'Manguezal',                 dTemp: 0.5, dUmid: 18, amp: 0.8,  cond:{ neblina:10, chuva:5, sol:-10 } },
+  oasis:         { label:'Oásis',                     dTemp:-3,   dUmid: 25, amp: 0.8,  cond:{ sol:-5, vento:-10 } },
+  geotermal:     { label:'Fontes termais / geotermal', dTemp: 6,  dUmid: 15, amp: 0.7,  cond:{ neblina:20, neve:-20 } },
+  vale:          { label:'Vale / baixada (inversão térmica)', dTemp:-1, dUmid: 8, amp: 1.2, cond:{ neblina:20, vento:-10 } },
+  canion:        { label:'Cânion / garganta',         dTemp: 2,   dUmid:-8,  amp: 1.15, cond:{ vento:15, sol:5 } },
+  geleira:       { label:'Geleira',                   dTemp:-6,   dUmid:-5,  amp: 0.8,  cond:{ vento:15, neve:15, neblina:5 } },
+  campo:         { label:'Campo aberto / pradaria',   dTemp: 0.5, dUmid:-5,  amp: 1.1,  cond:{ vento:15, sol:5 } },
+  recife:        { label:'Recife / mar raso',         dTemp: 1,   dUmid: 6,  amp: 0.6,  cond:{ sol:5 } },
+  neblina_costa: { label:'Costa de neblina (deserto costeiro)', dTemp:-4, dUmid: 20, amp: 0.7, cond:{ neblina:30, sol:-15 } },
+  tundra:        { label:'Tundra',                    dTemp:-4,   dUmid:-8,  amp: 1.1,  cond:{ vento:15, neve:10, sol:-5 } },
+};
+const GRADIENTE_ALTITUDE = 6.5 / 1000; // °C por metro
+// micro: [{ tipo, alt?, pts }] · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)
+function microNoPonto(ponto, micro, escala, entradaKm){
+  const { W = 1400, H = 674, kmPorPx = 0.25 } = escala || {};
+  const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
+  const F = Math.max(0.1, Number(entradaKm) || 8);
+  const out = [];
+  (micro || []).forEach(m => {
+    if (!m || !MICROCLIMAS[m.tipo] || (m.pts || []).length < 3) return;
+    const km = m.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]);
+    if (!dentroPoligono(P, km)) return;
+    let d = Infinity;
+    for (let k = 0; k < km.length; k++) d = Math.min(d, distSegmento(P, km[k], km[(k + 1) % km.length]));
+    const u = Math.min(1, d / F), w = u * u * (3 - 2 * u);
+    if (w > 0.001) out.push({ id: m.id, tipo: m.tipo, nome: m.nome || '', alt: m.alt, peso: w });
+  });
+  return out;
+}
+// Aplica microclimas e altitude sobre uma faixa já calculada (não altera a original).
+function aplicarMicro(faixa, micros, altitudeLocal){
+  const f = Object.assign({}, faixa, { condPesos: Object.assign({}, faixa.condPesos) });
+  let dT = 0, dU = 0, amp = 1, alt = 0;
+  (micros || []).forEach(m => {
+    const def = MICROCLIMAS[m.tipo], w = m.peso;
+    dT += def.dTemp * w; dU += def.dUmid * w; amp *= 1 - (1 - def.amp) * w;
+    Object.keys(def.cond).forEach(k => { f.condPesos[k] = (f.condPesos[k] || 0) + def.cond[k] * w; });
+    if (m.tipo === 'montanha') alt = Math.max(alt, (Number(m.alt) || def.altitude) * w);
+  });
+  if (altitudeLocal != null && altitudeLocal !== '' && Number.isFinite(Number(altitudeLocal))) alt = Number(altitudeLocal); // a do local manda
+  const dAlt = -alt * GRADIENTE_ALTITUDE;
+  const meio = (f.tempMin + f.tempMax) / 2 + dT + dAlt, meia = (f.tempMax - f.tempMin) / 2 * amp;
+  f.tempMin = meio - meia; f.tempMax = meio + meia;
+  f.umid = Math.max(5, Math.min(98, f.umid + dU));
+  if (alt > 0) { f.vento = f.vento + alt / 150; f.condPesos.vento = (f.condPesos.vento || 0) + Math.min(20, alt / 150); }
+  // com frio de altitude/microclima, a precipitação vira neve (e o contrário no calor)
+  const c = f.condPesos;
+  if (f.tempMax <= 3) { c.neve = (c.neve || 0) + (c.chuva || 0) + (c.tempestade || 0) * 0.5; c.tempestade = (c.tempestade || 0) * 0.5; c.chuva = 0; }
+  else if (f.tempMin > 2 && c.neve) { c.chuva = (c.chuva || 0) + c.neve; c.neve = 0; }
+  Object.keys(c).forEach(k => { c[k] = Math.max(0, Math.round(c[k] * 10) / 10); if (!c[k]) delete c[k]; });
+  f._micro = { micros: micros || [], altitude: alt, dAlt, dTemp: dT, dUmid: dU };
+  return f;
+}
+// Clima de um ponto qualquer do mapa (x,y em %).
+// opts: { zonas, escala, faixaKm, estacao, micro, microEntradaKm, altitude, camada:'superficie'|'subterraneo', eventosArea,
+//         trava:'zona'|'fora'|'nunca', nomeLocal }
+// nomeLocal (opcional): nome do local onde o ponto fica, para valerem os eventos forçados de escopo 'local'.
+// Sem zona por perto (e na superfície) → null.
+function climaNoPonto(ponto, data, opts){
+  opts = opts || {};
+  if (opts.camada === 'subterraneo'){
+    const mistura = [{ zona: 'Subterrânea', nome: 'Subterrâneo', peso: 1 }];
+    const local = { nome: 'ponto-sub', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: 'Subterrânea', _faixaFn: est => faixaPorMistura(ponto, mistura, est) };
+    const dia = climaDoLocal(local, data, opts.estacao);
+    return Object.assign(dia, { mistura, faixa: dia._debug.faixa, micro: [], subterraneo: true, _local: local });
+  }
+  const mistura = misturaDeZonas(ponto, opts.zonas, opts.escala, opts.faixaKm);
+  if (!mistura.length) return null;
+  const micro = microNoPonto(ponto, opts.micro, opts.escala, opts.microEntradaKm);
+  const comMicro = micro.length || (opts.altitude != null && opts.altitude !== '');
+  const local = {
+    nome: opts.nomeLocal || 'ponto', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: mistura[0].zona, _eventosArea: opts.eventosArea || null,
+    _faixaFn: est => {
+      let f = faixaPorMistura(ponto, mistura, est);
+      if (comMicro) f = aplicarMicro(f, micro, opts.altitude);
+      // trava de latitude com zonas: 'zona' (padrão) = só a faixa própria da zona a dispensa;
+      // 'fora' / 'nunca' = dentro de zona desenhada ela não vale
+      if (opts.trava === 'fora' || opts.trava === 'nunca') f = Object.assign({}, f, { _semTrava: true });
+      return f;
+    }
+  };
+  const dia = climaDoLocal(local, data, opts.estacao);
+  return Object.assign(dia, { mistura, micro, faixa: dia._debug.faixa, _local: local });
+}
+// Faixa (sem sorteio) de um ponto numa estação — usada pela camada de temperatura.
+function faixaNoPonto(ponto, estacao, opts){
+  opts = opts || {};
+  const mistura = misturaDeZonas(ponto, opts.zonas, opts.escala, opts.faixaKm);
+  if (!mistura.length) return null;
+  const f = faixaPorMistura(ponto, mistura, estacao);
+  const micro = microNoPonto(ponto, opts.micro, opts.escala, opts.microEntradaKm);
+  return micro.length ? aplicarMicro(f, micro, null) : f;
 }
 
 /* ── EXPLICAÇÃO (pro ADM — aba "por que essa temperatura") ──── */
@@ -416,6 +708,8 @@ global.WeathercastCalc = {
     if (['chuva','tempestade','neve'].includes(condicaoIcon)) return 45 + (h % 45);
     return Math.max(4, h % 35);
   },
+  ZONA_PERFIL_EXTRA, perfilZona, sensacaoTermica,
+  misturaDeZonas, faixaPorMistura, climaNoPonto, faixaNoPonto, microNoPonto, aplicarMicro, MICROCLIMAS,
   BIOMA_TO_ZONA, CONDICOES, ZONA_PERFIL, LIMITE_LATITUDE, RAIO_INFLUENCIA_VIZINHOS,
   get LOCAIS(){ return LOCAIS; }
 };
