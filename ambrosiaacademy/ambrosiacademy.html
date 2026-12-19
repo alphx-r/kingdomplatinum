@@ -1268,6 +1268,11 @@ dialog#gal-zoom .gz-cap h3:empty,dialog#gal-zoom .gz-cap p:empty{display:none}
               <canvas id="pt-cv-card" width="1012" height="638" role="img" aria-label="Carteirinha de estudante"></canvas>
               <div class="pt-doc-a"><button type="button" class="btn sm" id="pt-bx-card">Baixar carteirinha (PNG)</button></div>
             </article>
+            <article class="pt-doc" data-k="decl" hidden>
+              <div><h4>Declaração de matrícula</h4><p>Declara a inscrição do seu personagem na Ambrosia Academy, em folha A4, com a assinatura da secretaria e do diretor.</p></div>
+              <canvas id="pt-cv-decl" width="1240" height="1754" role="img" aria-label="Declaração de matrícula"></canvas>
+              <div class="pt-doc-a"><button type="button" class="btn sm" id="pt-bx-decl-pdf">Baixar declaração (PDF A4)</button><button type="button" class="btn sm out" id="pt-bx-decl-png">Baixar declaração (PNG)</button></div>
+            </article>
             <article class="pt-doc" data-k="desl" hidden>
               <div><h4>Documento de desligamento</h4><p>Comprova o encerramento da sua matrícula. Fica disponível durante o acesso reduzido.</p></div>
               <div class="pt-doc-a"><button type="button" class="btn sm" id="pt-bx-desl2">Baixar desligamento (PNG)</button></div>
@@ -1738,7 +1743,93 @@ window.AMB_DOC=(function(){
     g.globalAlpha=.9;g.globalCompositeOperation='multiply';g.drawImage(o,-sw/2,-sh/2);
     g.restore();
   }
-  return {selo:carimboRecep,matricula:matricula,carteirinha:carteirinha,desligamento:desligamento,pokes:pokes,dataJogo:dataJogo,A_RECEBER:A_RECEBER,aoCarregar:function(f){ouv.push(f);}};
+
+  /* ---- declaração de matrícula (A4 retrato, 1240 x 1754 = 150 dpi): só para matrícula aprovada, com assinatura da secretaria e do diretor ---- */
+  function justificar(g,t,x,y,max,lh,tam,fonte,cor){   /* parágrafo justificado; devolve o nº de linhas */
+    g.fillStyle=cor||'#14213d';g.font=fonte.replace('#',tam);g.textAlign='left';
+    var ps=String(t).split(/\s+/).filter(Boolean),linhas=[],lin=[],i;
+    for(i=0;i<ps.length;i++){
+      var tent=lin.concat(ps[i]).join(' ');
+      if(g.measureText(tent).width>max&&lin.length){linhas.push(lin);lin=[ps[i]];}else lin.push(ps[i]);
+    }
+    if(lin.length)linhas.push(lin);
+    linhas.forEach(function(l,k){
+      var yy=y+k*lh;
+      if(k===linhas.length-1||l.length<2){g.fillText(l.join(' '),x,yy);return;}
+      var larg=l.reduce(function(a,w){return a+g.measureText(w).width;},0),gap=(max-larg)/(l.length-1),xx=x;
+      l.forEach(function(w){g.fillText(w,xx,yy);xx+=g.measureText(w).width+gap;});
+    });
+    return linhas.length;
+  }
+  function declaracao(g,d){
+    var W=1240,H=1754,M=110,CW=W-2*M;
+    g.textAlign='left';g.textBaseline='alphabetic';
+    g.fillStyle='#fffaf0';g.fillRect(0,0,W,H);
+    g.strokeStyle='#a8802a';g.lineWidth=6;g.strokeRect(28,28,W-56,H-56);g.lineWidth=1.5;g.strokeRect(46,46,W-92,H-92);
+    /* cabeçalho */
+    g.fillStyle='#14213d';g.fillRect(64,64,W-128,190);
+    if(ok(logo))g.drawImage(logo,100,78,128,148.5);
+    g.textAlign='center';
+    texto(g,'AMBROSIA ACADEMY',W/2+20,160,760,56,CAP,'#f5f0e3');
+    texto(g,'Koen City · Nendo Region',W/2+20,212,760,30,ITAL,'#e3c778');
+    /* título */
+    texto(g,'DECLARAÇÃO DE MATRÍCULA',W/2,350,CW,54,CAP,'#27396a');
+    g.strokeStyle='#a8802a';g.lineWidth=2;g.beginPath();g.moveTo(W/2-150,372);g.lineTo(W/2+150,372);g.stroke();
+    var prot='DM-'+String(hash((d.slug||d.nome)+'|'+(d.desde||''))%900000+100000);
+    texto(g,'Declaração nº '+prot,W/2,414,CW,24,ITAL,'#a8802a');
+    /* texto de abertura */
+    var temp=d.mod==='Matrícula Temporária',cur=String(d.curso||'').trim(),todos=!cur||/^todos$/i.test(cur);
+    var nome=d.nome||'o(a) personagem';
+    var t1='A Ambrosia Academy, instituição de formação Pokémon de Koen City, na região de Nendo, declara para os devidos fins que '+nome+
+      (d.classe?', da classe '+d.classe:'')+(d.player?', sob responsabilidade do player '+d.player:'')+
+      ', encontra-se regularmente inscrito(a) em seu corpo discente, com matrícula na modalidade '+(d.mod||'—')+
+      (todos?', com acesso às aulas de todos os departamentos':', no departamento ou curso de '+cur)+
+      (temp&&d.duracao?', por uma estadia de '+d.duracao:'')+', conforme os dados registrados abaixo.';
+    var n=justificar(g,t1,M,486,CW,48,31,SERIF,'#14213d');
+    /* painel de dados: foto à esquerda, campos à direita */
+    var y0=486+n*48+26,fx=M,fy=y0,fw=290,fh=387;
+    g.fillStyle='#ece3cc';g.fillRect(fx,fy,fw,fh);
+    if(ok(d.foto))cobrir(g,d.foto,fx,fy,fw,fh,d.fotoPos);
+    else{g.textAlign='center';texto(g,'Sem foto',fx+fw/2,fy+fh/2,fw-30,28,SERIF,'#5b6272');}
+    g.strokeStyle='#a8802a';g.lineWidth=4;g.strokeRect(fx,fy,fw,fh);
+    g.textAlign='left';
+    var cx=M+fw+40,cw=CW-fw-40,lg=(cw-30)/2;
+    function campo(rotulo,valor,px,py,larg){
+      texto(g,rotulo,px,py,larg,21,SERIF,'#5b6272');
+      texto(g,valor||'—',px,py+38,larg,30,SERIF);
+      g.strokeStyle='#d9ccab';g.lineWidth=1.5;g.beginPath();g.moveTo(px,py+52);g.lineTo(px+larg,py+52);g.stroke();
+    }
+    texto(g,'Nome do personagem',cx,y0+14,cw,21,SERIF,'#5b6272');
+    texto(g,d.nome||'—',cx,y0+60,cw,40,CAP,'#27396a');
+    campo('Player',d.player,cx,y0+96,lg);
+    campo('Classe',d.classe,cx+lg+30,y0+96,lg);
+    campo('Modalidade',d.mod,cx,y0+176,lg);
+    campo('Formato de aula',d.fmt,cx+lg+30,y0+176,lg);
+    campo('Departamento ou curso',todos?'Todos':cur,cx,y0+256,cw);
+    campo('Pokémon inicial',d.inicial,cx,y0+336,lg);
+    campo(temp?'Duração da estadia':'Matriculado desde',temp?d.duracao:(d.desde?dataJogo(d.desde):'—'),cx+lg+30,y0+336,lg);
+    /* situação e encerramento */
+    var y1=y0+fh+52;
+    g.textAlign='left';
+    texto(g,d.situacao||'Situação: matrícula ativa, aprovada pela secretaria',M,y1,CW,26,ITAL,d.situacaoCor||'#2e6b3a');
+    var t2='Esta declaração comprova a inscrição do(a) personagem acima na Ambrosia Academy e permanece válida enquanto a matrícula estiver ativa. Por ser expressão da verdade, vai assinada pela secretaria e pela direção da instituição.';
+    justificar(g,t2,M,y1+54,CW,48,31,SERIF,'#14213d');
+    g.textAlign='right';texto(g,'Koen City, Nendo, '+dataJogo(),W-M,1440,CW,28,ITAL,'#5b6272');
+    /* assinaturas: secretária e diretor */
+    var ly=1572,hw=190;
+    [[assin,M+CW*.25,260,'Secretária'],[assinDir,M+CW*.75,280,'Diretor']].forEach(function(a){
+      var im=a[0],c0=a[1],lgn=a[2];
+      if(ok(im)){var hh=im.naturalHeight*lgn/im.naturalWidth;if(hh>96){lgn=lgn*96/hh;hh=96;}g.drawImage(im,c0-lgn/2,ly-6-hh,lgn,hh);}
+      g.strokeStyle='#14213d';g.lineWidth=1.5;g.beginPath();g.moveTo(c0-hw,ly);g.lineTo(c0+hw,ly);g.stroke();
+      g.textAlign='center';texto(g,a[3],c0,ly+32,hw*2,26,SERIF,'#14213d');
+      texto(g,'Ambrosia Academy',c0,ly+60,hw*2,22,ITAL,'#5b6272');
+    });
+    /* rodapé */
+    g.strokeStyle='#e3c778';g.lineWidth=2;g.beginPath();g.moveTo(M,1650);g.lineTo(W-M,1650);g.stroke();
+    g.textAlign='center';texto(g,'“Doce é o saber que se colhe com paciência.”',W/2,1690,CW,26,ITAL,'#a8802a');
+    g.textAlign='left';
+  }
+  return {selo:carimboRecep,matricula:matricula,declaracao:declaracao,carteirinha:carteirinha,desligamento:desligamento,pokes:pokes,dataJogo:dataJogo,A_RECEBER:A_RECEBER,aoCarregar:function(f){ouv.push(f);}};
 })();
 </script>
 <script>
@@ -1975,12 +2066,12 @@ window.AMB_DOC=(function(){
   });
 
   /* PDF de uma página (paisagem), com o documento como imagem JPEG */
-  function pdfDe(canvas){
+  function pdfDe(canvas,pw0){
     var W=canvas.width,H=canvas.height,t=document.createElement('canvas');t.width=W;t.height=H;
     var g=t.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);g.drawImage(canvas,0,0);
     var b64=t.toDataURL('image/jpeg',.95).split(',')[1],bin=atob(b64),img=new Uint8Array(bin.length),i;
     for(i=0;i<bin.length;i++)img[i]=bin.charCodeAt(i);
-    var pw=842,ph=Math.round(842*H/W),enc=new TextEncoder(),partes=[],pos=0,off=[];
+    var pw=pw0||842,ph=Math.round(pw*H/W),enc=new TextEncoder(),partes=[],pos=0,off=[];
     function txt(x){var u=enc.encode(x);partes.push(u);pos+=u.length;}
     function bytes(u){partes.push(u);pos+=u.length;}
     txt('%PDF-1.4\n');
@@ -2472,6 +2563,8 @@ window.AMB_DOC=(function(){
     $('pt-add-curso').addEventListener('click',adicionarCurso);
     $('pt-bx-mat').addEventListener('click',function(){baixarDoc($('pt-cv-mat'),'matricula');});
     $('pt-bx-card').addEventListener('click',function(){baixarDoc($('pt-cv-card'),'carteirinha');});
+    $('pt-bx-decl-pdf').addEventListener('click',function(){baixarDecl(true);});
+    $('pt-bx-decl-png').addEventListener('click',function(){baixarDecl(false);});
     $('pt-bx-desl').addEventListener('click',confirmarDesl);
     $('pt-bx-desl2').addEventListener('click',function(){
       var b=this,c=cur,m=c&&matDe(c.slug),t=c?dtDesl(c.slug):0,msg=$('pt-doc-msg');if(!c)return;
@@ -2511,6 +2604,7 @@ window.AMB_DOC=(function(){
     if(!docD||!window.AMB_DOC||!$('pt-cv-mat'))return;
     AMB_DOC.matricula($('pt-cv-mat').getContext('2d'),docD);
     AMB_DOC.carteirinha($('pt-cv-card').getContext('2d'),docD);
+    if($('pt-cv-decl')){AMB_DOC.declaracao($('pt-cv-decl').getContext('2d'),docD);$('pt-cv-decl').setAttribute('aria-label','Declaração de matrícula de '+docD.nome);}
     $('pt-cv-mat').setAttribute('aria-label','Documento de matrícula de '+docD.nome);
     $('pt-cv-card').setAttribute('aria-label','Carteirinha de estudante de '+docD.nome);
   }
@@ -2526,11 +2620,13 @@ window.AMB_DOC=(function(){
     if(!cur||!window.AMB_DOC)return;
     Array.prototype.forEach.call(document.querySelectorAll('#pt-v-docs .pt-doc'),function(a){a.hidden=(a.getAttribute('data-k')==='desl')!==red;});
     if(red){$('pt-doc-msg').textContent='';return;}
-    var n=++docPed,slug=cur.slug,mat=matDe(slug),esc=escopo(mat);
+    var n=++docPed,slug=cur.slug,mat=matDe(slug),esc=escopo(mat),aprovada=!!(mat&&mat.status==='aprovada');
+    /* matrícula aprovada: documento de matrícula assinado e Declaração de Matrícula liberada */
+    Array.prototype.forEach.call(document.querySelectorAll('#pt-v-docs .pt-doc[data-k="decl"]'),function(a){a.hidden=!aprovada;});
     $('pt-doc-msg').textContent='';
     docD={slug:slug,nome:cur.nome,player:(mat&&mat.player)||cur._player||(A&&A.logado)||'',classe:cur.classe||'',
       mod:(mat&&mat.mod)||'',fmt:(mat&&mat.fmt)||'',curso:esc.curso,inicial:(mat&&mat.inicial)||'',duracao:(mat&&mat.duracao)||'',
-      cursos:[esc.curso],foto:null,fotoPos:null,
+      cursos:[esc.curso],foto:null,fotoPos:null,desde:(mat&&(mat.desde||mat.criado))||'',assinado:aprovada,
       situacao:'Situação: matrícula aprovada pela secretaria',situacaoCor:'#2e6b3a',recepcao:recepDe(mat)};
     pintarDocs();
     if(document.fonts)Promise.all([document.fonts.load('700 20px Cinzel'),document.fonts.load("20px 'EB Garamond'")]).then(function(){if(n===docPed)pintarDocs();},function(){});
@@ -2546,6 +2642,23 @@ window.AMB_DOC=(function(){
         }
         fotoDoc((j&&j.foto)||cur.foto,n);
       });
+  }
+  function baixarDecl(pdf){
+    var msg=$('pt-doc-msg'),cv=$('pt-cv-decl');
+    if(!docD||!cv)return;
+    var base='declaracao-matricula-'+(nrm(docD.slug||docD.nome).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'ambrosia');
+    function salvar(b,ext){
+      var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=base+'.'+ext;
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(function(){URL.revokeObjectURL(a.href);},1000);
+      msg.textContent='Declaração de matrícula baixada.';
+    }
+    try{
+      if(pdf){
+        if(!window.AMB_PDF){msg.textContent='PDF indisponível agora. Baixe o PNG.';return;}
+        salvar(window.AMB_PDF(cv,595),'pdf');   /* 595 pt de largura = A4 retrato */
+      }else cv.toBlob(function(b){if(!b){msg.textContent='Não foi possível gerar o arquivo agora.';return;}salvar(b,'png');});
+    }catch(_){msg.textContent='Não foi possível gerar o arquivo agora. Tente o PNG.';}
   }
   function baixarDoc(cv,pref){
     var msg=$('pt-doc-msg');
