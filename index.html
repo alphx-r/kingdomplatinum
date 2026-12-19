@@ -4,6 +4,8 @@
 <meta charset="UTF-8"/>
 <!-- KP-LANDING:BEGIN tela inicial (boas-vindas + login) para quem não está logado — edite em /landing.js -->
 <script src="/landing.js"></script>
+<script src="/lib/encontros_calc.js"></script>
+<script src="/weathercast/weathercast_calc.js"></script>
 <!-- KP-LANDING:END -->
 <!-- KP-NAV-CSS:BEGIN (gerado por build_nav.py — não edite à mão) --><style id="kp-nav-base">:root{--sidenav-w:64px;--sidenav-w-open:220px}
 body{padding-left:var(--sidenav-w);transition:padding-left .25s ease}
@@ -237,6 +239,12 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:non
 .roller-header p{font-size:14px;color:var(--muted)}
 .roller-controls{display:grid;grid-template-columns:0.96fr 1.5fr 0.7fr 1.5fr;gap:14px;margin-bottom:18px}
 .ctrl-group{display:flex;flex-direction:column;gap:6px}
+.enc-momento{display:grid;grid-template-columns:1fr 1.3fr 1fr 1fr;gap:14px;margin-bottom:8px}
+.enc-momento .enc-evs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:40px}
+.enc-momento .enc-evs label{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--text);text-transform:none;letter-spacing:0;background:var(--surface);border:1.5px solid var(--border);border-radius:16px;padding:4px 10px;cursor:pointer}
+.enc-momento .enc-evs label.auto{border-color:var(--brand-mid)}
+.enc-info{font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.5}
+@media(max-width:700px){.enc-momento{grid-template-columns:1fr 1fr}}
 .ctrl-group label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
 .ctrl-group select,.ctrl-group input{padding:9px 12px;border-radius:var(--r);border:1.5px solid var(--border);background:var(--surface);font-family:var(--font-body);font-size:14px;color:var(--text);transition:border .2s;width:100%}
 .ctrl-group select:focus,.ctrl-group input:focus{outline:none;border-color:var(--brand-mid)}
@@ -5287,7 +5295,7 @@ window.calcSituSoma = function(){
   <div id="roller-modo-encontro">
   <div id="niveis-box" class="niv-box" style="display:none"></div>
   <div class="roller-controls">
-    <div class="ctrl-group"><label>Local</label><select id="bioma" onchange="atualizarHoneyStatus()"></select></div>
+    <div class="ctrl-group"><label>Local</label><select id="bioma" onchange="atualizarHoneyStatus();encAtualizarInfo()"></select></div>
     <div class="ctrl-group">
       <label>Personagem</label>
       <select id="personagem" required onchange="if(this.value.trim())localStorage.setItem('ultimo_personagem',this.value.trim());atualizarHoneyStatus()">
@@ -5303,6 +5311,16 @@ window.calcSituSoma = function(){
       <input type="text" id="motivo-extras" placeholder="Habilidade, Item ou Skill"/>
     </div>
   </div>
+
+  <!-- Momento do encontro: a raridade de cada Pokémon no local muda com período, clima, camada/área e eventos (lib/encontros_calc.js) -->
+  <div class="enc-momento" id="enc-momento">
+    <div class="ctrl-group"><label title="Quando o encontro acontece na sua narração">Período</label><select id="enc-periodo" onchange="encAtualizarInfo()"></select></div>
+    <div class="ctrl-group"><label>Clima</label><select id="enc-clima" onchange="encAtualizarInfo()"><option value="auto">Automático (Weather Cast)</option></select></div>
+    <div class="ctrl-group" id="enc-camada-wrap" style="display:none"><label>Camada</label><select id="enc-camada" onchange="encAtualizarInfo()"></select></div>
+    <div class="ctrl-group" id="enc-area-wrap" style="display:none"><label>Área do local</label><select id="enc-area" onchange="encAtualizarInfo()"></select></div>
+    <div class="ctrl-group"><label>Eventos</label><div class="enc-evs" id="enc-eventos"></div></div>
+  </div>
+  <div class="enc-info" id="enc-info"></div>
 
   <div class="ctrl-group" style="margin-bottom:18px;flex-direction:row;align-items:center;gap:20px">
     <label style="margin:0">Bônus</label>
@@ -7972,6 +7990,8 @@ async function carregarAba(page){
         dbPatch('config','chave=eq.estacao_ativa',{valor:estacaoAtiva}).catch(()=>{});
       }
       renderEstacaoFab();
+      // Momento do encontro: campos + clima do Weather Cast (não trava o carregamento)
+      try{ encAtualizarInfo(); encCarregarWeatherCast().then(encAtualizarInfo).catch(e=>console.warn('[encontros] Weather Cast:',e)); }catch(e){ console.warn('[encontros]',e); }
       // Não marca como carregado se biomas vieram vazios (RLS ou rede)
       // pokemonDB pode legitimamente estar vazio no início — não causar loop
       if(!biomas.length){ loaded['roller']=false; console.warn('[carregarAba] roller: biomas vazios'); }
@@ -8296,7 +8316,7 @@ function bioBuscaAplicar(){
   const unidades=getEncounterUnits(pokemonDB);   // também reconstrói ENC_LOCAL_TAB
   const locais=locaisEncontroNomes(Object.keys(ENC_LOCAL_TAB||{}).filter(n=>n && Object.keys(ENC_LOCAL_TAB[n]||{}).length));
   const ordemRar=['comum','incomum','raro','rarissimo'];
-  const nomesRar={rarissimo:'Raríssimo',raro:'Raro',incomum:'Incomum',comum:'Comum'};
+  const nomesRar={rarissimo:'Raríssimo',raro:'Raro',incomum:'Incomum',comum:'Comum',ausente:'Ausente'};
   const rcls={comum:'rc',incomum:'ri',raro:'rr',rarissimo:'rrr'};
   const esc=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const escJs=t=>String(t||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
@@ -9811,6 +9831,7 @@ function pkReconstruirEncontrosLocal(db){
 }
 // Chamar sempre que o estado de ADM mudar (login, logout, sessão restaurada).
 function atualizarSeletoresLocais(){
+  try{ if(typeof encAtualizarInfo==='function') encAtualizarInfo(); }catch(e){}
   try{
     if(admLogado&&!LOCAIS_ENCONTRO_DB){ carregarLocaisEncontro(); }   // re-sincroniza sozinho ao terminar
     if(document.getElementById('bioma')) syncBiomaSelect();
@@ -13893,8 +13914,8 @@ function spriteHtml(pk){
    - {nome, raridade, condicao}            (legado por bioma)
    - {nome, regras:[{categoria,condicao,raridade}|{legado:true,condicao,raridade}]}  (atual, salvo pelo ADM)
    Um bioma pode ter VÁRIAS regras (ex.: Comum "Sempre" + Raro "Período: Noite"). */
-const PK_COND_CAT={clima:'Clima',periodo:'Período',ambiente:'Ambiente',recursos:'Recursos',interacoes:'Interações',eventos:'Eventos'};
-const PK_COND_LBL={sempre:'Sempre',ensolarado:'Ensolarado',nublado:'Nublado',chuva:'Chuva',tempestade:'Tempestade',garoa:'Garoa',neblina:'Neblina',ventania:'Ventania',seca:'Seca',neve:'Neve',granizo:'Granizo',
+const PK_COND_CAT={clima:'Clima',periodo:'Período',ambiente:'Ambiente',recursos:'Recursos',interacoes:'Interações',eventos:'Eventos',estacao:'Estação',camada:'Camada',area:'Área'};
+const PK_COND_LBL={parcial:'Parcialmente nublado',areia:'Tempestade de areia',cinzas:'Cinzas no ar',seca:'Seca',primavera:'Primavera',verao:'Verão',outono:'Outono',inverno:'Inverno',subterraneo:'Subterrâneo',sempre:'Sempre',ensolarado:'Ensolarado',nublado:'Nublado',chuva:'Chuva',tempestade:'Tempestade',garoa:'Garoa',neblina:'Neblina',ventania:'Ventania',seca:'Seca',neve:'Neve',granizo:'Granizo',
   dia:'Dia',noite:'Noite',amanhecer:'Amanhecer',entardecer:'Entardecer',
   agua_doce:'Água doce',agua_salgada:'Água salgada',agua_rasa:'Água rasa',agua_profunda:'Água profunda',prox_vegetacao:'Próximo à vegetação',prox_arvores:'Próximo a árvores',prox_flores:'Próximo a flores',prox_rochas:'Próximo a rochas',cavernas:'Dentro de cavernas',locais_elevados:'Locais elevados',areas_sombreadas:'Áreas sombreadas',areas_abertas:'Áreas abertas',sewers:'Sewers',power_plant:'Power Plant',superficie:'Superfície',dive:'Dive',deep_dive:'Deep Dive',farol:'Farol',outskirts:'Outskirts',
   arvores_frutiferas:'Árvores frutíferas',cogumelos:'Cogumelos',flores:'Flores',algas:'Algas',corpos_dagua:"Corpos d'água",madeira_caida:'Madeira caída',
@@ -14015,7 +14036,7 @@ function sortearPonderado(lista, pesoFn){
 // Peso do Pokémon dentro da raridade, naquele bioma/Local (campo `peso` da regra, definido no ADM; sem campo = 100).
 function pkPesoNoBioma(p, bioma, rarity){
   if(!bioma) return 100;
-  const i = pkInfoNoBioma(p, bioma, rarity) || pkInfoNoBioma(p, bioma);
+  const i = (p._encEf && p._encEf[bioma]) || pkInfoNoBioma(p, bioma, rarity) || pkInfoNoBioma(p, bioma);
   const n = Number(i && i.peso);
   return n > 0 ? n : 100;
 }
@@ -14048,13 +14069,163 @@ function pkRaridadeSazonal(r, comp){
   return r;
 }
 function pkPesoSazonal(comp){ return comp==='mais_ativo'?2:(comp==='menos_ativo'?0.5:1); }
+// ══ RARIDADE POR CONDIÇÃO (lib/encontros_calc.js) ══
+// Cada Local do Pokémon tem uma raridade base (regra "Sempre") e variações (regras com condição):
+// a raridade do momento sai de período (escolhido pelo jogador), clima (Weather Cast do local),
+// camada/área e eventos. Vence a variação mais específica; empate: Evento > Clima > Período > Estação.
+const ENC_WC={pronto:false,carregando:null,locais:[]};
+const ENC_EVENTOS_ADM=['eclipse','chuva_meteoros','seca','evento_especial'];   // só ADM marca; lua cheia/nova vêm da data
+function encAtivo(){ return typeof EncontrosCalc!=='undefined'; }
+async function encCarregarWeatherCast(){
+  if(ENC_WC.pronto||!encAtivo()||typeof WeathercastCalc==='undefined') return;
+  if(ENC_WC.carregando) return ENC_WC.carregando;
+  const WC_URL='https://vnccljhhexlsthjaaorr.supabase.co', WC_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZuY2NsamhoZXhsc3RoamFhb3JyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUyOTI5NjEsImV4cCI6MjEwMDg2ODk2MX0.XtKUKNMq7MG_NAQo74nbIsvJCKFE-qhH4_AxULF7M1k';
+  const wc=t=>fetch(`${WC_URL}/rest/v1/${t}`,{headers:{apikey:WC_KEY,Authorization:'Bearer '+WC_KEY}}).then(r=>r.ok?r.json():[]).catch(()=>[]);
+  ENC_WC.carregando=(async()=>{
+    const [locais,overrides,pins]=await Promise.all([
+      wc('locais?select=*'),
+      dbGet('weathercast_overrides','select=*&ativo=is.true').catch(()=>[]),
+      dbGet('map_climate_pontos','select=*').catch(()=>[]),
+    ]);
+    const acha=n=>(pins||[]).find(p=>(p.nome||p.nota)===n), pin=p=>p?{x:Number(p.x),y:Number(p.y),ajuste:Number(p.ajuste)}:null;
+    ENC_WC.locais=Array.isArray(locais)?locais:[];
+    WeathercastCalc.configurar({locais:ENC_WC.locais,overrides:overrides||[],pinsClimaticos:{norte:pin(acha('pin_norte')),sul:pin(acha('pin_sul'))},estacaoAtiva:estacaoAtiva||undefined});
+    ENC_WC.pronto=true;
+  })();
+  return ENC_WC.carregando;
+}
+// Clima de hoje no Local, pelo Weather Cast ({chave, nome, temp} ou null)
+function encClimaDoLocal(local){
+  if(!ENC_WC.pronto||typeof WeathercastCalc==='undefined'||!local) return null;
+  const n=String(local).trim().toLowerCase();
+  const l=ENC_WC.locais.find(x=>String(x.nome||'').trim().toLowerCase()===n);
+  if(!l) return null;
+  try{
+    const d=WeathercastCalc.climaDoLocal(l,new Date(),estacaoAtiva||undefined), ic=d.condicao.icon;
+    const chave=(ic in EncontrosCalc.CLIMA_DO_WEATHERCAST)?EncontrosCalc.CLIMA_DO_WEATHERCAST[ic]:ic;
+    return {chave,nome:d.condicao.nome,temp:d.temp};
+  }catch(e){ console.warn('[encontros] clima do local:',e); return null; }
+}
+function encHoraBrasilia(){ return parseInt(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'numeric',hour12:false}).format(new Date()),10); }
+// Entrada do Local no formato novo (convertida das regras gravadas; cache pelo array de regras)
+const _encConvCache=new WeakMap();
+function encEntrada(p, local){
+  const rg=(ENC_LOCAL_TAB[local]||{})[String(p.id)];
+  if(!rg||!encAtivo()) return null;
+  let e=_encConvCache.get(rg);
+  if(!e){ e=EncontrosCalc.converterLegado({local,regras:rg}).principal; _encConvCache.set(rg,e); }
+  return e;
+}
+function encEntradasDoLocal(local){
+  if(!encAtivo()) return [];
+  return Object.values(ENC_LOCAL_TAB[local]||{}).map(rg=>{
+    let e=_encConvCache.get(rg);
+    if(!e){ e=EncontrosCalc.converterLegado({local,regras:rg}).principal; _encConvCache.set(rg,e); }
+    return e;
+  });
+}
+// Contexto do momento (lido dos campos do rolador). null = sem o módulo (cai na regra antiga).
+function encContexto(local){
+  if(!encAtivo()) return null;
+  const v=id=>document.getElementById(id)?.value||'';
+  const cl=v('enc-clima')||'auto';
+  const auto=encClimaDoLocal(local);
+  const eventos=[...document.querySelectorAll('#enc-eventos input:checked')].map(i=>i.value);
+  return {
+    clima: cl==='auto' ? (auto?auto.chave:null) : cl,
+    periodo: v('enc-periodo') || EncontrosCalc.periodoDaHora(encHoraBrasilia()),
+    estacao: estacaoAtiva||null,
+    camada: v('enc-camada')||'superficie',
+    area: v('enc-area')||null,
+    eventos,
+    _climaAuto: cl==='auto' ? auto : null,
+  };
+}
+// Texto curto do momento, para o banner do resultado e o histórico
+function encResumoContexto(ctx){
+  if(!ctx) return '';
+  const C=EncontrosCalc, p=[];
+  p.push(C.labelDe('periodo',ctx.periodo));
+  if(ctx.clima) p.push(C.labelDe('clima',ctx.clima)+(ctx._climaAuto?' (Weather Cast)':''));
+  if(ctx.camada&&ctx.camada!=='superficie') p.push(C.labelDe('camada',ctx.camada));
+  if(ctx.area) p.push(C.labelDe('area',ctx.area));
+  (ctx.eventos||[]).forEach(e=>p.push(C.labelDe('evento',e)));
+  return p.join(' · ');
+}
+function encMontarCampos(){
+  if(!encAtivo()) { const m=document.getElementById('enc-momento'); if(m) m.style.display='none'; return; }
+  const C=EncontrosCalc, sel=document.getElementById('enc-periodo');
+  if(sel && !sel.options.length){
+    sel.innerHTML=C.PERIODOS.map(p=>`<option value="${p[0]}">${p[1]} (${p[2]}h–${p[3]}h)</option>`).join('');
+    sel.value=C.periodoDaHora(encHoraBrasilia());
+  }
+  const cl=document.getElementById('enc-clima');
+  if(cl){
+    const atual=cl.value||'auto';
+    cl.innerHTML='<option value="auto">Automático (Weather Cast)</option>'+(admLogado?C.CLIMAS.map(c=>`<option value="${c[0]}">${c[1]} (ADM)</option>`).join(''):'');
+    cl.value=[...cl.options].some(o=>o.value===atual)?atual:'auto';
+    cl.disabled=!admLogado;
+    cl.title=admLogado?'ADM pode testar outro clima':'O clima vem do Weather Cast do local';
+  }
+  const ev=document.getElementById('enc-eventos');
+  if(ev){
+    const marcados=new Set([...ev.querySelectorAll('input:checked')].filter(i=>!i.dataset.auto).map(i=>i.value));
+    const lua=C.faseDaLua(new Date()).id;
+    let h='';
+    if(lua) h+=`<label class="auto" title="Pela data de hoje"><input type="checkbox" value="${lua}" data-auto="1" checked disabled>${C.labelDe('evento',lua)}</label>`;
+    if(admLogado) h+=ENC_EVENTOS_ADM.map(k=>`<label title="Só ADM"><input type="checkbox" value="${k}"${marcados.has(k)?' checked':''} onchange="encAtualizarInfo()">${C.labelDe('evento',k)}</label>`).join('');
+    ev.innerHTML=h||'<span style="font-size:12px;color:var(--muted)">Nenhum hoje</span>';
+  }
+}
+// Mostra/esconde Camada e Área conforme o Local e escreve a linha de informação
+function encAtualizarInfo(){
+  if(!encAtivo()) return;
+  encMontarCampos();
+  const local=document.getElementById('bioma')?.value;
+  const C=EncontrosCalc, us=C.exclusivasUsadas(local?encEntradasDoLocal(local):[]);
+  const prep=(wrapId,selId,cat,lista,padrao)=>{
+    const w=document.getElementById(wrapId), s=document.getElementById(selId); if(!w||!s) return;
+    const usados=us[cat].filter(x=>x!==padrao);
+    w.style.display=usados.length?'':'none';
+    const atual=s.value;
+    s.innerHTML=`<option value="${padrao||''}">${padrao?C.labelDe(cat,padrao):'Local principal'}</option>`+usados.map(x=>`<option value="${x}">${C.labelDe(cat,x)}</option>`).join('');
+    s.value=usados.includes(atual)?atual:(padrao||'');
+  };
+  prep('enc-camada-wrap','enc-camada','camada',C.CAMADAS,'superficie');
+  prep('enc-area-wrap','enc-area','area',C.AREAS,null);
+  const info=document.getElementById('enc-info'); if(!info) return;
+  const auto=encClimaDoLocal(local);
+  const partes=[];
+  if(!ENC_WC.pronto) partes.push('Carregando o clima do Weather Cast…');
+  else if(auto) partes.push(`Clima de hoje em ${local}: <b>${auto.nome}</b>, ${auto.temp}°C.`);
+  else if(local) partes.push(`Sem clima do Weather Cast para “${local}”: só valem as condições sem clima.`);
+  partes.push('A raridade de cada Pokémon muda com o período, o clima e os eventos do momento.');
+  info.innerHTML=partes.join(' ');
+}
+
 // Monta os pools por raridade já aplicando o comportamento da estação ativa.
-function pkMontarPoolsSazonais(units, bioma, estacao, nivelMax){   // nivelMax (opcional): descarta evoluídos cujo nível mínimo passa do máximo do personagem
+// ctx (opcional): contexto do momento; sem ele, usa os campos do rolador (encContexto). null = regra antiga.
+function pkMontarPoolsSazonais(units, bioma, estacao, nivelMax, ctx){   // nivelMax (opcional): descarta evoluídos cujo nível mínimo passa do máximo do personagem
   const raridades=['comum','incomum','raro','rarissimo'];
   const pools={}, usedIds={};
   raridades.forEach(r=>{ pools[r]=[]; usedIds[r]=new Set(); });
+  if(ctx===undefined) ctx=ENC_LOCAL_TAB[bioma]?encContexto(bioma):null;
+  if(ctx) ctx={...ctx, estacao: estacao||ctx.estacao||null};
   for(const p of units){
+    if(p._encEf) delete p._encEf[bioma];
     if(nivelMax!=null && pkNivelMinimoEvo(p)>nivelMax) continue;
+    if(ctx && ENC_LOCAL_TAB[bioma]){
+      const ent=encEntrada(p,bioma); if(!ent) continue;
+      const ef=EncontrosCalc.raridadeEfetiva(ent,ctx);
+      const comp=pkComportamentoSazonal(p,estacao);
+      p._sazComp=comp;
+      if(!ef.raridade || comp==='ausencia') continue;
+      const alvo=pkRaridadeSazonal(ef.raridade,comp);
+      if(!pools[alvo].includes(p)) pools[alvo].push(p);
+      const cond=[ef.variacao?EncontrosCalc.descreverQuando(ef.variacao.quando):null, ...(ent.notas||[])].filter(Boolean).join(' · ')||null;
+      (p._encEf=p._encEf||{})[bioma]={raridade:ef.raridade,condicao:cond,peso:ef.peso};
+      continue;
+    }
     const comp=pkComportamentoSazonal(p,estacao);
     if(comp==='ausencia') continue;
     for(const r of raridades){
@@ -14081,7 +14252,7 @@ function pickFromPool(pool, usedIds, rarity, bioma){
   usedIds.add(p.id);
   const gender=rollGender(p.genero);
   // Condição de captura é a do bioma sorteado especificamente, não uma global do pokémon
-  const info=bioma?(pkInfoNoBioma(p,bioma,rarity)||pkInfoNoBioma(p,bioma)):null;
+  const info=bioma?((p._encEf&&p._encEf[bioma])||pkInfoNoBioma(p,bioma,rarity)||pkInfoNoBioma(p,bioma)):null;
   const condicao=info?info.condicao:(p.condicao||null);
   return{nome:p.name||p.nome,tipos:[p.tipo1,p.tipo2].filter(Boolean),emoji:p.emoji||'❓',sprite:p.sprite||null,sprite_shiny:p.sprite_shiny||null,habilidade:rollAbility(p.habilidade1,p.habilidade2),condicao,rarity,genderS:gender.s,genderC:gender.c,nature:rollNature(),isShiny:rollShiny(),...((p._sazComp==='reproducao'||p._sazComp==='migracao'||p._sazComp==='hibernacao')?{saz:p._sazComp}:{})};
 }
@@ -15242,8 +15413,12 @@ setInterval(()=>{ if(_honeyStateCarregado && typeof carregarHoneyState==='functi
 function pkDiagnosticoLocal(local, personagem){
   const units=getEncounterUnitsCompletos(pokemonDB);
   const noLocal=units.filter(p=>pkRegrasNoBioma(p,local).length);
-  const disp=noLocal.filter(p=>!p.estacao||p.estacao===estacaoAtiva);
-  return {local,estacao:estacaoAtiva,listaDoLocal:!!ENC_LOCAL_TAB[local],noLocal:noLocal.length,disponiveis:disp.length};
+  let disponiveis;
+  if(ENC_LOCAL_TAB[local] && encAtivo()){
+    const {pools}=pkMontarPoolsSazonais(units,local,estacaoAtiva);
+    disponiveis=Object.values(pools).reduce((n,l)=>n+l.length,0);
+  } else disponiveis=noLocal.filter(p=>!p.estacao||p.estacao===estacaoAtiva).length;
+  return {local,estacao:estacaoAtiva,listaDoLocal:!!ENC_LOCAL_TAB[local],noLocal:noLocal.length,disponiveis};
 }
 // ══════════════════════════════════════
 // PENALIDADES TEMPORÁRIAS DE ROLAGEM
@@ -15354,7 +15529,7 @@ async function rolarEncontro(){
     if(!dg.disponiveis){
       console.warn('[rolagem vazia]', dg);
       alert(`Nenhum Pokémon disponível em "${bioma}" para ${personagem}.\n\n`
-        + `Cadastrados no local: ${dg.noLocal}\nApós filtro de estação (${dg.estacao||'nenhuma'}): ${dg.disponiveis}\n\n`
+        + `Cadastrados no local: ${dg.noLocal}\nDisponíveis neste momento (estação ${dg.estacao||'nenhuma'}${encAtivo()?', '+encResumoContexto(encContexto(bioma)):''}): ${dg.disponiveis}\n\n`
         + `Nada foi rolado nem consumido. Este local não tem Pokémon na lista cadastrada (ou nenhum liberado para a estação). Avise o ADM.`);
       return;
     } }
@@ -15370,7 +15545,8 @@ async function rolarEncontro(){
   // bioma próprio cadastrado — elas entram como unidades independentes.
   const encounterUnits = getEncounterUnitsCompletos(pokemonDB);
   const nivelMaxPool = await pkNivelMaxParaPool(personagem);
-  const { pools, usedIds } = pkMontarPoolsSazonais(encounterUnits, bioma, estacaoAtiva, nivelMaxPool);
+  const encCtxRolagem = ENC_LOCAL_TAB[bioma] ? encContexto(bioma) : null;   // momento do encontro (período, clima, eventos…)
+  const { pools, usedIds } = pkMontarPoolsSazonais(encounterUnits, bioma, estacaoAtiva, nivelMaxPool, encCtxRolagem);
   const boostedPools = pools; // o comportamento sazonal já está aplicado nos pools
 
   // Verifica se há resultado forçado para este personagem
@@ -15447,6 +15623,12 @@ async function rolarEncontro(){
   const section=document.getElementById('results-section');
   section.innerHTML='';
 
+  if(encCtxRolagem){
+    const banner=document.createElement('div');
+    banner.style.cssText='background:var(--brand-light);border:1.5px solid var(--border2);border-radius:8px;padding:8px 14px;margin-bottom:12px;font-size:13px;color:var(--brand);font-family:var(--font-body)';
+    banner.innerHTML=`<strong>Momento do encontro:</strong> ${encResumoContexto(encCtxRolagem)}`;
+    section.appendChild(banner);
+  }
   if(motivoExtras&&total>10){
     const banner=document.createElement('div');
     banner.style.cssText='background:var(--accent-light);border:1.5px solid var(--accent);border-radius:8px;padding:8px 14px;margin-bottom:12px;font-size:13px;color:#7a5010;font-family:var(--font-body);display:flex;align-items:center;gap:8px';
