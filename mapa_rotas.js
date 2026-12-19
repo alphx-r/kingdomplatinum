@@ -1890,6 +1890,8 @@
   // Ordem fixa: cabeçalho (foto, nome, quem é, situação) → Agora (onde está + clima) → Viagem (rota,
   // progresso, horários, duração, transporte, ritmo) → Destino (clima previsto na chegada) → Ações.
   // Clima só aparece para o dono do personagem e para a administração: o resto do mundo é no Weather Cast.
+  // ícone SVG da condição (mesmos ícones do Weather Cast, /weathercast/wc_icones.js); emoji só se o arquivo faltar
+  const icoCond = (k, n) => (typeof svgIcon === 'function' ? `<span class="rt-wico">${svgIcon(k, n)}</span>` : (COND_ICO[k] || '🌡️'));
   const COND_ICO = { sol: '☀️', parcial: '⛅', nublado: '☁️', neblina: '🌫️', chuva: '🌧️', tempestade: '⛈️', neve: '❄️', vento: '💨', cinzas: '🌋', escuro: '🌑', lua: '🌙', garoa: '🌦️', granizo: '🧊', areia: '🏜️' };
   const podeVerClima = v => !v.simulada && (ehMeu(v) || staffOk());
   function climaResumo(pPct, data, ref) {
@@ -1903,7 +1905,7 @@
   }
   function blocoClima(c) {
     if (!c) return '<div class="rt-vjc-clima vazio">Sem zona climática desenhada aqui.</div>';
-    return `<div class="rt-vjc-clima"><span class="rt-vjc-ico">${COND_ICO[c.cond.icon] || '🌡️'}</span>
+    return `<div class="rt-vjc-clima"><span class="rt-vjc-ico">${icoCond(c.cond.icon)}</span>
       <div><b>${fmtT(c.temp)}</b> <em>sensação ${fmtT(c.sens.valor)}</em><small>${esc(c.cond.nome)} · umidade ${c.umid}% · vento ${c.vento} km/h${c.sub ? ' · subterrâneo' : ''}</small></div></div>`
       + (c.ev ? `<div class="rt-vjc-ev">⚠️ Evento climático: <b>${esc(nomeEvento(c.ev))}</b>${c.ev.fecha_trechos ? ' · trechos fechados' : ''}</div>` : '');
   }
@@ -2593,6 +2595,7 @@
       WC().configurar({ pinsClimaticos: { norte: null, sul: null }, limiteLatitude: { ativo: false }, estacaoAtiva: rtEstAtiva });
     } catch (e) { console.warn('[rotas] clima: usando padrões', e); }
     aplicarEventos();
+    if (typeof renderMapaPins === 'function') try { renderMapaPins(); } catch (e) {}   // prévia do clima nos pins
     rtCalorCache = null;
     if (rtAba === 'clima') { desenharPainel(); rtRender(); }
   }
@@ -3443,7 +3446,7 @@
     el.innerHTML = (fotos.length ? `<div class="rt-pincard-fotos">${fotos.map((f, i) => `<img src="${esc(f)}" alt=""${i ? '' : ' class="on"'} onerror="this.remove()">`).join('')}${fotos.length > 1 ? `<div class="rt-pincard-dots">${fotos.map((f, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : ''}</div>` : '')
       + `<div class="rt-pincard-txt"><b>${esc(L.nome || nomeDe(id))}</b>${F.resumo ? `<small>${esc(String(F.resumo).slice(0, 90))}${String(F.resumo).length > 90 ? '…' : ''}</small>` : ''}`
       + (T && T.caminho ? `<span class="rt-pincard-ter"><span class="rt-dot" style="background:${camDe(T.caminho).cor}"></span>${esc(camDe(T.caminho).label)}</span>` : '')
-      + (c ? `<div class="rt-pincard-clima"><span>${COND_ICO[c.cond.icon] || '🌡️'}</span><b>${fmtT(c.temp)}</b><small>${esc(c.cond.nome)}${c.ev ? ' · ⚠️ ' + esc(nomeEvento(c.ev)) : ''}</small></div>`
+      + (c ? `<div class="rt-pincard-clima"><span>${icoCond(c.cond.icon)}</span><b>${fmtT(c.temp)}</b><small>${esc(c.cond.nome)}${c.ev ? ' · ⚠️ ' + esc(nomeEvento(c.ev)) : ''}</small></div>`
         : verClima ? '' : '<div class="rt-pincard-clima nada"><small>Clima no Weather Cast</small></div>')
       + '<em>Clique para abrir</em></div>';
     document.body.appendChild(el);
@@ -3946,6 +3949,12 @@
     gerarRascunho, exportar, copiar, importar, limpar, apagarRegraLista, desenharPoli, concluirPoli, editarVertices,
     apagarTerritorio, apagarTerreno, marcar, abrirRegra, minimizar, minModal,
     cliqueJunc, editarJuncao, salvarJuncao, moverJuncao, apagarJuncao,
+    climaPin(id) {   // prévia do clima no pin e no modal do local (mapa.html)
+      const L = loc(id); if (!L) return null;
+      const d = new Date(agora()), c = climaResumo([L.x, L.y], d, refDe(id)); if (!c) return null;
+      const h = d.getHours(), n = h < 6 || h >= 19, k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
+      return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n) };
+    },
     consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,
     setMicroSel(v) { rtMicroSel = v; },
     setTrava(v) { RT.clima_trava = v; salvar(); desenharPainel(); },

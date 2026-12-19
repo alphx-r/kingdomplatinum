@@ -287,13 +287,12 @@
         if (IMP_RENOMEAR[nrm(nome)] && M[k].apelidos.indexOf(String(nome).trim()) < 0 && String(nome).trim() !== M[k].nome) M[k].apelidos.push(String(nome).trim());
         return M[k];
       };
-      var cust = {}; custom.forEach(function (c) { cust[c.local_id] = c; });
+      // o mapa lê só map_locais (map_locais_custom não é usado lá): todo local ativo do mapa entra
       mapa.forEach(function (m) {
-        var c = cust[m.local_id] || {};
-        if (m.excluido || c.excluido) return;
-        var l = pega(c.nome || m.nome); if (!l) return;
-        l.id = m.local_id; l.tipo = c.tipo || m.tipo || ''; l.fontes.mapa = 1;
-        var x = c.x != null ? c.x : m.x, y = c.y != null ? c.y : m.y;
+        if (m.excluido) return;
+        var l = pega(m.nome); if (!l) return;
+        l.id = m.local_id; l.tipo = m.tipo || ''; l.fontes.mapa = 1;
+        var x = m.x, y = m.y;
         if (Number.isFinite(parseFloat(x)) && Number.isFinite(parseFloat(y))) { l.x = Math.round(parseFloat(x) * 1000) / 1000; l.y = yNovo(parseFloat(y)); }
         var lc = (rede.lugares_clima || {})[m.local_id]; if (lc) { if (lc.camada) l.clima.camada = lc.camada; if (lc.altitude != null) l.clima.altitude = lc.altitude; }
       });
