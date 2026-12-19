@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<!-- ══ PÁGINA DE TESTE (encontros_teste.html → /encontros-teste) ════════════════
+     Protótipo da raridade por Local + condição (clima, período, estação, camada, eventos).
+     - Lê o pokemon.json real (kpfichas_db) e converte o formato antigo na hora.
+     - Clima do dia vem do Weather Cast (mesmo motor: /weathercast/weathercast_calc.js).
+     - Bloqueia qualquer gravação (POST/PATCH/PUT/DELETE). Edições ficam só no navegador
+       (localStorage 'encontros_teste_v1'), com botão para exportar JSON.
+     - Cálculo em /lib/encontros_calc.js.
+     ═════════════════════════════════════════════════════════════════ -->
+<script>
+(function () {
+  var orig = window.fetch.bind(window);
+  var LEITURA = /^(GET|HEAD|OPTIONS)$/i;
+  window.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    var metodo = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
+    if (!LEITURA.test(metodo)) {
+      console.warn('[TESTE] gravação bloqueada:', metodo, url);
+      return Promise.resolve(new Response('{"message":"Página de teste: gravações bloqueadas."}', { status: 403, headers: { 'Content-Type': 'application/json' } }));
+    }
+    return orig(input, init);
+  };
+})();
+</script>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Encontros · TESTE de raridade por condição — PKMN Kingdom Platinum</title>
+<link rel="icon" type="image/x-icon" href="https://64.media.tumblr.com/c429cb57b048b0ba1d90c6451d7c3aa1/8607b48e6654212e-0d/s540x810/c1f9956cc78935a32f53346f3a7a942caa5d1d67.png">
+<style>
+:root{--bg:#0f1117;--surface:#171a23;--surface2:#1f2330;--border:#2c3142;--text:#e8eaf0;--muted:#8d93a6;--brand:#7c6cf0;
+  --comum:#6fbf73;--incomum:#4ea3e6;--raro:#c77dff;--rarissimo:#ffb02e;--ausente:#6b7080}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0}
+.tag-teste{background:#b4232a;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:6px;letter-spacing:.5px}
+.sub{color:var(--muted);font-size:12px}
+main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px 20px;align-items:start}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px}
+.card h2{font-size:14px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+label.f{display:block;font-size:11px;font-weight:700;color:var(--muted);margin:10px 0 4px}
+select,input[type=text],input[type=date],input[type=number]{width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:7px 9px;font:inherit}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.chk{display:flex;flex-wrap:wrap;gap:6px}
+.chk label{background:var(--surface2);border:1px solid var(--border);border-radius:20px;padding:3px 10px;font-size:12px;cursor:pointer;user-select:none}
+.chk input{margin-right:4px}
+.auto{font-size:11px;color:var(--muted);margin-top:4px}
+.auto b{color:var(--text)}
+button{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--brand)}
+button.pri{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
+button.mini{padding:3px 8px;font-size:12px}
+button.perigo{color:#ff8a8a}
+.rar{display:inline-block;font-size:11px;font-weight:800;padding:2px 8px;border-radius:10px;color:#111}
+.rar.comum{background:var(--comum)}.rar.incomum{background:var(--incomum)}.rar.raro{background:var(--raro)}.rar.rarissimo{background:var(--rarissimo)}.rar.ausente,.rar.nenhuma{background:var(--ausente);color:#eee}
+.resultados{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.enc{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:10px;width:170px;text-align:center}
+.enc img{width:84px;height:84px;object-fit:contain;image-rendering:auto}
+.enc .nm{font-weight:800;margin:4px 0}
+.enc .mt{font-size:11px;color:var(--muted);margin-top:6px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:middle;font-size:13px}
+th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+td img{width:36px;height:36px;object-fit:contain;vertical-align:middle}
+tr.grupo td{background:var(--surface2);font-weight:800;font-size:12px}
+tr.fora td{opacity:.55}
+tr.editado td:first-child{box-shadow:inset 3px 0 0 var(--rarissimo)}
+.muted{color:var(--muted)}
+.motivo{font-size:12px}
+.notas{font-size:11px;color:var(--muted)}
+.barra{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.barra .esp{flex:1}
+#editor{position:fixed;top:0;right:0;width:min(560px,100vw);height:100vh;background:var(--surface);border-left:1px solid var(--border);box-shadow:-10px 0 30px #0008;overflow:auto;padding:16px;display:none;z-index:10}
+#editor.aberto{display:block}
+.var{background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:8px}
+.conds{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.cond{background:#2a3044;border-radius:14px;padding:2px 4px 2px 10px;font-size:12px;display:inline-flex;gap:4px;align-items:center}
+.cond button{padding:0 6px;border:none;background:none;color:var(--muted)}
+.addc{display:flex;gap:6px;margin-top:6px}
+.addc select{width:auto;flex:1}
+.matriz td,.matriz th{text-align:center;padding:4px;font-size:11px}
+.matriz td .rar{font-size:10px;padding:1px 6px}
+.legenda{font-size:12px;color:var(--muted);line-height:1.6}
+details summary{cursor:pointer;font-weight:700}
+.aviso{background:#3a2a10;border:1px solid #6b4b16;color:#ffd58a;border-radius:8px;padding:8px 10px;font-size:12px;margin-top:8px}
+.vazio{padding:20px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <span class="tag-teste">TESTE</span>
+  <h1>Encontros por local e condição</h1>
+  <span class="sub">Lê os dados reais e o clima do Weather Cast. Nada aqui grava no site: as edições ficam só neste navegador.</span>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>Momento do encontro</h2>
+      <label class="f" for="c-local">Local</label>
+      <select id="c-local"></select>
+
+      <label class="f" for="c-data">Data narrada</label>
+      <input type="date" id="c-data">
+
+      <label class="f" for="c-clima">Clima</label>
+      <select id="c-clima"></select>
+      <div class="auto" id="c-clima-auto">Carregando o Weather Cast…</div>
+
+      <label class="f" for="c-periodo">Período (o jogador escolhe quando o encontro acontece na narração)</label>
+      <div class="row">
+        <select id="c-periodo"></select>
+        <input type="number" id="c-hora" min="0" max="23" placeholder="ou hora (0–23)" style="max-width:130px">
+      </div>
+
+      <label class="f" for="c-estacao">Estação</label>
+      <select id="c-estacao"></select>
+      <div class="auto" id="c-estacao-auto"></div>
+
+      <label class="f" for="c-camada">Camada</label>
+      <select id="c-camada"></select>
+
+      <label class="f">Eventos</label>
+      <div class="chk" id="c-eventos"></div>
+      <div class="auto" id="c-lua"></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>Rolar encontro</h2>
+      <div class="row">
+        <select id="r-qtd"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
+        <button class="pri" id="r-rolar">🎲 Rolar</button>
+      </div>
+      <div class="auto">Mesma chance do rolador: Comum 49%, Incomum 38%, Raro 11%, Raríssimo 2%. Faixa vazia passa para a próxima.</div>
+      <div class="resultados" id="r-res"></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>Como a raridade é decidida</h2>
+      <div class="legenda">
+        1. Cada local tem uma <b>raridade base</b> e <b>variações</b> (“na chuva → Raro”).<br>
+        2. Numa variação, condições da mesma categoria valem com <b>ou</b>; de categorias diferentes, com <b>e</b>.<br>
+        3. Se várias valem, vence a <b>mais específica</b>. Empate: Evento &gt; Clima &gt; Período &gt; Estação &gt; Camada.<br>
+        4. Nenhuma vale → base. “Ausente” tira o Pokémon do sorteio.<br>
+        5. Em Dive, Deep Dive e Subterrâneo só aparece quem tem variação daquela camada.<br>
+        6. Por último entra o comportamento sazonal do Pokémon (igual ao site).
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <div class="barra">
+        <h2 style="margin:0" id="t-titulo">Pokémon do local</h2>
+        <span class="esp"></span>
+        <input type="text" id="t-busca" placeholder="🔍 Buscar no local" style="max-width:200px">
+        <input type="text" id="t-add" list="dl-pk" placeholder="+ Adicionar Pokémon ao local" style="max-width:240px">
+        <datalist id="dl-pk"></datalist>
+      </div>
+      <div class="barra" id="rascunho-barra"></div>
+      <div id="t-corpo"><div class="vazio">Carregando pokemon.json…</div></div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <details>
+        <summary>Conversão automática dos dados atuais</summary>
+        <div id="conv" class="legenda" style="margin-top:8px"></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<aside id="editor"></aside>
+
+<script src="/weathercast/weathercast_calc.js"></script>
+<script src="/lib/encontros_calc.js"></script>
+<script>
+(function(){
+const C = window.EncontrosCalc;
+const DB_RAW = 'https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/';
+const SUPA_URL = 'https://vnccljhhexlsthjaaorr.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZuY2NsamhoZXhsc3RoamFhb3JyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUyOTI5NjEsImV4cCI6MjEwMDg2ODk2MX0.XtKUKNMq7MG_NAQo74nbIsvJCKFE-qhH4_AxULF7M1k';
+const OLD_SUPA_URL = 'https://ucbkodkjlbatttiuqjtv.supabase.co';
+const OLD_SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVjYmtvZGtqbGJhdHR0aXVxanR2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc3NjExODcsImV4cCI6MjA5MzMzNzE4N30.a65MSk7m4DvgTw2pHXhaqMOOEpjTB_wPsXJUfvOGiG4';
+const hdr = k => ({ apikey: k, Authorization: 'Bearer ' + k });
+const RASCUNHO_KEY = 'encontros_teste_v1';
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const rarTag = r => r ? `<span class="rar ${r}">${C.RARIDADE_LABEL[r]}</span>` : '<span class="rar nenhuma">Não aparece</span>';
+
+const S = {
+  unidades: {},        // uid → unidade (Pokémon ou forma alternativa)
+  porLocal: {},        // local → { uid → entrada v2 convertida do original }
+  avisos: [],          // [{uid, local, avisos}]
+  rascunho: {},        // uid → { local → entrada v2 | null (removido) }
+  wcLocais: [], wcPronto: false, estacaoAtiva: null,
+  climaAuto: null,     // { icon, nome, temp } do dia no local
+  ultimoPool: null,
+};
+try { S.rascunho = JSON.parse(localStorage.getItem(RASCUNHO_KEY) || '{}') || {}; } catch (e) { S.rascunho = {}; }
+const salvarRascunho = () => { localStorage.setItem(RASCUNHO_KEY, JSON.stringify(S.rascunho)); };
+
+/* ── Carregamento ─────────────────────────────────────────── */
+function parseLista(v){ if (typeof v === 'string'){ try { return JSON.parse(v); } catch (e) { return []; } } return Array.isArray(v) ? v : []; }
+function urlSprite(s){ if (!s) return ''; return /^https?:/.test(s) ? s : DB_RAW + String(s).replace(/^\/+/, ''); }
+function completo(u){
+  const tem = v => v != null && String(v).trim() !== '';
+  if (u._isAltForm && !tem(u._spriteProprio)) return false;
+  return tem(u.sprite) && (tem(u.habilidade1) || tem(u.habilidade2) || tem(u.habilidade_oculta)) && tem(u.genero);
+}
+async function carregarPokemon(){
+  const r = await fetch(DB_RAW + 'pokemon.json?v=' + Math.floor(Date.now() / 60000));
+  if (!r.ok) throw new Error('pokemon.json: ' + r.status);
+  const db = await r.json();
+  const addEntradas = (uid, lista) => {
+    for (const e of parseLista(lista)){
+      if (!e || !e.local) continue;
+      const c = C.converterLegado(e);
+      (S.porLocal[c.principal.local] = S.porLocal[c.principal.local] || {})[uid] = c.principal;
+      Object.values(c.sublocais).forEach(s => { (S.porLocal[s.local] = S.porLocal[s.local] || {})[uid] = s; });
+      if (c.avisos.length) S.avisos.push({ uid, local: e.local, avisos: c.avisos, de: e, para: c });
+    }
+  };
+  for (const p of db){
+    const uid = String(p.id);
+    S.unidades[uid] = { ...p, uid, nome: p.name || p.nome };
+    addEntradas(uid, p.encontros_local);
+    parseLista(p.formas_alt).forEach((f, i) => {
+      if (!f) return;
+      const u2 = `${p.id}::alt${i}`;
+      S.unidades[u2] = { ...p, ...f, uid: u2, nome: f.nome || (p.name + ' (forma)'), sprite: f.sprite || p.sprite, _spriteProprio: f.sprite,
+        sazonal: p.sazonal, estacao: p.estacao, estacao_boost: p.estacao_boost, _isAltForm: true, habilidade1: f.habilidade1, habilidade2: f.habilidade2, habilidade_oculta: f.habilidade_oculta, genero: f.genero || p.genero };
+      addEntradas(u2, f.encontros_local);
+    });
+  }
+}
+async function carregarWeatherCast(){
+  if (!window.WeathercastCalc) throw new Error('motor do Weather Cast não carregou');
+  const get = (base, key, path) => fetch(base + '/rest/v1/' + path, { headers: hdr(key) }).then(r => r.ok ? r.json() : Promise.reject(r.status));
+  const [locais, overrides, pins, est] = await Promise.all([
+    get(SUPA_URL, SUPA_KEY, 'locais?select=*').catch(() => []),
+    get(OLD_SUPA_URL, OLD_SUPA_KEY, 'weathercast_overrides?select=*&ativo=is.true').catch(() => []),
+    get(OLD_SUPA_URL, OLD_SUPA_KEY, 'map_climate_pontos?select=*').catch(() => []),
+    get(OLD_SUPA_URL, OLD_SUPA_KEY, 'config?select=valor&chave=eq.estacao_ativa').catch(() => []),
+  ]);
+  const acha = n => (pins || []).find(p => (p.nome || p.nota) === n);
+  const pin = p => p ? { x: Number(p.x), y: Number(p.y), ajuste: Number(p.ajuste) } : null;
+  S.wcLocais = locais || [];
+  S.estacaoAtiva = (est && est[0] && est[0].valor) || WeathercastCalc.estacaoPorMesFallback();
+  WeathercastCalc.configurar({ locais: S.wcLocais, overrides: overrides || [], pinsClimaticos: { norte: pin(acha('pin_norte')), sul: pin(acha('pin_sul')) }, estacaoAtiva: S.estacaoAtiva });
+  S.wcPronto = true;
+}
+
+/* ── Entradas (original + rascunho) ───────────────────────── */
+function entradaDe(uid, local){
+  const r = S.rascunho[uid];
+  if (r && local in r) return r[local];
+  return (S.porLocal[local] || {})[uid] || null;
+}
+function editado(uid, local){ return !!(S.rascunho[uid] && local in S.rascunho[uid]); }
+function uidsDoLocal(local){
+  const set = new Set(Object.keys(S.porLocal[local] || {}));
+  Object.keys(S.rascunho).forEach(uid => { if (local in S.rascunho[uid]) set.add(uid); });
+  return [...set].filter(uid => S.unidades[uid] && entradaDe(uid, local));
+}
+function todosLocais(){
+  const set = new Set(Object.keys(S.porLocal));
+  Object.values(S.rascunho).forEach(m => Object.keys(m).forEach(l => set.add(l)));
+  const rota = n => /^Rota \d+/.test(n);
+  return [...set].sort((a, b) => rota(a) !== rota(b) ? (rota(a) ? 1 : -1)
+    : rota(a) ? parseInt(a.slice(5)) - parseInt(b.slice(5)) || a.localeCompare(b) : a.localeCompare(b, 'pt-BR'));
+}
+
+/* ── Contexto ─────────────────────────────────────────────── */
+function dataNarrada(){ const v = $('c-data').value; const d = v ? new Date(v + 'T12:00:00') : new Date(); return isNaN(d) ? new Date() : d; }
+function localBase(nome){ return String(nome).split(' · ')[0]; }
+function atualizarClimaAuto(){
+  const box = $('c-clima-auto');
+  if (!S.wcPronto){ box.innerHTML = 'Weather Cast indisponível: escolha o clima à mão.'; S.climaAuto = null; return; }
+  const nome = localBase($('c-local').value);
+  const loc = S.wcLocais.find(l => (l.nome || '').trim().toLowerCase() === nome.trim().toLowerCase());
+  if (!loc){ box.innerHTML = `“${esc(nome)}” não está na lista de locais do Weather Cast: escolha o clima à mão.`; S.climaAuto = null; }
+  else {
+    const dia = WeathercastCalc.climaDoLocal(loc, dataNarrada(), $('c-estacao').value || undefined);
+    const icon = dia.condicao.icon;
+    const chave = icon in C.CLIMA_DO_WEATHERCAST ? C.CLIMA_DO_WEATHERCAST[icon] : icon;
+    S.climaAuto = { chave, nome: dia.condicao.nome, temp: dia.temp, zona: dia.zona, forcado: dia.forcado };
+    box.innerHTML = `Weather Cast em ${esc(nome)} neste dia: <b>${esc(dia.condicao.nome)}</b>, ${dia.temp}°C (zona ${esc(dia.zona)}${dia.forcado ? ', evento forçado' : ''}).`;
+  }
+  const sel = $('c-clima'), atual = sel.value;
+  sel.options[0].textContent = 'Automático' + (S.climaAuto ? ' — ' + (S.climaAuto.chave ? C.labelDe('clima', S.climaAuto.chave) : S.climaAuto.nome) : ' (sem dado)');
+  sel.value = atual || 'auto';
+}
+function contexto(){
+  const cl = $('c-clima').value;
+  const eventos = [...document.querySelectorAll('#c-eventos input:checked')].map(i => i.value);
+  return {
+    clima: cl === 'auto' ? (S.climaAuto ? S.climaAuto.chave : null) : cl,
+    periodo: $('c-periodo').value,
+    estacao: $('c-estacao').value || S.estacaoAtiva,
+    camada: $('c-camada').value,
+    eventos,
+  };
+}
+function montarControles(){
+  const opts = (lista, sel) => lista.map(o => `<option value="${o[0]}"${o[0] === sel ? ' selected' : ''}>${esc(o[1])}</option>`).join('');
+  $('c-clima').innerHTML = '<option value="auto">Automático</option>' + opts(C.CLIMAS);
+  $('c-periodo').innerHTML = opts(C.PERIODOS.map(p => [p[0], `${p[1]} (${p[2]}h–${p[3]}h)`]), 'dia');
+  $('c-estacao').innerHTML = '<option value="">Estação atual do RPG</option>' + opts(C.ESTACOES);
+  $('c-camada').innerHTML = opts(C.CAMADAS, 'superficie');
+  $('c-eventos').innerHTML = C.EVENTOS.map(e => `<label><input type="checkbox" value="${e[0]}">${esc(e[1])}</label>`).join('');
+  const hoje = new Date(); $('c-data').value = hoje.toISOString().slice(0, 10);
+}
+function atualizarLua(){
+  const f = C.faseDaLua(dataNarrada());
+  ['lua_cheia', 'lua_nova'].forEach(id => { const i = document.querySelector(`#c-eventos input[value="${id}"]`); if (i && i.dataset.auto !== 'manual') i.checked = f.id === id; });
+  $('c-lua').textContent = f.id ? `${C.labelDe('evento', f.id)} nesta data (marcado sozinho pela data).` : `Lua: dia ${Math.round(f.dias)} do ciclo de 29,5 dias.`;
+}
+function atualizarEstacaoAuto(){
+  $('c-estacao-auto').innerHTML = S.estacaoAtiva ? `Estação atual do RPG: <b>${esc(C.labelDe('estacao', S.estacaoAtiva))}</b>.` : '';
+}
+
+/* ── Tabela do local ──────────────────────────────────────── */
+function descreverEntrada(e){
+  if (!e) return '';
+  const partes = [];
+  partes.push(e.base ? 'Base ' + C.RARIDADE_LABEL[e.base] : 'Só sob condição');
+  (e.variacoes || []).forEach(v => partes.push(C.descreverQuando(v.quando) + ' → ' + C.RARIDADE_LABEL[v.raridade]));
+  return partes.join(' · ');
+}
+function render(){
+  const local = $('c-local').value;
+  if (!local) return;
+  const ctx = contexto();
+  const itens = uidsDoLocal(local).map(uid => ({ unidade: S.unidades[uid], entrada: entradaDe(uid, local) }));
+  const semCad = itens.filter(i => !completo(i.unidade));
+  const { pools, linhas } = C.montarPools(itens.filter(i => completo(i.unidade)), ctx);
+  S.ultimoPool = pools;
+  const busca = $('t-busca').value.trim().toLowerCase();
+  const filtra = l => !busca || l.unidade.nome.toLowerCase().includes(busca);
+  $('t-titulo').textContent = `Pokémon de ${local} (${linhas.length})`;
+  const grupos = [...C.RARIDADES.map(r => [r, linhas.filter(l => l.final === r)]), ['fora', linhas.filter(l => !l.final)]];
+  let html = `<table><thead><tr><th></th><th>Pokémon</th><th>Cadastro no local</th><th>O que vale agora</th><th>Raridade final</th><th></th></tr></thead><tbody>`;
+  for (const [r, ls] of grupos){
+    const vis = ls.filter(filtra).sort((a, b) => a.unidade.nome.localeCompare(b.unidade.nome, 'pt-BR'));
+    if (!vis.length) continue;
+    html += `<tr class="grupo"><td colspan="6">${r === 'fora' ? 'Não aparecem neste momento' : C.RARIDADE_LABEL[r]} (${vis.length})</td></tr>`;
+    for (const l of vis){
+      const uid = l.unidade.uid;
+      const motivo = [l.efetiva.motivo, l.motivoSazonal].filter(Boolean).join(' · ');
+      const notas = (l.entrada.notas || []).length ? `<div class="notas">${esc(l.entrada.notas.join(' · '))}</div>` : '';
+      html += `<tr class="${r === 'fora' ? 'fora' : ''} ${editado(uid, local) ? 'editado' : ''}">
+        <td><img loading="lazy" src="${esc(urlSprite(l.unidade.sprite))}" alt=""></td>
+        <td><b>${esc(l.unidade.nome)}</b>${notas}</td>
+        <td class="motivo muted">${esc(descreverEntrada(l.entrada))}</td>
+        <td class="motivo">${esc(motivo)}${l.peso !== 100 ? ` <span class="muted">(peso ${l.peso})</span>` : ''}</td>
+        <td>${rarTag(l.final)}</td>
+        <td><button class="mini" data-editar="${esc(uid)}">Editar</button></td></tr>`;
+    }
+  }
+  html += '</tbody></table>';
+  if (!linhas.length) html = '<div class="vazio">Nenhum Pokémon cadastrado neste local.</div>';
+  if (semCad.length) html += `<div class="auto" style="margin-top:8px">${semCad.length} Pokémon do local ficam fora do sorteio por cadastro incompleto (foto, habilidade ou gênero), como no site: ${esc(semCad.map(i => i.unidade.nome).join(', '))}.</div>`;
+  $('t-corpo').innerHTML = html;
+  renderRascunhoBarra();
+  if (S.editando) renderEditor();
+}
+function renderRascunhoBarra(){
+  const n = Object.values(S.rascunho).reduce((a, m) => a + Object.keys(m).length, 0);
+  $('rascunho-barra').innerHTML = n
+    ? `<span class="muted">${n} ${n === 1 ? 'edição' : 'edições'} no rascunho deste navegador (marcadas com a faixa amarela).</span><span class="esp"></span>
+       <button class="mini" id="rb-exp">Exportar rascunho (JSON)</button><button class="mini perigo" id="rb-desc">Descartar rascunho</button>`
+    : '<span class="muted">Sem edições. Clique em “Editar” para testar variações; nada é gravado no site.</span>';
+  if (n){
+    $('rb-exp').onclick = () => {
+      const blob = new Blob([JSON.stringify(S.rascunho, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'encontros_rascunho_teste.json'; a.click();
+    };
+    $('rb-desc').onclick = () => { if (confirm('Descartar todas as edições do rascunho?')){ S.rascunho = {}; salvarRascunho(); fecharEditor(); render(); } };
+  }
+}
+
+/* ── Rolagem ──────────────────────────────────────────────── */
+function rolar(){
+  render();
+  const n = Number($('r-qtd').value) || 1;
+  const res = C.rolar(S.ultimoPool, n);
+  $('r-res').innerHTML = res.map(x => !x ? '<div class="enc"><div class="nm">???</div><div class="mt">Nenhum Pokémon disponível neste momento.</div></div>' : `
+    <div class="enc"><img src="${esc(urlSprite(x.unidade.sprite))}" alt=""><div class="nm">${esc(x.unidade.nome)}</div>${rarTag(x.raridade)}
+      <div class="mt">${esc([x.efetiva.motivo, x.motivoSazonal].filter(Boolean).join(' · '))}${x.raridadeSorteada !== x.raridade ? `<br>Sorteou ${C.RARIDADE_LABEL[x.raridadeSorteada]}, faixa vazia` : ''}</div>
+      ${(x.entrada.notas || []).length ? `<div class="mt">${esc(x.entrada.notas.join(' · '))}</div>` : ''}</div>`).join('');
+}
+
+/* ── Editor ───────────────────────────────────────────────── */
+function fecharEditor(){ S.editando = null; $('editor').classList.remove('aberto'); }
+function abrirEditor(uid){
+  const local = $('c-local').value;
+  const e = entradaDe(uid, local) || { local, base: 'comum', variacoes: [], notas: [] };
+  S.editando = { uid, local, e: JSON.parse(JSON.stringify(C.normalizarV2(e))) };
+  $('editor').classList.add('aberto');
+  renderEditor();
+}
+function gravarEdicao(){
+  const { uid, local, e } = S.editando;
+  (S.rascunho[uid] = S.rascunho[uid] || {})[local] = C.normalizarV2(e);
+  salvarRascunho(); render();
+}
+function renderEditor(){
+  const ed = S.editando; if (!ed) return;
+  const u = S.unidades[ed.uid], e = ed.e;
+  const rarOpts = (sel, comAusente) => [...C.RARIDADES, ...(comAusente ? ['ausente'] : [])].map(r => `<option value="${r}"${r === sel ? ' selected' : ''}>${C.RARIDADE_LABEL[r]}</option>`).join('');
+  const catOpts = C.CATEGORIAS.map(c => `<option value="${c[0]}"${c[0] === 'clima' ? ' selected' : ''}>${c[1]}</option>`).join('');
+  const valOpts = cat => (C.CATEGORIAS.find(c => c[0] === cat)[2]).map(o => `<option value="${o[0]}">${esc(o[1])}</option>`).join('');
+  const vars = e.variacoes.map((v, i) => {
+    const chips = Object.keys(v.quando).flatMap(cat => (v.quando[cat] || []).map(val =>
+      `<span class="cond">${esc(C.catLabel(cat))}: ${esc(C.labelDe(cat, val))}<button data-rmc="${i}|${cat}|${val}" title="Tirar">✕</button></span>`)).join('');
+    return `<div class="var"><div class="conds">${chips || '<span class="muted">Sem condição: escolha abaixo</span>'}
+        <span style="flex:1"></span> →
+        <select data-vr="${i}" style="width:auto">${rarOpts(v.raridade, true)}</select>
+        <button class="mini perigo" data-rmv="${i}" title="Remover variação">🗑</button></div>
+      <div class="addc"><select data-addcat="${i}">${catOpts}</select><select data-addval="${i}">${valOpts('clima')}</select><button class="mini" data-addc="${i}">+ condição</button></div></div>`;
+  }).join('');
+  // Prévia: clima × período com a estação, camada e eventos de agora
+  const ctx0 = contexto();
+  const per = C.PERIODOS;
+  let mz = `<table class="matriz"><thead><tr><th></th>${per.map(p => `<th>${p[1]}</th>`).join('')}</tr></thead><tbody>`;
+  for (const [cl, lbl] of C.CLIMAS){
+    mz += `<tr><th style="text-align:left">${lbl}</th>${per.map(p => {
+      const { linhas } = C.montarPools([{ unidade: u, entrada: e }], { ...ctx0, clima: cl, periodo: p[0] });
+      return `<td>${rarTag(linhas[0].final).replace('Não aparece', '—')}</td>`; }).join('')}</tr>`;
+  }
+  mz += '</tbody></table>';
+  const orig = (S.porLocal[ed.local] || {})[ed.uid];
+  $('editor').innerHTML = `
+    <div class="barra"><img src="${esc(urlSprite(u.sprite))}" style="width:48px;height:48px;object-fit:contain"><div><b>${esc(u.nome)}</b><div class="muted">${esc(ed.local)}</div></div><span class="esp"></span><button id="ed-fechar">Fechar</button></div>
+    <label class="f">Raridade no local (base)</label>
+    <div class="row"><select id="ed-base"><option value="">Só sob condição (sem base)</option>${rarOpts(e.base, false)}</select>
+      <input type="number" id="ed-peso" min="1" max="100" value="${e.peso || 100}" title="Peso dentro da raridade (100 = normal)" style="max-width:110px"></div>
+    <label class="f">Variações</label>
+    ${vars || '<div class="muted" style="margin-bottom:8px">Nenhuma variação.</div>'}
+    <button class="mini" id="ed-addv">+ Variação</button>
+    <label class="f">Notas (aparecem no cartão; separe por vírgula)</label>
+    <input type="text" id="ed-notas" value="${esc((e.notas || []).join(', '))}">
+    <div class="barra" style="margin-top:12px">
+      <button class="mini perigo" id="ed-tirar">Tirar do local</button>
+      ${orig || editado(ed.uid, ed.local) ? '<button class="mini" id="ed-reset">Voltar ao original</button>' : ''}
+    </div>
+    <label class="f">Prévia: raridade final por clima e período (com a estação, camada e eventos escolhidos à esquerda)</label>
+    ${mz}
+    ${orig ? `<details style="margin-top:10px"><summary class="muted">Como estava no site (convertido)</summary><div class="motivo muted" style="margin-top:6px">${esc(descreverEntrada(orig))}${(orig.notas||[]).length ? ' · Notas: ' + esc(orig.notas.join(', ')) : ''}</div></details>` : ''}`;
+  const E = $('editor');
+  $('ed-fechar').onclick = fecharEditor;
+  $('ed-base').onchange = ev => { e.base = ev.target.value || null; gravarEdicao(); };
+  $('ed-peso').onchange = ev => { const n = Number(ev.target.value); if (n > 0 && n !== 100) e.peso = Math.min(100, n); else delete e.peso; gravarEdicao(); };
+  $('ed-notas').onchange = ev => { e.notas = ev.target.value.split(',').map(s => s.trim()).filter(Boolean); gravarEdicao(); };
+  $('ed-addv').onclick = () => { e.variacoes.push({ quando: {}, raridade: 'raro' }); renderEditor(); };
+  $('ed-tirar').onclick = () => { (S.rascunho[ed.uid] = S.rascunho[ed.uid] || {})[ed.local] = null; salvarRascunho(); fecharEditor(); render(); };
+  if ($('ed-reset')) $('ed-reset').onclick = () => { if (S.rascunho[ed.uid]){ delete S.rascunho[ed.uid][ed.local]; if (!Object.keys(S.rascunho[ed.uid]).length) delete S.rascunho[ed.uid]; salvarRascunho(); } abrirEditor(ed.uid); render(); };
+  E.querySelectorAll('[data-vr]').forEach(s => s.onchange = () => { e.variacoes[+s.dataset.vr].raridade = s.value; gravarEdicao(); });
+  E.querySelectorAll('[data-rmv]').forEach(b => b.onclick = () => { e.variacoes.splice(+b.dataset.rmv, 1); gravarEdicao(); });
+  E.querySelectorAll('[data-rmc]').forEach(b => b.onclick = () => {
+    const [i, cat, val] = b.dataset.rmc.split('|'); const q = e.variacoes[+i].quando;
+    q[cat] = (q[cat] || []).filter(x => x !== val); if (!q[cat].length) delete q[cat]; gravarEdicao(); });
+  E.querySelectorAll('[data-addcat]').forEach(s => s.onchange = () => { E.querySelector(`[data-addval="${s.dataset.addcat}"]`).innerHTML = valOpts(s.value); });
+  E.querySelectorAll('[data-addc]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.addc, cat = E.querySelector(`[data-addcat="${i}"]`).value, val = E.querySelector(`[data-addval="${i}"]`).value;
+    const q = e.variacoes[i].quando; q[cat] = q[cat] || []; if (!q[cat].includes(val)) q[cat].push(val);
+    if (Object.keys(q).length) gravarEdicao(); });
+}
+
+/* ── Painel da conversão ──────────────────────────────────── */
+function renderConversao(){
+  let pares = 0, semBase = 0, comVar = 0, sub = 0;
+  const subs = new Set();
+  for (const [local, m] of Object.entries(S.porLocal)){
+    if (local.includes(' · ')){ subs.add(local); sub += Object.keys(m).length; continue; }
+    for (const e of Object.values(m)){ pares++; if (!e.base) semBase++; if (e.variacoes.length) comVar++; }
+  }
+  $('conv').innerHTML = `
+    <p>${pares} pares Pokémon × local convertidos do formato atual. ${comVar} têm variações; ${semBase} não têm base (só aparecem sob condição).</p>
+    <p>${subs.size} sublocais criados a partir de Ambiente (${sub} cadastros): ${esc([...subs].sort().join(', '))}.</p>
+    <p>Superfície, Dive, Deep Dive e “Dentro de cavernas” viraram <b>camada</b>. Descrições (Em grupo, Próximo a flores…) viraram <b>notas</b>. “Ensolarado” virou Céu limpo e “Ventania” virou Ventania do Weather Cast.</p>
+    ${S.avisos.length ? `<div class="aviso"><b>${S.avisos.length} casos para revisar à mão:</b><br>${S.avisos.map(a => `${esc(S.unidades[a.uid] ? S.unidades[a.uid].nome : a.uid)} em ${esc(a.local)}: ${esc(a.avisos.join('; '))}`).join('<br>')}</div>` : ''}`;
+}
+
+/* ── Início ───────────────────────────────────────────────── */
+async function iniciar(){
+  montarControles();
+  const params = new URLSearchParams(location.search);
+  try { await carregarPokemon(); }
+  catch (e) { $('t-corpo').innerHTML = `<div class="vazio">Não consegui ler o pokemon.json: ${esc(e.message)}</div>`; return; }
+  const locais = todosLocais();
+  $('c-local').innerHTML = locais.map(l => `<option>${esc(l)}</option>`).join('');
+  $('c-local').value = params.get('local') && locais.includes(params.get('local')) ? params.get('local') : (locais.includes('Koen City') ? 'Koen City' : locais[0]);
+  $('dl-pk').innerHTML = Object.values(S.unidades).filter(completo).map(u => `<option value="${esc(u.nome)}">`).join('');
+  renderConversao();
+  atualizarLua();
+  render();
+  try { await carregarWeatherCast(); } catch (e) { console.warn('[encontros-teste] Weather Cast:', e); }
+  atualizarEstacaoAuto(); atualizarClimaAuto(); render();
+
+  const tudo = () => { atualizarClimaAuto(); render(); };
+  ['c-local', 'c-clima', 'c-periodo', 'c-estacao', 'c-camada'].forEach(id => $(id).addEventListener('change', tudo));
+  $('c-data').addEventListener('change', () => { atualizarLua(); tudo(); });
+  $('c-eventos').addEventListener('change', ev => { if (ev.target.value === 'lua_cheia' || ev.target.value === 'lua_nova') ev.target.dataset.auto = 'manual'; render(); });
+  $('c-hora').addEventListener('input', () => { const p = C.periodoDaHora($('c-hora').value); if (p && $('c-hora').value !== ''){ $('c-periodo').value = p; render(); } });
+  $('c-periodo').addEventListener('change', () => { $('c-hora').value = ''; });
+  $('t-busca').addEventListener('input', render);
+  $('t-add').addEventListener('change', () => {
+    const nome = $('t-add').value.trim().toLowerCase(); $('t-add').value = '';
+    const u = Object.values(S.unidades).find(x => x.nome.toLowerCase() === nome);
+    if (!u) return;
+    const local = $('c-local').value;
+    if (!entradaDe(u.uid, local)){ (S.rascunho[u.uid] = S.rascunho[u.uid] || {})[local] = { local, base: 'comum', variacoes: [], notas: [] }; salvarRascunho(); }
+    render(); abrirEditor(u.uid);
+  });
+  $('t-corpo').addEventListener('click', ev => { const b = ev.target.closest('[data-editar]'); if (b) abrirEditor(b.dataset.editar); });
+  $('r-rolar').addEventListener('click', rolar);
+}
+iniciar();
+})();
+</script>
+</body>
+</html>

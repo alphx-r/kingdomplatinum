@@ -804,6 +804,9 @@
     neblina:    { terra: 0.85, fly: 0.7, taxi: 0.8, surf: 0.85, balsa: 0.8 },
     chuva:      { terra: 0.85, fly: 0.85, taxi: 0.9, surf: 0.9, balsa: 0.95 },
     cinzas:     { terra: 0.7, fly: null, taxi: null, surf: 0.8, balsa: 0.8 },
+    garoa:      { terra: 0.95, fly: 0.95, taxi: 1, surf: 1, balsa: 1 },
+    granizo:    { terra: 0.7, fly: null, taxi: 0.7, surf: 0.8, balsa: 0.8 },
+    areia:      { terra: 0.6, fly: 0.6, taxi: 0.7, surf: 1, balsa: 1 },
   };
   const CAT_LABEL = { terra: 'por terra', fly: 'Fly', taxi: 'Flying Táxi', surf: 'Surf', mergulho: 'Dive', balsa: 'a balsa' };
   Object.values(CLIMA_VIAGEM).forEach(r => { r.mergulho = 1; }); // debaixo d'água o tempo não atrapalha
@@ -1671,7 +1674,7 @@
   // Ordem fixa: cabeçalho (foto, nome, quem é, situação) → Agora (onde está + clima) → Viagem (rota,
   // progresso, horários, duração, transporte, ritmo) → Destino (clima previsto na chegada) → Ações.
   // Clima só aparece para o dono do personagem e para a administração: o resto do mundo é no Weather Cast.
-  const COND_ICO = { sol: '☀️', parcial: '⛅', nublado: '☁️', neblina: '🌫️', chuva: '🌧️', tempestade: '⛈️', neve: '❄️', vento: '💨', cinzas: '🌋', escuro: '🌑', lua: '🌙' };
+  const COND_ICO = { sol: '☀️', parcial: '⛅', nublado: '☁️', neblina: '🌫️', chuva: '🌧️', tempestade: '⛈️', neve: '❄️', vento: '💨', cinzas: '🌋', escuro: '🌑', lua: '🌙', garoa: '🌦️', granizo: '🧊', areia: '🏜️' };
   const podeVerClima = v => !v.simulada && (ehMeu(v) || staffOk());
   function climaResumo(pPct, data, ref) {
     if (!WC() || !pPct) return null;
