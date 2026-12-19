@@ -2580,20 +2580,17 @@
       camada: g.camada || 'superficie', altitude: g.altitude != null && g.altitude !== '' ? Number(g.altitude) : null,
     };
   }
-  // Mesmos dados que o Weather Cast real lê (só leitura): pins norte/sul, estação, trava de latitude, eventos.
+  // Mesmos dados que o Weather Cast lê (só leitura): estação e eventos forçados. Gradiente de latitude e pins norte/sul
+  // foram retirados (dez/2026): as zonas desenhadas já definem o clima de cada região.
   async function carregarClimaCfg() {
     if (!WC() || typeof dbGet !== 'function') { aplicarEventos(); return; }
     try {
-      const [pins, est, cfg, ovr] = await Promise.all([
-        dbGet('map_climate_pontos', 'select=*'), dbGet('config', 'select=valor&chave=eq.estacao_ativa'),
-        dbGet('weathercast_config', 'select=chave,valor'), dbGet('weathercast_overrides', 'select=*&ativo=is.true'),
+      const [est, ovr] = await Promise.all([
+        dbGet('config', 'select=valor&chave=eq.estacao_ativa'), dbGet('weathercast_overrides', 'select=*&ativo=is.true'),
       ]);
-      const acha = id => (pins || []).find(p => (p.nome || p.nota) === id);
-      const pin = r => r ? { x: Number(r.x), y: yDoBanco(r.y), ajuste: Number(r.ajuste) } : null; // pins do banco: sistema do mapa antigo
-      const c = {}; (cfg || []).forEach(r => { c[r.chave] = r.valor; });
       rtEstAtiva = est && est[0] && est[0].valor || null;
       rtOvrReais = ovr || [];
-      WC().configurar({ pinsClimaticos: { norte: pin(acha('pin_norte')), sul: pin(acha('pin_sul')) }, limiteLatitude: c.limite_latitude || null, estacaoAtiva: rtEstAtiva });
+      WC().configurar({ pinsClimaticos: { norte: null, sul: null }, limiteLatitude: { ativo: false }, estacaoAtiva: rtEstAtiva });
     } catch (e) { console.warn('[rotas] clima: usando padrões', e); }
     aplicarEventos();
     rtCalorCache = null;
