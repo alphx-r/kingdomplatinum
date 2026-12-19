@@ -1301,6 +1301,7 @@
     desenharPainel(); rtRender();
   }
   function desenharPainel() {
+    if (!pkTranspOk(rtTransp)) { rtTransp = 'pe'; rtOpcoes = null; }
     document.querySelectorAll('#rtPanel .rt-so-adm').forEach(x => { x.style.display = staffOk() ? '' : 'none'; });
     // Rede, Clima e Ajustes são só da administração (no modo player fica só a Viagem)
     if (rtAba !== 'viagem' && !staffOk()) { rtAba = 'viagem'; rtDraw = null; rtVert = null; document.querySelectorAll('#rtPanel .rt-tabs button').forEach(x => x.classList.toggle('on', x.dataset.aba === 'viagem')); }
@@ -1746,6 +1747,7 @@
   function iniciarViagem() {
     const o = opcaoSelecionada();
     if (!rtFicha) return toast('Escolha o personagem que vai viajar.');
+    if (!pkTranspOk(rtTransp)) { rtTransp = 'pe'; desenharPainel(); rtRender(); return toast('Para viajar com Pokémon, o Time do personagem precisa ter um Pokémon com Ride ou Fly.'); }
     if (!o || o.bloq.length) return toast('Escolha um caminho disponível.');
     if (ocupadoFora(rtFicha)) return toast('Este personagem já está em viagem (ou com partida agendada). Interrompa, cancele ou use "Modificar".');
     if (!partidaOk()) return toast('A partida precisa ser a posição atual do personagem.');
@@ -2210,17 +2212,20 @@
       ${emViagem(rtFicha) ? '' : htmlGrupo() + htmlAgendar()}
       ${htmlDiario()}
       <label class="rt-lbl">Transporte</label>
-      <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => { const on = t.id === 'montaria' ? ehPk(rtTransp) : rtTransp === t.id; return `<button class="${on ? 'on' : ''}" onclick="RTRotas.setTransp('${t.id === 'montaria' ? (rtPk.ride ? 'ride' : rtPk.fly ? 'fly' : 'montaria') : t.id}')" title="${esc(t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`; }).join('')}</div>
+      <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => { const on = t.id === 'montaria' ? ehPk(rtTransp) : rtTransp === t.id, semPk = t.id === 'montaria' && !temPkTransporte(); return `<button class="${on ? 'on' : ''}${semPk ? ' off' : ''}" ${semPk ? 'disabled' : `onclick="RTRotas.setTransp('${t.id === 'montaria' ? (pkEf('ride') ? 'ride' : 'fly') : t.id}')"`} title="${esc(semPk ? (rtFicha ? 'Nenhum Pokémon do Time tem Ride ou Fly' : 'Escolha o personagem: só Pokémon do Time com Ride ou Fly levam o grupo') : t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`; }).join('')}</div>
       ${ehPk(rtTransp) ? htmlFuncaoPk() : ''}
       <label class="rt-lbl">O grupo possui</label>
       <div class="rt-chips rt-chips-sm">${RT_REQUISITOS.map(q => { const pk = reqPorPk(q); return pk ? `<button class="on rt-auto" title="Liberado por ${esc(pk.rotulo)} (Time)">${esc(q)} · ${esc(pk.rotulo)}</button>` : `<button class="${rtReqs.has(q) ? 'on' : ''}" onclick="RTRotas.toggleReq('${esc(q)}')">${esc(q)}</button>`; }).join('')}</div>
       <div id="rtRes">${htmlResultado()}</div>`;
   }
   const ehPk = id => id === 'montaria' || id === 'ride' || id === 'fly';
+  // Pokémon como transporte só com um Pokémon de verdade no Time (Ride ou Fly); sem isso não há montaria genérica
+  const temPkTransporte = () => !!(pkEf('ride') || pkEf('fly'));
+  const pkTranspOk = id => !ehPk(id) || (id === 'ride' ? !!pkEf('ride') : id === 'fly' ? !!pkEf('fly') : false);
   // Pokémon como transporte: escolhe a FUNÇÃO (Ride em terra, Fly em linha reta). Surf e Escalada entram sozinhos no terreno.
   function htmlFuncaoPk() {
     const b = (id, rot, sub, ok) => `<button class="${rtTransp === id ? 'on' : ''}${ok ? '' : ' off'}" ${ok ? `onclick="RTRotas.setTransp('${id}')"` : 'disabled'}>${rot}<small>${esc(sub)}</small></button>`;
-    if (!rtTime) return `<div class="rt-pk-func">${b('montaria', 'Montaria genérica', '40 km/h', true)}</div><div class="rt-dica">Escolha o personagem para usar os Pokémon do Time (Ride, Fly, Surf e Escalada).</div>`;
+    if (!rtTime) return `<div class="rt-dica">Escolha o personagem para usar os Pokémon do Time (Ride, Fly, Surf e Escalada).</div>`;
     const sub = m => { const p = pkEf(m); return p ? p.rotulo + ' · ' + p.vel + ' km/h' + (p.limitado ? ' (grupo)' : '') : rtPk[m] ? faltaNoGrupo(m) + ' não tem' : 'ninguém do Time'; };
     return `<div class="rt-pk-func">${b('ride', 'Ride', sub('ride'), !!pkEf('ride'))}${b('fly', 'Fly', sub('fly'), !!pkEf('fly'))}</div>
       <div class="rt-dica">${rtTransp === 'fly' ? 'Fly vai em linha reta de onde o grupo está até o destino, sem depender de estrada nem de terreno.' : 'Ride segue os caminhos da rede; a velocidade muda com o terreno.'}${pkEf('surf') ? ' No mar, Surf com ' + esc(rtPk.surf.rotulo) + '.' : ''}${pkEf('escalada') ? ' Na montanha, Escalada com ' + esc(rtPk.escalada.rotulo) + '.' : ''}</div>`;
@@ -2317,17 +2322,15 @@
         <div><b>${fmtKmFaixa(o)}</b><span>${esc(o.tipo.label)}</span></div>
         <div><b>${o.real ? fmtFaixaReal(o) : fmtFaixa(o)}</b><span>${o.aPe ? 'tempo a pé' : esc(trDe(rtTransp).label)}${o.real ? ' · com descansos' : ''}</span></div>
       </div>
-      ${(o.climaAv || []).map(a => `<div class="rt-aviso rt-aviso-clima">⛅ ${esc(a)}.</div>`).join('')}
+      ${(o.climaAv || []).length ? sec('vj-clima', '⛅ O tempo na rota', o.climaAv.length + (o.climaAv.length > 1 ? ' trechos' : ' trecho'), o.climaAv.map(a => `<div class="rt-aviso rt-aviso-clima">${esc(a)}.</div>`).join('')) : ''}
       ${htmlConsumo(o)}
       ${botaoIniciar(o)}
       ${o.bloq.length ? `<div class="rt-erro">Este caminho não está disponível agora: ${o.bloq.map(esc).join(' · ')}.</div>` : ''}
       ${(o.avisoVoo || []).map(a => `<div class="rt-aviso">${esc(a)}.</div>`).join('')}
       ${faixaOrig}${diasTxt}
-      <div class="rt-sub">Passa por</div>
-      <div class="rt-nos">${o.nos.map(id => `<span${semPouso(id) && !virtual(id) ? ' title="sem pouso de Flying Táxi"' : ''}>${esc(nomeDe(id))}</span>`).join('<i>›</i>')}</div>
-      <div class="rt-sub">Itinerário</div>
-      <ol class="rt-passos">${itens}${extras}</ol>
-      ${biomas.length ? `<div class="rt-sub">Encontros possíveis no caminho</div><div class="rt-biomas">${biomas.join('<br>')}</div>` : ''}
+      ${sec('vj-nos', 'Passa por', o.nos.length, `<div class="rt-nos">${o.nos.map(id => `<span${semPouso(id) && !virtual(id) ? ' title="sem pouso de Flying Táxi"' : ''}>${esc(nomeDe(id))}</span>`).join('<i>›</i>')}</div>`)}
+      ${sec('vj-itin', 'Itinerário <small>(trechos mais lentos e mais rápidos)</small>', grupos.size, `<ol class="rt-passos">${itens}${extras}</ol>`)}
+      ${biomas.length ? sec('vj-enc', 'Encontros possíveis no caminho', biomas.length, `<div class="rt-biomas">${biomas.join('<br>')}</div>`) : ''}
       </div>`;
   }
   function atualizarResultado() {
@@ -3919,7 +3922,7 @@
       if (rtDest === '__o') rtDest = '__d';
       desenharPainel(); rtRender();
     },
-    setTransp(id) { rtTransp = id; desenharPainel(); rtRender(); },
+    setTransp(id) { if (!pkTranspOk(id)) { toast('Para viajar com Pokémon, o Time do personagem precisa ter um Pokémon com Ride ou Fly.'); id = 'pe'; } rtTransp = id; desenharPainel(); rtRender(); },
     agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo, cancelarNatural,
     setEvAtivo(t, v) { RT.eventos_ativos = Object.assign({}, RT.eventos_ativos || {}, { [t]: !!v }); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes(); },
     setClimaRota(v) { RT.clima_rota = !!v; salvar(); rtClimaCache.clear(); desenharPainel(); rtRender(); },
