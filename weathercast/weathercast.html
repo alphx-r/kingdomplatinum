@@ -500,6 +500,7 @@
 </div>
 
 <script src="/weathercast/weathercast_calc.js"></script>
+<script src="/weathercast/clima_mapa.js"></script>
 <script>
 /* ══════════════════════════════════════════════════════════════
    SUPABASE — mesma config do datadex_adm, somente leitura de "locais"
@@ -1049,6 +1050,28 @@ function initUI(){
   });
 }
 
+// Liga o Weather Cast ao mapa: locais que existem no mapa e ficam dentro de uma zona desenhada passam a
+// usar o clima do ponto deles (zonas, microclimas, altitude, camada, eventos naturais) — o mesmo do /mapa.
+// Se a rede ou os locais do mapa não carregarem, tudo continua no cálculo antigo.
+async function ligarAoMapa(pinsClimaticos){
+  if (typeof ClimaMapa === 'undefined') return;
+  try {
+    const [rj, lr] = await Promise.all([
+      fetch('/api/ficha-salvar?mapa=1').then(r => r.ok ? r.json() : null),
+      fetch(`${OLD_SUPA_URL}/rest/v1/map_locais?select=local_id,nome,x,y,excluido`, { headers: OLD_SH }).then(r => r.ok ? r.json() : [])
+    ]);
+    const rede = rj && rj.rede;
+    if (!rede) return;
+    const locais = (lr || []).filter(l => !l.excluido).map(l => ({ id: l.local_id, nome: l.nome, x: Number(l.x), y: ClimaMapa.yNovo(l.y) }));
+    const conv = p => p ? Object.assign({}, p, { y: ClimaMapa.yNovo(p.y) }) : null;
+    MAPA_LIGADO = ClimaMapa.ligar(WeathercastCalc, rede, locais, {
+      overridesReais: WEATHER_OVERRIDES, estacao: ESTACAO_ATIVA,
+      pins: pinsClimaticos ? { norte: conv(pinsClimaticos.norte), sul: conv(pinsClimaticos.sul) } : null
+    });
+  } catch(e){ console.warn('[weathercast] mapa não ligado, usando o cálculo antigo:', e); }
+}
+let MAPA_LIGADO = null;
+
 async function boot(){
   initUI();
   if (typeof WeathercastCalc === 'undefined'){
@@ -1084,6 +1107,8 @@ async function boot(){
       limiteLatitude: WEATHERCAST_CONFIG.limite_latitude || null,
       estacaoAtiva: ESTACAO_ATIVA
     });
+
+    await ligarAoMapa(pinsClimaticos);
 
     PLAYER_LOGADO = lerPlayerLogado();
     if (PLAYER_LOGADO){

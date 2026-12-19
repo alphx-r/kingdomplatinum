@@ -232,6 +232,28 @@
         <tbody id="ev-tbody"><tr><td colspan="6" class="empty-row">carregando…</td></tr></tbody>
       </table>
     </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">🌀 Eventos naturais automáticos (mapa)</div>
+        <span class="badge" id="nat-badge">—</span>
+      </div>
+      <div class="card-sub">
+        Surgem sozinhos nas zonas e microclimas desenhados no <a href="/mapa">mapa</a>: cada área escolhe, no editor dela
+        (aba Clima do mapa), quais eventos podem acontecer ali e a chance por semana. O sorteio é o mesmo para todo mundo.
+        Aqui dá para ver os das próximas semanas e cancelar ou restaurar cada um. Para forçar um evento, use a tabela acima.
+        Cancelar pede o nome e a senha do seu player (os mesmos do mapa).
+      </div>
+      <div class="form-grid" id="nat-login" style="display:none">
+        <div class="field"><label>Nome do player</label><input type="text" id="nat-nome" autocomplete="username"></div>
+        <div class="field"><label>Senha do player</label><input type="password" id="nat-senha" autocomplete="current-password"></div>
+      </div>
+      <table class="list">
+        <thead><tr><th>Período</th><th>Evento</th><th>Onde</th><th>Temp.</th><th>Status</th><th></th></tr></thead>
+        <tbody id="nat-tbody"><tr><td colspan="6" class="empty-row">carregando…</td></tr></tbody>
+      </table>
+      <span class="fb-err" id="nat-fb-err"></span>
+    </div>
     </div>
 
     <!-- LIMITE DE LATITUDE -->
@@ -308,6 +330,7 @@
 </div>
 
 <script src="/weathercast/weathercast_calc.js"></script>
+<script src="/weathercast/clima_mapa.js"></script>
 <script>
 /* ══════════════════════════════════════════════════════════════
    SUPABASE — dois projetos, igual ao weathercast.html:
@@ -466,7 +489,75 @@ async function carregarTudo(){
     limiteLatitude: WEATHERCAST_CONFIG.limite_latitude || null,
     estacaoAtiva: ESTACAO_REAL
   });
+  await ligarAoMapa();
+  renderNaturais();
   renderExplicacao();
+}
+
+/* ══════════════════════════════════════════════════════════════
+   MAPA — o clima dos locais que existem no mapa (dentro de uma zona
+   desenhada) vem do ponto deles no mapa: zonas, microclimas, altitude,
+   camada e eventos naturais (weathercast/clima_mapa.js). Igual ao /mapa.
+   ══════════════════════════════════════════════════════════════ */
+let REDE_MAPA = null, MAPA_LIGADO = null, LOCAIS_MAPA = [];
+async function ligarAoMapa(){
+  if (typeof ClimaMapa === 'undefined') return;
+  try {
+    const [rj, lr] = await Promise.all([
+      fetch('/api/ficha-salvar?mapa=1', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
+      LOCAIS_MAPA.length ? Promise.resolve(null) : sbGet('map_locais', 'select=local_id,nome,x,y,excluido').catch(() => [])
+    ]);
+    REDE_MAPA = rj && rj.rede;
+    if (lr) LOCAIS_MAPA = (lr || []).filter(l => !l.excluido).map(l => ({ id: l.local_id, nome: l.nome, x: Number(l.x), y: ClimaMapa.yNovo(l.y) }));
+    aplicarMapa();
+  } catch(e){ console.warn('[weathercast_adm] mapa não ligado:', e); }
+}
+function aplicarMapa(){
+  if (!REDE_MAPA || typeof ClimaMapa === 'undefined') return;
+  const conv = p => p ? Object.assign({}, p, { y: ClimaMapa.yNovo(p.y) }) : null;
+  MAPA_LIGADO = ClimaMapa.ligar(WeathercastCalc, REDE_MAPA, LOCAIS_MAPA, {
+    overridesReais: (EVENTOS || []).filter(e => e.ativo !== false), estacao: ESTACAO_REAL,
+    pins: { norte: conv(PINS.norte), sul: conv(PINS.sul) }
+  });
+}
+function renderNaturais(){
+  const tb = document.getElementById('nat-tbody'), badge = document.getElementById('nat-badge');
+  if (!tb) return;
+  if (!REDE_MAPA){ tb.innerHTML = '<tr><td colspan="6" class="empty-row">Não consegui ler a rede do mapa.</td></tr>'; return; }
+  const l = (MAPA_LIGADO && MAPA_LIGADO.nat) || [];
+  const hoje = ClimaMapa.hojeStr();
+  const fim = l.filter(e => e.data_fim >= hoje).sort((a, b) => a.data_inicio.localeCompare(b.data_inicio));
+  if (badge) badge.textContent = fim.length ? fim.filter(e => !e.cancelado).length + ' previsto(s)' : 'nenhum';
+  document.getElementById('nat-login').style.display = fim.length ? '' : 'none';
+  if (!fim.length){ tb.innerHTML = '<tr><td colspan="6" class="empty-row">Nenhum evento natural nas próximas semanas (ou nenhuma área com eventos ligados no mapa).</td></tr>'; return; }
+  const fmt = d => d.split('-').reverse().slice(0, 2).join('/');
+  tb.innerHTML = fim.map(e => {
+    const m = ClimaMapa.evModelo(e.tipo) || {}, agora = e.data_inicio <= hoje;
+    const st = e.cancelado ? 'cancelado' : agora ? 'acontecendo' : 'previsto';
+    return `<tr style="${e.cancelado ? 'opacity:.55' : ''}">
+      <td>${fmt(e.data_inicio)} → ${fmt(e.data_fim)}</td>
+      <td>${m.ico || ''} ${m.nome || e.tipo}</td>
+      <td>${e.area_tipo === 'micro' ? 'microclima' : 'zona'} ${e.area_nome || ''}</td>
+      <td>${e.temp_min != null ? e.temp_min + '° a ' + e.temp_max + '°' : '—'}</td>
+      <td>${st}</td>
+      <td><button class="btn btn-sm" onclick="natAlternar('${e.id}', ${e.cancelado ? 'false' : 'true'})">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></td>
+    </tr>`;
+  }).join('');
+}
+async function natAlternar(id, cancelar){
+  const err = document.getElementById('nat-fb-err');
+  const nome = document.getElementById('nat-nome').value.trim(), senha = document.getElementById('nat-senha').value;
+  err.style.display = 'none';
+  if (!nome || !senha){ err.textContent = 'Preencha o nome e a senha do seu player.'; err.style.display = 'inline'; return; }
+  try {
+    const r = await fetch('/api/ficha-salvar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'mapa_natural', adm_nome: nome, adm_senha: senha, id, cancelar }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Erro ' + r.status);
+    REDE_MAPA.eventos_cancelados = j.eventos_cancelados || [];
+    aplicarMapa();
+    renderNaturais(); renderExplicacao();
+  } catch(e){ err.textContent = 'Não foi possível: ' + e.message; err.style.display = 'inline'; }
 }
 
 async function carregarLocais(){
