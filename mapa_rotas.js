@@ -308,16 +308,7 @@
     try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {}
     if (!salvarL.length && !remover.length) return Promise.resolve(true);
     const p = vjFila.then(async () => {
-      const body = { action: 'mapa_viagens', salvar: salvarL, remover, por: (sessaoPlayer() || {}).nome || undefined };
-      if (staffOk()) {
-        const c = await KPAdm.cred('Confirme a senha do seu player para salvar as viagens.');
-        if (!c) throw new Error('sem senha, nada foi gravado');
-        body.adm_nome = c.n; body.adm_senha = c.s;
-      } else {
-        const tk = tokenFicha();
-        if (!tk) throw new Error('entre no Fichário com o seu player para viajar');
-        body.token = tk;
-      }
+      const body = await comAuth({ action: 'mapa_viagens', salvar: salvarL, remover, por: (sessaoPlayer() || {}).nome || undefined }, 'Confirme a senha do seu player para salvar as viagens.');
       const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (body.adm_nome && (r.status === 401 || r.status === 403)) KPAdm.credLimpar(); throw new Error(j.error || 'Erro ' + r.status); }
@@ -333,6 +324,78 @@
     vjFila = p;
     return p;
   }
+  // credenciais para gravar: staff (nome+senha do player) ou token da ficha
+  async function comAuth(body, msg) {
+    if (staffOk()) {
+      const c = await KPAdm.cred(msg || 'Confirme a senha do seu player.');
+      if (!c) throw new Error('sem senha, nada foi gravado');
+      body.adm_nome = c.n; body.adm_senha = c.s;
+    } else {
+      const tk = tokenFicha();
+      if (!tk) throw new Error('entre no Fichário com o seu player para viajar');
+      body.token = tk;
+    }
+    return body;
+  }
+
+  // ── Convites de viagem em grupo (personagem de outro player só entra se o dono aceitar) ──
+  // Ficam no servidor fora da lista de viagens: ninguém sai do lugar até todos aceitarem (api/_mapa.js).
+  let VJC = [];
+  const CONV_VISTO = 'mapa_convites_vistos';
+  const convVistos = () => { try { return JSON.parse(localStorage.getItem(CONV_VISTO) || '[]'); } catch (e) { return []; } };
+  const meuSlug = slug => (rtFichas || []).some(e => e.slug === slug) && !staffOk();
+  async function apiConvite(body) {
+    await comAuth(body, 'Confirme a senha do seu player para responder ao convite.');
+    body.action = 'mapa_convite'; body.por = (sessaoPlayer() || {}).nome || undefined;
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { if (body.adm_nome && (r.status === 401 || r.status === 403)) KPAdm.credLimpar(); throw new Error(j.error || 'Erro ' + r.status); }
+    if (Array.isArray(j.convites)) VJC = j.convites;
+    if (Array.isArray(j.viagens)) { VJ.viagens = j.viagens; baseVJ(); try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {} }
+    return j;
+  }
+  async function responderConvite(id, slug, aceitar) {
+    try {
+      const j = await apiConvite({ op: 'responder', id, slug, resposta: aceitar ? 'aceitar' : 'recusar' });
+      toast(!aceitar ? 'Convite recusado.' : j.ativada ? 'Todos aceitaram: a viagem começou!' : 'Convite aceito. A viagem sai quando todos aceitarem.');
+    } catch (e) { toast('Não foi possível responder: ' + e.message + '.'); }
+    desenharConvites(); atualizarViajantes(); rtRender(); if (rtAba === 'viagem' && painelAberto()) desenharPainel();
+  }
+  async function cancelarConvite(id) {
+    if (!await confirmar('Cancelar este convite de viagem?')) return;
+    try { await apiConvite({ op: 'cancelar', id }); toast('Convite cancelado.'); } catch (e) { toast('Não foi possível cancelar: ' + e.message + '.'); }
+    desenharConvites();
+  }
+  function fecharAvisoConvite(id) { const v = convVistos(); v.push(id); try { localStorage.setItem(CONV_VISTO, JSON.stringify(v.slice(-100))); } catch (e) {} desenharConvites(); }
+  let convNotificados = new Set();
+  function desenharConvites() {
+    let box = $('rtConvites');
+    if (!box) { box = document.createElement('div'); box.id = 'rtConvites'; document.body.appendChild(box); }
+    const vistos = new Set(convVistos()), itens = [];
+    const desc = v => `${esc(v.origNome || '?')} → ${esc(v.destNome || '?')} · ${esc(v.transp || '')}${v.chegada && v.partida ? ' · ' + fmtH((v.chegada - v.partida) / H_MS) : ''}${v.partida > agora() + 60000 ? ' · saída ' + new Date(v.partida).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}`;
+    for (const c of VJC) {
+      const v = c.viagem || {}, lider = esc(v.nome || v.ficha), quem = (v.dono && v.dono.nome) ? ' (' + esc(v.dono.nome) + ')' : '';
+      const meus = Object.keys(c.estados || {}).filter(meuSlug);
+      if (c.estado === 'pendente') {
+        meus.filter(sl => c.estados[sl] === 'pendente').forEach(sl => {
+          itens.push(`<div class="rt-conv"><div><b>${lider}</b>${quem} convidou <b>${esc(nomeFicha(sl))}</b> para viajar junto.<small>${desc(v)}</small></div>
+            <div class="rt-conv-bts"><button class="rt-btn rt-btn-p" onclick="RTRotas.responderConvite('${esc(c.id)}','${esc(sl)}',true)">Aceitar</button><button class="rt-btn" onclick="RTRotas.responderConvite('${esc(c.id)}','${esc(sl)}',false)">Recusar</button></div></div>`);
+          if (!convNotificados.has(c.id + sl)) { convNotificados.add(c.id + sl); if (vjNotif && 'Notification' in window && Notification.permission === 'granted') { try { new Notification('Mapa de Nendo', { body: `${v.nome || v.ficha} convidou ${nomeFicha(sl)} para viajar: ${v.origNome || ''} → ${v.destNome || ''}`, tag: 'rtc-' + c.id }); } catch (e) {} } }
+        });
+        if (meuSlug(v.ficha)) {
+          const falta = Object.keys(c.estados).filter(k => c.estados[k] !== 'aceito').map(k => esc(nomeFicha(k)));
+          itens.push(`<div class="rt-conv rt-conv-esp"><div>Convite de <b>${lider}</b> esperando resposta de ${falta.join(', ')}.<small>${desc(v)}</small></div>
+            <div class="rt-conv-bts"><button class="rt-btn" onclick="RTRotas.cancelarConvite('${esc(c.id)}')">Cancelar convite</button></div></div>`);
+        }
+      } else if (meuSlug(v.ficha) && !vistos.has(c.id)) {
+        const txt = c.estado === 'recusado' ? `<b>${esc(nomeFicha(c.recusou))}</b> recusou o convite de viagem de <b>${lider}</b>.` : c.estado === 'aceito' ? `Todos aceitaram: a viagem de <b>${lider}</b> começou.` : '';
+        if (txt) itens.push(`<div class="rt-conv rt-conv-fim"><div>${txt}<small>${desc(v)}</small></div><div class="rt-conv-bts"><button class="rt-btn" onclick="RTRotas.fecharAvisoConvite('${esc(c.id)}')">OK</button></div></div>`);
+      }
+    }
+    box.innerHTML = itens.join('');
+    box.style.display = itens.length ? '' : 'none';
+  }
+
   // relê rede e viagens do servidor (ao abrir, a cada 2 min com a aba visível e ao voltar para a aba)
   let syncEm = 0;
   async function sincronizar() {
@@ -354,6 +417,7 @@
       const pend = VJ.viagens.some(v => vjBase.get(v.id) !== jsonV(v));
       if (!pend) { VJ.viagens = j.viagens; baseVJ(); try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {} if (VJ.viagens.length) carregarFichas(); checarChegadas(); }
     }
+    if (Array.isArray(j.convites)) { VJC = j.convites; if (VJC.length && !rtFichas) await carregarFichas(); desenharConvites(); }
     atualizarViajantes(); rtRender();
     if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores();
   }
@@ -1317,8 +1381,9 @@
 
   // ── Personagem e Pokémon do Time (ficha) ────────────────────────────────────
   // Lê a ficha pelo mesmo endpoint do Fichário (só leitura) e cruza o TIME PRINCIPAL com a
-  // tabela de capacidades (provisória, em Ajustes; no futuro virá da National Dex).
+  // campo Locomoção da National Dex.
   let rtFichas = null;        // índice das fichas visíveis (do player logado; staff vê todas)
+  let rtTodas = [];           // todas as fichas ativas (para convidar personagens de outros players)
   let rtFicha = '';           // slug escolhido
   let rtTime = null;          // [{ nome, apelido, level }] do Time Principal
   let rtFichaErro = '';
@@ -1337,6 +1402,7 @@
     try {
       const r = await fetch('/api/ficha-salvar?lista=1'); const j = await r.json();
       const lista = (Array.isArray(j) ? j : (j && (j.fichas || j.lista || j.index)) || []).filter(e => e && e.slug && e.desativada !== 'true');
+      rtTodas = lista.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
       const ses = sessaoPlayer(), staff = window.KPAdm && (KPAdm.isAdm() || KPAdm.pode());
       rtFichas = staff ? lista : lista.filter(e => ses && ((ses.id != null && String(e.player_id) === String(ses.id)) || (ses.nome && nrmPk(e.player) === nrmPk(ses.nome))));
       rtFichas.sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
@@ -1364,9 +1430,8 @@
     desenharPainel(); rtRender();
   }
   // Capacidades de locomoção: campo `locomocao` da National Dex (pokemon.json no kpfichas_db, preenchido na
-  // National Dex adm, também por forma). A tabela antiga de Ajustes (RT.capacidades) só vale para espécies
-  // que a Dex ainda não tem preenchidas.
-  let DEX_CAP = null, dexCapP = null;
+  // National Dex adm, também por forma). A antiga tabela de Ajustes (RT.capacidades) saiu.
+  let DEX_CAP = null, dexCapP = null, DEX_RAW = [];
   function carregarDexCap() {
     if (dexCapP) return dexCapP;
     dexCapP = (async () => {
@@ -1382,6 +1447,7 @@
         try {
           const r = await fetch(u); if (!r.ok) continue;
           const d = await r.json(); if (!Array.isArray(d)) continue;
+          DEX_RAW = d;
           d.forEach(p => { put(p.name, p.locomocao); (p.formas_alt || []).forEach(f => { if (f && f.nome) put(f.nome, f.locomocao && Object.keys(f.locomocao).length ? f.locomocao : p.locomocao); }); });
           break;
         } catch (e) {}
@@ -1390,7 +1456,7 @@
     })();
     return dexCapP;
   }
-  const capDe = especie => (DEX_CAP && DEX_CAP[nrmPk(especie)]) || (RT.capacidades || {})[nrmPk(especie)] || null;
+  const capDe = especie => (DEX_CAP && DEX_CAP[nrmPk(especie)]) || null;
   function capazes(modo) {
     return (rtTime || []).map((x, i) => { const c = capDe(x.nome), v = c ? num(c[modo]) : 0; return v > 0 ? { i, nome: x.nome, apelido: x.apelido, rotulo: x.apelido && nrmPk(x.apelido) !== nrmPk(x.nome) ? x.apelido + ' (' + x.nome + ')' : x.nome, vel: v, ritmo: c.ritmo || '' } : null; })
       .filter(Boolean).sort((a, b) => b.vel - a.vel);
@@ -1412,8 +1478,9 @@
   const faltaNoGrupo = m => rtPk[m] ? (rtGrupo.find(g => !melhorVel(g.time, m)) || {}).nome || '' : '';
   async function addGrupo(slug) {
     if (!slug || slug === rtFicha || rtGrupo.some(g => g.slug === slug)) return;
-    const e = (rtFichas || []).find(x => x.slug === slug);
-    const g = { slug, nome: nomeFicha(slug), time: null, img: (e && e.foto) || '', dono: slug === FICHA_TESTE ? sessaoPlayer() : e ? { id: e.player_id ?? null, nome: e.player || '' } : null };
+    const proprio = (rtFichas || []).some(x => x.slug === slug);
+    const e = (rtFichas || []).find(x => x.slug === slug) || rtTodas.find(x => x.slug === slug);
+    const g = { slug, nome: (e && e.nome) || nomeFicha(slug), time: null, img: (e && e.foto) || '', dono: e ? { id: e.player_id ?? null, nome: e.player || '' } : null, convidado: !proprio && !staffOk() };
     rtGrupo.push(g); desenharPainel();
     try {
       if (slug === FICHA_TESTE) g.time = timeTeste();
@@ -1439,11 +1506,14 @@
   function htmlGrupo() {
     if (!rtFicha || !rtTime) return '';
     const fichas = (rtFichas || []).filter(e => e.slug !== rtFicha && !rtGrupo.some(g => g.slug === e.slug));
+    const outras = staffOk() ? [] : rtTodas.filter(e => e.slug !== rtFicha && !fichas.some(x => x.slug === e.slug) && !rtGrupo.some(g => g.slug === e.slug) && !(rtFichas || []).some(x => x.slug === e.slug));
+    const opt = e => `<option value="${esc(e.slug)}">${esc(e.nome)}${e.player ? ' · ' + esc(e.player) : ''}</option>`;
     const lim = MODOS_PK.filter(m => rtPk[m.id] && pkEf(m.id) && pkEf(m.id).limitado).map(m => `${m.label} a ${pkEf(m.id).vel} km/h`);
     const sem = MODOS_PK.map(m => faltaNoGrupo(m.id) ? `${faltaNoGrupo(m.id)} não tem Pokémon de ${m.label}` : '').filter(Boolean);
     return `<label class="rt-lbl">Viajam juntos <small>(um só registro; cada um usa o próprio Pokémon, na velocidade do mais lento)</small></label>
-      <div class="rt-grupo">${rtGrupo.map(g => `<span>${esc(g.nome)}${g.time ? '' : ' …'}<button onclick="RTRotas.tirarGrupo('${esc(g.slug)}')" title="Tirar do grupo">${ic('x', 11)}</button></span>`).join('')}
-        <select onchange="RTRotas.addGrupo(this.value);this.value=''"><option value="">+ adicionar personagem</option>${fichas.map(e => `<option value="${esc(e.slug)}">${esc(e.nome)}${e.player ? ' · ' + esc(e.player) : ''}</option>`).join('')}</select></div>
+      <div class="rt-grupo">${rtGrupo.map(g => `<span${g.convidado ? ' class="rt-convidado" title="De outro player: precisa aceitar o convite"' : ''}>${esc(g.nome)}${g.convidado ? ' ✉' : ''}${g.time ? '' : ' …'}<button onclick="RTRotas.tirarGrupo('${esc(g.slug)}')" title="Tirar do grupo">${ic('x', 11)}</button></span>`).join('')}
+        <select onchange="RTRotas.addGrupo(this.value);this.value=''"><option value="">+ adicionar personagem</option>${outras.length ? `<optgroup label="Seus personagens">${fichas.map(opt).join('')}</optgroup><optgroup label="De outros players (recebem um convite)">${outras.map(opt).join('')}</optgroup>` : fichas.map(opt).join('')}</select></div>
+      ${rtGrupo.some(g => g.convidado) ? '<div class="rt-dica">✉ Personagem de outro player recebe um convite no mapa. A viagem só sai, e só cobra, quando todos aceitarem; até lá ninguém sai do lugar.</div>' : ''}
       ${lim.length ? `<div class="rt-dica">O grupo anda no ritmo do mais lento: ${esc(lim.join(' · '))}.</div>` : ''}
       ${sem.length ? `<div class="rt-aviso">${esc(sem.join(' · '))}: essa função fica indisponível para o grupo.</div>` : ''}`;
   }
@@ -1729,7 +1799,7 @@
     rtDestMini = null; rtMarcar = null;
     rtPartidaEm = e.fase === 'agendada' ? v.partida : null;
     if (v.tid && trDe(v.tid)) rtTransp = v.tid;
-    for (const g of (v.grupo || [])) await addGrupo(g.slug);
+    for (const g of (v.grupo || [])) { await addGrupo(g.slug); const x = rtGrupo.find(y => y.slug === g.slug); if (x) x.convidado = false; } // já aceitaram a viagem original
     desenharPainel(); rtRender();
     toast('Ajuste a viagem no painel e clique em "Aplicar mudanças".');
   }
@@ -1768,8 +1838,17 @@
     if (o.climaAv && o.climaAv.length) v.climaTxt = o.climaAv.join(' | ');
     const cons = consumoDe(o); if (cons.length) v.consumo = cons.map(c => ({ nome: c.nome, qtd: c.cada * (1 + rtGrupo.length), txt: c.txt }));
     const pt = precoTaxi(o); if (pt) v.custo = pt * (1 + rtGrupo.length);
+    const convidados = rtGrupo.filter(g => g.convidado).map(g => g.slug);
+    if (convidados.length) {
+      if (rtModif) return toast('"Modificar viagem" não aceita convidados de outros players. Tire-os do grupo ou faça uma viagem nova.');
+      const lider = rtFicha;
+      apiConvite({ op: 'criar', viagem: JSON.parse(jsonV(v)), convidados })
+        .then(() => { toast('Convite enviado. A viagem sai quando todos aceitarem.'); rtOrig = ''; rtDest = ''; rtPonto.o = null; rtPonto.d = null; rtOpcoes = null; rtMarcar = null; rtGrupo = []; rtPartidaEm = null; vjSel = lider; barra(); desenharConvites(); desenharPainel(); rtRender(); })
+        .catch(e => toast('Não foi possível enviar o convite: ' + e.message + '.'));
+      return;
+    }
     const modif = !!rtModif;
-    if (rtModif) { fecharAntiga(rtModif.vid); rtModif = null; }
+    if (rtModif) { v.modificaDe = rtModif.vid; fecharAntiga(rtModif.vid); rtModif = null; }
     VJ.viagens.push(v); salvarVJ();
     rtOrig = ''; rtDest = ''; rtPonto.o = null; rtPonto.d = null; rtOpcoes = null; rtMarcar = null; rtGrupo = []; rtPartidaEm = null; barra();
     vjSel = rtFicha;
@@ -2986,9 +3065,7 @@
       </table>
       <div class="rt-dica">Velocidade efetiva em km/h (0 = proibido; edite para ajustar, apague para voltar ao padrão). Balsa e trem valem para qualquer transporte. Flying Táxi: ${trDe('voo').vel} km/h em linha reta, só entre locais com pouso.</div>
 
-      <div class="rt-sub">Capacidades dos Pokémon <small>(reserva)</small></div>
-      <div class="rt-dica">A velocidade de cada espécie vem do campo <b>Locomoção</b> da National Dex (adm). Esta tabela só vale para espécies que ainda não têm Locomoção preenchida na Dex. O nome precisa ser igual ao da ficha.</div>
-      ${htmlCapacidades()}
+      <div class="rt-dica">A velocidade e o ritmo de cada Pokémon vêm do campo <b>Locomoção</b> da National Dex (adm). Espécie sem Locomoção preenchida não leva o jogador.</div>
 
       <div class="rt-sub">Custos da viagem</div>
       <div class="rt-dica">Descontados da ficha de cada um do grupo no momento da partida; sem o valor ou a passagem, a viagem não sai. Comida e Repel não entram (no RPG são narrativos).</div>
@@ -3009,7 +3086,7 @@
       <label class="rt-lbl">A pé e bicicletas</label>
       <input value="${esc((RT.ritmos || {}).pessoa || '')}" placeholder="vazio = sem pausas · ex.: 8h 100%, 3h 40%, 13h 0%" onchange="RTRotas.setRitmo('pessoa',this.value)">
       <div class="rt-ritmo-txt">${esc(descreverRitmo(lerRitmo((RT.ritmos || {}).pessoa)))}</div>
-      <label class="rt-lbl">Pokémon · ritmo geral <small>(vale para todo Pokémon que não tem ritmo próprio na coluna "Ritmo" da tabela acima)</small></label>
+      <label class="rt-lbl">Pokémon · ritmo geral <small>(vale para todo Pokémon que não tem ritmo próprio na Locomoção da National Dex)</small></label>
       <input value="${esc((RT.ritmos || {}).pokemon || '')}" placeholder="vazio = sem pausas · ex.: 6h 100%, 2h 0%" onchange="RTRotas.setRitmo('pokemon',this.value)">
       <div class="rt-ritmo-txt">${esc(descreverRitmo(lerRitmo((RT.ritmos || {}).pokemon)))}</div>
 
@@ -3024,14 +3101,6 @@
         <label class="rt-btn">Importar<input type="file" accept="application/json,.json" style="display:none" onchange="RTRotas.importar(this.files[0])"></label>
       </div>
       <div class="rt-dica">A rede (trechos, territórios, terrenos, clima e regras) fica salva no site e vale para todos. Exporte o JSON para guardar uma cópia. <b>Importar substitui a rede do site inteira</b> (serve para trazer o que foi montado no mapa-teste).</div>`;
-  }
-  function htmlCapacidades() {
-    const C = RT.capacidades || {}, ks = Object.keys(C).sort((a, b) => String(C[a].nome).localeCompare(String(C[b].nome), 'pt-BR'));
-    const cel = (k, m) => `<td><input type="number" min="0" step="1" value="${C[k][m] ? esc(C[k][m]) : ''}" onchange="RTRotas.setCap('${esc(k)}','${m}',this.value)"></td>`;
-    return `<table class="rt-tab rt-cap"><tr><th>Espécie</th>${MODOS_PK.map(m => `<th title="${esc(m.dica)}">${m.label}</th>`).join('')}<th>Ritmo</th><th></th></tr>
-      ${ks.map(k => `<tr><td><b>${esc(C[k].nome)}</b></td>${MODOS_PK.map(m => cel(k, m.id)).join('')}<td><input value="${esc(C[k].ritmo || '')}" placeholder="geral" title="${esc(C[k].ritmo ? descreverRitmo(lerRitmo(C[k].ritmo)) : 'Vazio: usa o ritmo geral dos Pokémon')}" onchange="RTRotas.setCap('${esc(k)}','ritmo',this.value)"></td><td>${btnDel(`RTRotas.apagarCap('${esc(k)}')`)}</td></tr>`).join('')}
-      </table>
-      <div class="rt-row"><input id="rtCapNova" placeholder="Espécie (ex.: Mudsdale)"><button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.novaCap(document.getElementById('rtCapNova').value)">${ic('mais', 15)}Adicionar</button></div>`;
   }
   // depois de mudar a tabela de capacidades: reavalia os Pokémon escolhidos
   function refrescarPk() { if (rtFicha === FICHA_TESTE) rtTime = timeTeste(); if (!rtTime) return; MODOS_PK.forEach(m => { const c = capazes(m.id), a = rtPk[m.id]; rtPk[m.id] = a ? c.find(p => p.i === a.i) || c[0] || null : c[0] || null; }); }
@@ -3885,6 +3954,16 @@
     abrirPainel(true); trocarAba('viagem');
   };
 
+  // Local do mapa ligado a um Local do rolador (nome em locais_encontro / encontros_local da Dex).
+  // Sem escolha manual, liga sozinho pelo nome (ex.: "Rota 5" ↔ "Rota 5"). '-' = sem ligação.
+  function roladorManual(id) { return (RT.rolador || {})[id] || ''; }
+  function setRolador(id, nome) {
+    if (!staffOk() || !id) return;
+    nome = String(nome || '').trim();
+    RT.rolador = RT.rolador || {};
+    if (nome) RT.rolador[id] = nome; else delete RT.rolador[id];
+    salvar();
+  }
   window.RTRotas = {
     abrirPainel, trocarAba, iniciarDesenho, cancelarDesenho, desfazer, editarTrecho, fecharModal, salvarTrecho,
     apagarTrecho, redesenhar, inverterTrecho, carregarRegra, salvarRegra, apagarRegra, salvarEscala, calibrar,
@@ -3923,7 +4002,8 @@
       desenharPainel(); rtRender();
     },
     setTransp(id) { if (!pkTranspOk(id)) { toast('Para viajar com Pokémon, o Time do personagem precisa ter um Pokémon com Ride ou Fly.'); id = 'pe'; } rtTransp = id; desenharPainel(); rtRender(); },
-    agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo, cancelarNatural,
+    dex: () => carregarDexCap().then(() => DEX_RAW), roladorManual, setRolador,
+    agendar, notif, addEvento, apagarEvento, addGrupo, tirarGrupo, responderConvite, cancelarConvite, fecharAvisoConvite, cancelarNatural,
     setEvAtivo(t, v) { RT.eventos_ativos = Object.assign({}, RT.eventos_ativos || {}, { [t]: !!v }); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes(); },
     setClimaRota(v) { RT.clima_rota = !!v; salvar(); rtClimaCache.clear(); desenharPainel(); rtRender(); },
     setTremVel(v) { const n = num(v); if (n > 0) RT.trem_vel = n; else delete RT.trem_vel; salvar(); desenharPainel(); rtRender(); },
@@ -3937,7 +4017,7 @@
     async enviarPainel() { const f = vjEnviar && vjEnviar.ficha; vjEnviar = null; barra(); if (!f) return; rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem'); await escolherFicha(f); partidaNaPosicao(true); desenharPainel(); rtRender(); toast('Escolha o destino e a forma de viagem no painel.'); },
     modificarViagem, cancelarModif, localMovido,
     // switch ADM ⇄ Player: redesenha tudo com as permissões do modo atual
-    modoMudou() { if (!rtIniciado) return; if (rtAba !== 'viagem' && !staffOk()) { rtAba = 'viagem'; rtDraw = null; rtVert = null; } rtFichas = null; if (painelAberto()) { trocarAba(rtAba); desenharPainel(); } atualizarViajantes(); rtRender(); if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores(); },
+    modoMudou() { if (!rtIniciado) return; if (rtAba !== 'viagem' && !staffOk()) { rtAba = 'viagem'; rtDraw = null; rtVert = null; } rtFichas = null; if (painelAberto()) { trocarAba(rtAba); desenharPainel(); } atualizarViajantes(); rtRender(); if (VJC.length) carregarFichas().then(desenharConvites); if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores(); },
     enviarCancelar() { vjEnviar = null; barra(); },
     admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'), d = $('rtVjCampoDest'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; if (d) d.style.display = t === 'pokemon' ? '' : 'none'; },
     lerImagemAdm,
@@ -3946,9 +4026,6 @@
     partidaNaPosicao() { if (!partidaNaPosicao()) toast('Posição atual desconhecida.'); },
     _viagens: () => VJ, _estadoViagem: f => posAtual(f),
     setPk(modo, i) { const c = capazes(modo); rtPk[modo] = i === '' ? null : c.find(p => String(p.i) === String(i)) || null; if (!rtPk.ride && rtTransp === 'ride') rtTransp = 'pe'; if (!rtPk.fly && rtTransp === 'fly') rtTransp = 'pe'; desenharPainel(); rtRender(); },
-    novaCap(nome) { nome = String(nome || '').trim(); const k = nrmPk(nome); if (!k) return; RT.capacidades = RT.capacidades || {}; if (!RT.capacidades[k]) RT.capacidades[k] = { nome }; salvar(); refrescarPk(); desenharPainel(); },
-    setCap(k, m, v) { const c = (RT.capacidades || {})[k]; if (!c) return; if (m === 'ritmo') { v = String(v).trim(); if (v && !lerRitmo(v)) { toast('Não entendi o ritmo de ' + c.nome + '. Use, por exemplo: 6h 100%, 2h 0%'); desenharPainel(); return; } if (v) c.ritmo = v; else delete c.ritmo; desenharPainel(); } else { const n = num(v); if (n > 0) c[m] = n; else delete c[m]; } salvar(); refrescarPk(); },
-    apagarCap(k) { if (RT.capacidades) delete RT.capacidades[k]; salvar(); refrescarPk(); desenharPainel(); },
     setRitmo(k, v) { RT.ritmos = RT.ritmos || {}; v = String(v).trim(); if (v && !lerRitmo(v)) { toast('Não entendi o ritmo. Use, por exemplo: 8h 100%, 3h 40%'); return; } if (v) RT.ritmos[k] = v; else delete RT.ritmos[k]; salvar(); desenharPainel(); },
     toggleReq(q) { if (rtReqs.has(q)) rtReqs.delete(q); else rtReqs.add(q); desenharPainel(); rtRender(); },
     escolherOpcao(ch) {

@@ -38,7 +38,8 @@ async function staffDe(b) {
 async function obter(res) {
   const [r, v] = await Promise.all([readFile(REDE), readFile(VIAG)]);
   res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
-  return res.status(200).json({ rede: parse(r), viagens: (parse(v) || {}).viagens || [] });
+  const vj = parse(v) || {};
+  return res.status(200).json({ rede: parse(r), viagens: vj.viagens || [], convites: vivos(vj.convites) });
 }
 
 // ---------- rede (só administração) ----------
@@ -74,6 +75,64 @@ function podar(lista) {
   return lista.filter(v => fica.has(v.id));
 }
 
+// Flying Táxi: por pessoa = tarifa base + km voado × tarifa por km (arredondado a C$ 10), igual ao mapa.
+// km = comprimento das peças de voo (coordenadas em % da imagem 1400×819) × km por px da rede.
+const IMG_W = 1400, IMG_H = 819;
+function precoTaxi(v, rede) {
+  if (v.tid !== 'voo') return 0;
+  const kmPx = Number(rede.km_por_px) > 0 ? Number(rede.km_por_px) : 0.25;
+  let px = 0;
+  for (const p of (Array.isArray(v.pecas) ? v.pecas : [])) {
+    if (!p || p.cam !== 'voo' || !Array.isArray(p.pts)) continue;
+    for (let i = 1; i < p.pts.length; i++) {
+      const a = p.pts[i - 1], c = p.pts[i];
+      if (!Array.isArray(a) || !Array.isArray(c)) continue;
+      px += Math.hypot((c[0] - a[0]) / 100 * IMG_W, (c[1] - a[1]) / 100 * IMG_H) || 0;
+    }
+  }
+  if (!px) return 0;
+  const I = Object.assign({ taxi_base: 1000, taxi_km: 20 }, rede.itens_viagem || {});
+  const base = Number(I.taxi_base) || 0, porKm = Number(I.taxi_km) || 0;
+  return Math.round((base + px * kmPx * porKm) / 10) * 10;
+}
+
+// O que cobrar de cada membro numa partida nova. O preço do Flying Táxi é recalculado aqui (o valor do
+// navegador não vale) e gravado de volta em v.custo (total do grupo).
+function cobrancasDe(v, rede) {
+  const membros = slugsDe(v), n = membros.length;
+  const pp = rede ? precoTaxi(v, rede) : 0;
+  if (pp) v.custo = pp * n; else delete v.custo;
+  const itens = (Array.isArray(v.consumo) ? v.consumo : [])
+    .map(c => ({ nome: String(c && c.nome || '').trim().slice(0, 80), qtd: Math.floor((Number(c && c.qtd) || 0) / n) }))
+    .filter(c => c.nome && c.qtd > 0);
+  if (!pp && !itens.length) return [];
+  return membros.map(slug => ({ slug, custo: pp, itens, op: 'mapa:' + v.id + ':' + slug, rota: `${v.origNome || '?'} → ${v.destNome || '?'}` }));
+}
+// Desconta das fichas (no mesmo commit da viagem). Falta dinheiro/passagem → 409 e nada é gravado.
+async function aplicarCobrancas(cobrar, parent, por) {
+  const ch = [], fichas = [], hist = [];
+  for (const c of cobrar) {
+    const caminho = `data/fichas/${c.slug}.json`;
+    const f = parse(await readFile(caminho, parent));
+    if (!f) throw erro(404, 'Ficha não encontrada: ' + c.slug);
+    let d = f.d || {}, mudou = false;
+    if (c.itens.length) {
+      try { const r = aplicar(d, 'consumir', c.itens, 0, c.op + ':itens'); if (!r.repetida) { d = r.d; mudou = true; hist.push(...entradas(f, por, eventosItens('consumir', c.itens, 0, 'viagem ' + c.rota))); } }
+      catch (e) { throw erro(409, `${f.nome || c.slug}: ${e.message}`); }
+    }
+    if (c.custo > 0) {
+      try { const r = aplicar(d, 'adicionar', [], c.custo, c.op + ':taxi'); if (!r.repetida) { d = r.d; mudou = true; hist.push(...entradas(f, por, [{ cat: 'compra', txt: `Flying Táxi ${c.rota}: C$ ${String(c.custo).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}` }])); } }
+      catch (e) { throw erro(409, `${f.nome || c.slug}: ${e.status === 409 ? 'dinheiro insuficiente para o Flying Táxi.' : e.message}`); }
+    }
+    if (!mudou) continue;
+    f.d = d; f.atualizado_em = new Date().toISOString();
+    ch.push({ path: caminho, content: JSON.stringify(f) });
+    fichas.push(f);
+  }
+  if (hist.length) { try { const h = await mudancaHist(readFile, parent, marca(hist, { auto: true })); if (h) ch.push(h); } catch (e) { console.warn('mapa: histórico falhou:', e.message); } }
+  return { ch, fichas };
+}
+
 async function salvarViagens(b, res, ctx) {
   const salvar = (Array.isArray(b.salvar) ? b.salvar : []).slice(0, 50).map(limpaViagem);
   const remover = new Set((Array.isArray(b.remover) ? b.remover : []).map(String).slice(0, 50));
@@ -98,60 +157,38 @@ async function salvarViagens(b, res, ctx) {
       if (ehMarco(v) || v.adm || v.simulada) throw erro(403, 'Só a administração coloca NPCs e Pokémon no mapa.');
       const old = porId.get(v.id);
       if (old && old.ficha !== v.ficha) throw erro(403, 'Viagem de outro personagem.');
-      for (const s of slugsDe(v)) await confere(s);
-      if (old) for (const s of slugsDe(old)) await confere(s);
+      // quem manda na viagem é o dono do líder; quem já estava no grupo (aceitou um convite) não precisa ser dele
+      const orig = v.modificaDe ? porId.get(String(v.modificaDe)) : null;
+      const jaNoGrupo = new Set([...(old ? slugsDe(old) : []), ...(orig && orig.ficha === v.ficha ? slugsDe(orig) : [])]);
+      await confere(v.ficha);
+      for (const s of slugsDe(v)) if (s !== v.ficha && !jaNoGrupo.has(s)) await confere(s);
+      if (old) await confere(old.ficha);
       if (v.colocado && !old && atual.some(x => x.ficha === v.ficha)) throw erro(403, 'Só a administração pode reposicionar um personagem.');
     }
     for (const id of remover) {
       const old = porId.get(id); if (!old) continue;
       if (ehMarco(old) || old.adm) throw erro(403, 'Só a administração remove marcadores do mapa.');
-      for (const s of slugsDe(old)) await confere(s);
+      await confere(old.ficha);
       if (!(old.partida > agora)) throw erro(403, 'Só dá para cancelar uma partida que ainda não aconteceu.');
     }
   }
 
-  // ---- cobranças das partidas novas (Flying Táxi em C$, passagens de balsa da Bag), dividido por pessoa ----
-  const cobrar = [];
-  for (const v of salvar) {
-    if (porId.has(v.id) || v.colocado || ehMarco(v) || v.simulada) continue;
-    const membros = slugsDe(v), n = membros.length;
-    const custo = Math.max(0, Math.round(Number(v.custo) || 0));
-    const itens = (Array.isArray(v.consumo) ? v.consumo : [])
-      .map(c => ({ nome: String(c && c.nome || '').trim().slice(0, 80), qtd: Math.floor((Number(c && c.qtd) || 0) / n) }))
-      .filter(c => c.nome && c.qtd > 0);
-    if (!custo && !itens.length) continue;
-    for (const slug of membros) cobrar.push({ slug, custo: Math.round(custo / n), itens, op: 'mapa:' + v.id + ':' + slug, rota: `${v.origNome || '?'} → ${v.destNome || '?'}` });
-  }
+  // ---- cobranças das partidas novas (Flying Táxi em C$, passagens de balsa/trem da Bag), por pessoa ----
+  const novas = salvar.filter(v => !porId.has(v.id) && !v.colocado && !ehMarco(v) && !v.simulada);
+  const rede = novas.some(v => v.tid === 'voo') ? (parse(await readFile(REDE)) || {}) : null;
+  const cobrar = novas.flatMap(v => cobrancasDe(v, rede));
 
   let viagens = null; const fichasNovas = [];
   await commit(async parent => {
-    const base = (parse(await readFile(VIAG, parent)) || {}).viagens || [];
+    const conv = parse(await readFile(VIAG, parent)) || {}, base = conv.viagens || [];
     const m = new Map(base.map(v => [v.id, v]));
     for (const id of remover) m.delete(id);
     for (const v of salvar) m.set(v.id, v);
     viagens = podar([...m.values()]);
-    const ch = [{ path: VIAG, content: JSON.stringify({ viagens, atualizado_em: new Date().toISOString() }) }];
+    const ch = [{ path: VIAG, content: JSON.stringify({ ...conv, viagens, convites: vivos(conv.convites), atualizado_em: new Date().toISOString() }) }];
     fichasNovas.length = 0;
-    const hist = [];
-    for (const c of cobrar) {
-      const caminho = `data/fichas/${c.slug}.json`;
-      const f = parse(await readFile(caminho, parent));
-      if (!f) throw erro(404, 'Ficha não encontrada: ' + c.slug);
-      let d = f.d || {}, mudou = false;
-      if (c.itens.length) {
-        try { const r = aplicar(d, 'consumir', c.itens, 0, c.op + ':itens'); if (!r.repetida) { d = r.d; mudou = true; hist.push(...entradas(f, b.por, eventosItens('consumir', c.itens, 0, 'viagem ' + c.rota))); } }
-        catch (e) { throw erro(409, `${f.nome || c.slug}: ${e.message}`); }
-      }
-      if (c.custo > 0) {
-        try { const r = aplicar(d, 'adicionar', [], c.custo, c.op + ':taxi'); if (!r.repetida) { d = r.d; mudou = true; hist.push(...entradas(f, b.por, [{ cat: 'compra', txt: `Flying Táxi ${c.rota}: C$ ${String(c.custo).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}` }])); } }
-        catch (e) { throw erro(409, `${f.nome || c.slug}: ${e.status === 409 ? 'dinheiro insuficiente para o Flying Táxi.' : e.message}`); }
-      }
-      if (!mudou) continue;
-      f.d = d; f.atualizado_em = new Date().toISOString();
-      ch.push({ path: caminho, content: JSON.stringify(f) });
-      fichasNovas.push(f);
-    }
-    if (hist.length) { try { const h = await mudancaHist(readFile, parent, marca(hist, { auto: true })); if (h) ch.push(h); } catch (e) { console.warn('mapa: histórico falhou:', e.message); } }
+    const r = await aplicarCobrancas(cobrar, parent, b.por);
+    ch.push(...r.ch); fichasNovas.push(...r.fichas);
     return ch;
   }, `mapa: viagens${adm ? ' (' + adm.nome + ')' : ''}`);
 
@@ -163,14 +200,103 @@ async function salvarViagens(b, res, ctx) {
   return res.json({ ok: true, viagens, cobradas: fichasNovas.map(f => ({ slug: f.slug, dinheiro: f.d.dinheiro ?? null })) });
 }
 
+// ---------- convites de viagem em grupo ----------
+// Um player pode juntar ao grupo personagens de OUTROS players: a viagem fica como convite em
+// viagens.json (lista `convites`, fora de `viagens`, então ninguém sai do lugar) até cada dono aceitar.
+// Quando o último aceita, a viagem entra em `viagens` com partida = agora (ou a hora agendada, se ainda
+// não passou) e as cobranças de todos saem nesse mesmo commit. Uma recusa cancela o convite.
+// POST { action:'mapa_convite', op:'criar', token|adm, viagem, convidados:[slug] }
+// POST { action:'mapa_convite', op:'responder', token|adm, id, slug, resposta:'aceitar'|'recusar' }
+// POST { action:'mapa_convite', op:'cancelar', token|adm, id }
+const CONV_DIAS = 3;   // convites respondidos/recusados somem depois de 3 dias; pendentes, depois de 7
+function vivos(lista) {
+  const agora = Date.now();
+  return (Array.isArray(lista) ? lista : []).filter(c => c && (c.estado === 'pendente' ? agora - c.criado < 7 * 864e5 : agora - (c.fim || c.criado) < CONV_DIAS * 864e5));
+}
+async function convite(b, res, ctx) {
+  const adm = await staffDe(b);
+  const token = typeof b.token === 'string' && b.token ? b.token : null;
+  if (!adm && !token) throw erro(401, 'Entre no Fichário com o seu player para viajar.');
+  const dono = async slug => {
+    if (!SLUG.test(String(slug))) throw erro(400, 'Ficha inválida.');
+    if (adm) return true;
+    try { return !!(await ctx.donoOk(token, slug)); } catch (e) { if (e.status === 404) throw e; return false; }
+  };
+  const op = b.op;
+  let resposta = null, fichasNovas = [];
+
+  if (op === 'criar') {
+    const v = limpaViagem(b.viagem);
+    if (ehMarco(v) || v.colocado || v.simulada) throw erro(400, 'Convite inválido.');
+    if (!(await dono(v.ficha))) throw erro(403, 'O líder da viagem precisa ser um personagem seu.');
+    const membros = slugsDe(v).filter(s => s !== v.ficha);
+    const convidados = [...new Set((Array.isArray(b.convidados) ? b.convidados : []).map(String))];
+    if (!convidados.length) throw erro(400, 'Nenhum personagem convidado.');
+    for (const s of membros) if (!convidados.includes(s) && !(await dono(s))) throw erro(403, 'Personagem de outro player precisa ser convidado.');
+    for (const s of convidados) if (!membros.includes(s)) throw erro(400, 'Convidado fora do grupo.');
+    const c = { id: 'c' + v.id, viagem: v, estados: Object.fromEntries(convidados.map(s => [s, 'pendente'])), criado: Date.now(), estado: 'pendente', por: b.por || null };
+    await commit(async parent => {
+      const vj = parse(await readFile(VIAG, parent)) || {};
+      const lista = vivos(vj.convites).filter(x => x.id !== c.id);
+      if (lista.some(x => x.estado === 'pendente' && x.viagem.ficha === v.ficha)) throw erro(409, 'Este personagem já tem um convite de viagem esperando resposta.');
+      lista.push(c); resposta = lista;
+      return [{ path: VIAG, content: JSON.stringify({ ...vj, convites: lista, atualizado_em: new Date().toISOString() }) }];
+    }, `mapa: convite de viagem (${v.nome || v.ficha})`);
+    return res.json({ ok: true, convites: resposta });
+  }
+
+  if (op === 'responder' || op === 'cancelar') {
+    const id = String(b.id || ''), slug = String(b.slug || '');
+    const ok = op === 'cancelar' ? null : String(b.resposta) === 'aceitar';
+    let viagens = null, ativada = false;
+    // confere a permissão antes de abrir o commit (o donoOk consulta o Supabase)
+    const pre = (vivos((parse(await readFile(VIAG)) || {}).convites)).find(x => x.id === id);
+    if (!pre || pre.estado !== 'pendente') throw erro(404, 'Este convite não existe mais.');
+    if (op === 'cancelar') { if (!(await dono(pre.viagem.ficha))) throw erro(403, 'Só o dono do líder pode cancelar o convite.'); }
+    else { if (!(slug in pre.estados)) throw erro(400, 'Este personagem não foi convidado.'); if (!(await dono(slug))) throw erro(403, 'Só o dono do personagem pode responder.'); }
+    const rede = pre.viagem.tid === 'voo' ? (parse(await readFile(REDE)) || {}) : null;
+    await commit(async parent => {
+      const vj = parse(await readFile(VIAG, parent)) || {};
+      const lista = vivos(vj.convites), c = lista.find(x => x.id === id);
+      if (!c || c.estado !== 'pendente') throw erro(404, 'Este convite não existe mais.');
+      const agora = Date.now();
+      if (op === 'cancelar') { c.estado = 'cancelado'; c.fim = agora; }
+      else if (!ok) { c.estados[slug] = 'recusado'; c.estado = 'recusado'; c.fim = agora; c.recusou = slug; }
+      else c.estados[slug] = 'aceito';
+      const ch = [];
+      let base = vj.viagens || [];
+      if (c.estado === 'pendente' && Object.values(c.estados).every(e => e === 'aceito')) {
+        const v = JSON.parse(JSON.stringify(c.viagem)), dur = (v.chegada || v.partida) - v.partida;
+        const ocup = slugsDe(v).filter(s => base.some(x => slugsDe(x).includes(s) && !x.fimPt && !x.interrompida && (x.chegada || 0) > agora && !x.colocado));
+        if (ocup.length) throw erro(409, 'Alguém do grupo já está em outra viagem. O líder precisa cancelar e convidar de novo.');
+        if (!(v.partida > agora)) v.partida = agora;
+        v.chegada = v.partida + dur;
+        const r = await aplicarCobrancas(cobrancasDe(v, rede), parent, b.por);
+        ch.push(...r.ch); fichasNovas = r.fichas;
+        base = podar([...base.filter(x => x.id !== v.id), v]);
+        c.estado = 'aceito'; c.fim = agora; ativada = true;
+      }
+      viagens = base; resposta = lista;
+      ch.unshift({ path: VIAG, content: JSON.stringify({ ...vj, viagens: base, convites: lista, atualizado_em: new Date().toISOString() }) });
+      return ch;
+    }, `mapa: convite de viagem ${op === 'cancelar' ? 'cancelado' : ok ? 'aceito' : 'recusado'}`);
+    if (token) for (const f of fichasNovas) {
+      try { await ctx.sbRpc('ficha_salvar', { p_token: token, p_slug: f.slug, p_nome: f.nome, p_foto: f.foto ?? null, p_banner: f.banner ?? null, p_d: f.d }); } catch (e) {}
+    }
+    return res.json({ ok: true, ativada, viagens, convites: resposta });
+  }
+  throw erro(400, 'Operação de convite desconhecida.');
+}
+
 async function acao(action, b, res, ctx) {
   try {
     if (action === 'mapa_rede') return await salvarRede(b, res);
     if (action === 'mapa_viagens') return await salvarViagens(b, res, ctx);
+    if (action === 'mapa_convite') return await convite(b, res, ctx);
     return res.status(400).json({ error: 'Ação desconhecida.' });
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message });
   }
 }
 
-module.exports = { obter, acao };
+module.exports = { precoTaxi, obter, acao };
