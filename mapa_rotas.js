@@ -1242,9 +1242,9 @@
       </div>
       <div class="rt-tabs">
         <button data-aba="viagem" class="on">${ic('bussola', 15)}Viagem</button>
-        <button data-aba="rede">${ic('lapis', 15)}Rede</button>
+        <button data-aba="rede" class="rt-so-adm">${ic('lapis', 15)}Rede</button>
         <button data-aba="clima" class="rt-so-adm">${ic('termo', 15)}Clima</button>
-        <button data-aba="ajustes">${ic('ajustes', 15)}Ajustes</button>
+        <button data-aba="ajustes" class="rt-so-adm">${ic('ajustes', 15)}Ajustes</button>
       </div>
       <div class="rt-body" id="rtBody"></div>`;
     pararClique(p);
@@ -1290,6 +1290,7 @@
   }
   function trocarAba(a) {
     if (a === 'clima' && !staffOk()) { toast('A aba Clima é só da administração. O clima de qualquer lugar fica no Weather Cast.'); a = 'viagem'; }
+    if ((a === 'rede' || a === 'ajustes') && !staffOk()) a = 'viagem';
     rtAba = a;
     if (rtVert && (a === 'clima') !== (rtVert.tipo === 'clima' || rtVert.tipo === 'micro')) rtVert = null;
     if (a !== 'clima' && rtClimaOn) { rtClimaOn = false; rtClimaPt = null; }
@@ -1301,6 +1302,8 @@
   }
   function desenharPainel() {
     document.querySelectorAll('#rtPanel .rt-so-adm').forEach(x => { x.style.display = staffOk() ? '' : 'none'; });
+    // Rede, Clima e Ajustes são só da administração (no modo player fica só a Viagem)
+    if (rtAba !== 'viagem' && !staffOk()) { rtAba = 'viagem'; rtDraw = null; rtVert = null; document.querySelectorAll('#rtPanel .rt-tabs button').forEach(x => x.classList.toggle('on', x.dataset.aba === 'viagem')); }
     const b = $('rtBody'); if (!b) return;
     const top = b.scrollTop;
     if (rtAba === 'viagem') { recalcular(); b.innerHTML = htmlViagem(); }
@@ -3931,7 +3934,7 @@
     async enviarPainel() { const f = vjEnviar && vjEnviar.ficha; vjEnviar = null; barra(); if (!f) return; rtAba = 'viagem'; abrirPainel(true); trocarAba('viagem'); await escolherFicha(f); partidaNaPosicao(true); desenharPainel(); rtRender(); toast('Escolha o destino e a forma de viagem no painel.'); },
     modificarViagem, cancelarModif, localMovido,
     // switch ADM ⇄ Player: redesenha tudo com as permissões do modo atual
-    modoMudou() { if (!rtIniciado) return; if (rtAba === 'clima' && !staffOk()) rtAba = 'viagem'; rtFichas = null; if (painelAberto()) { trocarAba(rtAba); desenharPainel(); } atualizarViajantes(); rtRender(); if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores(); },
+    modoMudou() { if (!rtIniciado) return; if (rtAba !== 'viagem' && !staffOk()) { rtAba = 'viagem'; rtDraw = null; rtVert = null; } rtFichas = null; if (painelAberto()) { trocarAba(rtAba); desenharPainel(); } atualizarViajantes(); rtRender(); if ($('rtModal') && $('rtModal').classList.contains('vj')) jogadores(); },
     enviarCancelar() { vjEnviar = null; barra(); },
     admTipo(t) { const f = $('rtVjCampoFicha'), n = $('rtVjCampoNome'), d = $('rtVjCampoDest'); if (f) f.style.display = t === 'personagem' ? '' : 'none'; if (n) n.style.display = t === 'personagem' ? 'none' : ''; if (d) d.style.display = t === 'pokemon' ? '' : 'none'; },
     lerImagemAdm,
