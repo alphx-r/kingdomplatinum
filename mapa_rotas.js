@@ -1889,11 +1889,11 @@
   // ── Popup do marcador ──
   // Ordem fixa: cabeçalho (foto, nome, quem é, situação) → Agora (onde está + clima) → Viagem (rota,
   // progresso, horários, duração, transporte, ritmo) → Destino (clima previsto na chegada) → Ações.
-  // Clima só aparece para o dono do personagem e para a administração: o resto do mundo é no Weather Cast.
+  // Clima visível para todos (decisão de 20/12): jogadores veem o clima de qualquer local e personagem.
   // ícone SVG da condição (mesmos ícones do Weather Cast, /weathercast/wc_icones.js); emoji só se o arquivo faltar
   const icoCond = (k, n) => (typeof svgIcon === 'function' ? `<span class="rt-wico">${svgIcon(k, n)}</span>` : (COND_ICO[k] || '🌡️'));
   const COND_ICO = { sol: '☀️', parcial: '⛅', nublado: '☁️', neblina: '🌫️', chuva: '🌧️', tempestade: '⛈️', neve: '❄️', vento: '💨', cinzas: '🌋', escuro: '🌑', lua: '🌙', garoa: '🌦️', granizo: '🧊', areia: '🏜️' };
-  const podeVerClima = v => !v.simulada && (ehMeu(v) || staffOk());
+  const podeVerClima = v => !v.simulada && true;
   function climaResumo(pPct, data, ref) {
     if (!WC() || !pPct) return null;
     try {
@@ -3438,7 +3438,7 @@
     if (cardPin && cardPin.id === id) return;
     fecharCardPin();
     const fotos = fotosLocal(id), F = typeof _mapaFichas !== 'undefined' ? (_mapaFichas[id] || {}) : {};
-    const verClima = staffOk() || meuAqui(id);
+    const verClima = true;
     const c = verClima ? climaResumo([L.x, L.y], new Date(agora()), refDe(id)) : null;
     const T = temTerr(id) ? RT.territorios[id] : null;
     const el = document.createElement('div');
