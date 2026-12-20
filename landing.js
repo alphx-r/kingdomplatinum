@@ -172,22 +172,23 @@
 
   var CSS_HOME =
     ".kplp#kp-home{z-index:9400;background:radial-gradient(900px 650px at 12% 35%,rgba(139,92,246,.42),transparent 62%),radial-gradient(800px 600px at 88% 8%,rgba(37,99,235,.38),transparent 60%),radial-gradient(700px 500px at 70% 100%,rgba(168,85,247,.22),transparent 60%),linear-gradient(180deg,#060a1e,#0c0f33 55%,#130a2b)}" +
-    ".kplp.kp-home .kp-land{z-index:auto}" +   /* sem isolar: deixa o preto da arte se misturar ao fundo */
+    ".kplp.kp-home .kp-land{z-index:auto}" +
+    "@media(min-width:861px){.kplp.kp-home .kp-side{justify-content:flex-start;justify-self:start;width:calc(100% + clamp(24px,6vw,90px));margin-left:calc(-1 * clamp(24px,6vw,90px))}}" +   /* puxa o menu para a esquerda (mais perto da arte) */   /* sem isolar: deixa o preto da arte se misturar ao fundo */
     ".kplp.kp-home .kh-left{justify-self:center;max-width:none;display:flex;justify-content:center}" +
     ".kh-art{display:block;height:min(92vh,980px);width:auto;max-width:100%;object-fit:contain;mix-blend-mode:screen;pointer-events:none;user-select:none}" +
-    ".kh-col{width:100%;max-width:430px}.kh-col .kp-brand{margin:0 0 14px}.kh-col .kp-brand img{height:clamp(46px,6.5vw,70px)}" +
+    ".kh-col{width:100%;max-width:560px}.kh-col .kp-brand{margin:0 0 14px}.kh-col .kp-brand img{height:clamp(46px,6.5vw,70px)}" +
     "@media(max-width:860px){.kh-left{display:none!important}.kh-col{margin:0 auto}}" +
     ".kplp.kp-home .kp-back{display:none!important}" +
-    ".kplp .card.kh{width:100%;max-width:430px;padding:0 6px 8px;border-radius:0;background:none;border:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;animation:none}" +
+    ".kplp .card.kh{width:100%;max-width:560px;padding:0 6px 8px;border-radius:0;background:none;border:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;animation:none}" +
     ".kplp .card.kh::before,.kplp .card.kh::after{display:none}" +
     ".kh-hello{text-align:center;margin:0 0 14px}.kh-hello b{display:block;font-family:'Cinzel',serif;font-size:16px;letter-spacing:.8px}.kh-hello span{display:block;font-size:12px;color:rgba(255,255,255,.72);margin-top:3px}" +
-    ".kh-grp{font-size:11px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:rgba(255,255,255,.7);margin:14px 2px 7px}" +
-    ".kh-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}" +
-    ".kh-t{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:60px;padding:8px 3px;border-radius:11px;text-align:center;text-decoration:none;color:#fff;font:700 10.5px/1.15 'Nunito',sans-serif;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);transition:transform .15s,background .2s,border-color .2s,box-shadow .2s;-webkit-tap-highlight-color:transparent}" +
+    ".kh-grp{font-size:11px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:rgba(255,255,255,.7);margin:18px 2px 9px}" +
+    ".kh-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;--c:5}" +
+    ".kh-t{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:0 0 calc((100% - 9px * (var(--c) - 1)) / var(--c));min-width:0;gap:7px;min-height:76px;padding:11px 5px;border-radius:13px;text-align:center;text-decoration:none;color:#fff;font:700 12px/1.2 'Nunito',sans-serif;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.16);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);transition:transform .15s,background .2s,border-color .2s,box-shadow .2s;-webkit-tap-highlight-color:transparent}" +
     ".kh-t:hover,.kh-t:focus-visible{transform:translateY(-2px);background:linear-gradient(180deg,#3a86d9,#2563a8);border-color:rgba(255,255,255,.4);box-shadow:0 8px 20px rgba(37,99,168,.45);outline:none}" +
-    ".kh-t svg{width:17px;height:17px;display:block}" +
+    ".kh-t svg{width:21px;height:21px;display:block}" +
     ".kh-out{display:block;margin:12px auto 0;background:none;border:none;color:rgba(255,255,255,.65);font:700 12px 'Nunito',sans-serif;text-decoration:underline;cursor:pointer}.kh-out:hover{color:#fff}" +
-    "@media(max-width:1100px){.kh-grid{grid-template-columns:repeat(4,1fr)}}@media(max-width:860px){.kh-grid{grid-template-columns:repeat(5,1fr)}}@media(max-width:520px){.kh-grid{grid-template-columns:repeat(4,1fr)}}@media(max-width:380px){.kh-grid{grid-template-columns:repeat(3,1fr)}}";
+    "@media(max-width:1100px){.kh-grid{--c:4}}@media(max-width:860px){.kh-grid{--c:5}}@media(max-width:620px){.kh-grid{--c:4}}@media(max-width:440px){.kh-grid{--c:3}}";
 
   /* HOME: mesma tela de entrada, mas o cartão do login dá lugar ao acesso rápido (itens do menu) */
   /* ARTE DA HOME (lado esquerdo). Ideal: baixar a imagem, salvar no repositório (ex.: /img/home-arte.jpg) e trocar o link abaixo —
