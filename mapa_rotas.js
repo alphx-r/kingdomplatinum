@@ -2574,7 +2574,7 @@
   function lugarClima(ref) {
     if (!ref) return {};
     if (ref.tipo === 'local') return (RT.lugares_clima || {})[ref.id] || {};
-    const m = acharMini(ref.id); return m ? { camada: m.q.camada, altitude: m.q.altitude } : {};
+    const m = acharMini(ref.id); return m ? { camada: m.q.camada, altitude: m.q.altitude, perfil_sub: m.q.perfil_sub, ajuste_temp: m.q.ajuste_temp } : {};
   }
   function optsClima(est, ref) {
     const { W, H } = imgTam(), g = lugarClima(ref);
@@ -2583,6 +2583,7 @@
       micro: microLista(), microEntradaKm: RT.micro_entrada_km || 8,
       trava: RT.clima_trava || 'fora',
       camada: g.camada || 'superficie', altitude: g.altitude != null && g.altitude !== '' ? Number(g.altitude) : null,
+      perfilSub: g.perfil_sub || null, ajusteTemp: g.ajuste_temp,
     };
   }
   // Mesmos dados que o Weather Cast lê (só leitura): estação e eventos forçados. Gradiente de latitude e pins norte/sul
@@ -2924,9 +2925,9 @@
   }
   function htmlLugares() {
     const ls = Object.keys(RT.lugares_clima || {}).filter(id => loc(id));
-    const minis = []; Object.keys(RT.pontos || {}).forEach(l => (RT.pontos[l] || []).forEach(q => { if (q.camada === 'subterraneo' || (q.altitude != null && q.altitude !== '')) minis.push({ l, q }); }));
-    const desc = g => [g.camada === 'subterraneo' ? 'Subterrâneo' : 'Superfície', g.altitude != null && g.altitude !== '' ? 'altitude ' + fmtAlt(g.altitude) : ''].filter(Boolean).join(' · ');
-    return sec('cl-alt', 'Camada e altitude dos locais', ls.length + minis.length, `
+    const minis = []; Object.keys(RT.pontos || {}).forEach(l => (RT.pontos[l] || []).forEach(q => { if (q.camada === 'subterraneo' || (q.altitude != null && q.altitude !== '') || q.ajuste_temp) minis.push({ l, q }); }));
+    const desc = g => [g.camada === 'subterraneo' ? 'Subterrâneo' + (g.perfil_sub ? ' (' + perfilSubTxt(g.perfil_sub) + ')' : '') : 'Superfície', g.ajuste_temp ? (g.ajuste_temp > 0 ? '+' : '') + g.ajuste_temp + ' °C' : '', g.altitude != null && g.altitude !== '' ? 'altitude ' + fmtAlt(g.altitude) : ''].filter(Boolean).join(' · ');
+    return sec('cl-alt', 'Clima próprio dos locais (camada, caverna, altitude)', ls.length + minis.length, `
       <div class="rt-dica">Caverna sob o pico: cada um com o seu clima.</div>
       <div class="rt-row"><select id="rtLugSel">${opcoesLocais('')}</select>
         <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.editarLugar({tipo:'local',id:document.getElementById('rtLugSel').value})">${ic('lapis', 15)}Definir</button></div>
@@ -2984,7 +2985,7 @@
     const nome = mini ? mini.q.nome + ' · ' + nomeDe(mini.local) : nomeDe(ref.id);
     const m = $('rtModal');
     m.innerHTML = `<div class="rt-modal">
-      <div class="rt-head"><div class="rt-tit">${ic('termo', 16)}Camada e altitude<small class="rt-min-so">${esc(nome)}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-head"><div class="rt-tit">${ic('termo', 16)}Clima do local<small class="rt-min-so">${esc(nome)}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
       <div class="rt-body">
         <div class="rt-modal-od"><b>${esc(nome)}</b></div>
         ${camposLugar(g)}
@@ -2997,18 +2998,29 @@
           <div><label class="rt-lbl">Camada</label><select id="rtLCam"><option value="superficie"${g.camada !== 'subterraneo' ? ' selected' : ''}>Superfície</option><option value="subterraneo"${g.camada === 'subterraneo' ? ' selected' : ''}>Subterrâneo</option></select></div>
           <div><label class="rt-lbl">Altitude <small>(m, opcional)</small></label><input id="rtLAlt" type="number" step="50" value="${g.altitude != null && g.altitude !== '' ? esc(g.altitude) : ''}" placeholder="do terreno"></div>
         </div>
-        <div class="rt-dica">Subterrâneo usa clima de caverna. A altitude, se preenchida, substitui a da montanha pintada naquele ponto (−6,5 °C a cada 1.000 m).</div>`;
-  function lerLugar() { const a = $('rtLAlt').value.trim(); return { camada: $('rtLCam').value, altitude: a === '' ? null : num(a) }; }
+        <div class="rt-grid2">
+          <div><label class="rt-lbl">Tipo de caverna <small>(só subterrâneo)</small></label><select id="rtLPerf"><option value="">Comum (13–17 °C)</option>${Object.keys(perfisCaverna()).map(k => `<option value="${esc(k)}"${g.perfil_sub === k ? ' selected' : ''}>${esc(perfilSubTxt(k))}</option>`).join('')}</select></div>
+          <div><label class="rt-lbl">Ajuste de temperatura <small>(°C, opcional)</small></label><input id="rtLAj" type="number" step="1" value="${g.ajuste_temp ? esc(g.ajuste_temp) : ''}" placeholder="0"></div>
+        </div>
+        <div class="rt-dica">Subterrâneo usa clima de caverna (sem chuva nem eventos da superfície); o tipo muda a faixa: Gelada fica abaixo de zero, Quente passa de 30 °C. A altitude, se preenchida, substitui a da montanha pintada naquele ponto (−6,5 °C a cada 1.000 m). O ajuste soma ou subtrai graus fixos do clima deste local.</div>`;
+  const perfisCaverna = () => (WC() && WC().CAVERNA_PERFIL) || {};
+  const perfilSubTxt = k => (perfisCaverna()[k] || {}).rotulo || String(k).replace(/^Caverna /, '');
+  function lerLugar() {
+    const a = $('rtLAlt').value.trim(), aj = ($('rtLAj') ? $('rtLAj').value.trim() : ''), cam = $('rtLCam').value;
+    return { camada: cam, altitude: a === '' ? null : num(a), perfil_sub: cam === 'subterraneo' && $('rtLPerf') ? ($('rtLPerf').value || null) : null, ajuste_temp: aj === '' || !num(aj) ? null : num(aj) };
+  }
   function salvarLugar(ref) {
     const v = lerLugar();
     if (ref.tipo === 'local') {
       RT.lugares_clima = RT.lugares_clima || {};
-      if (v.camada === 'superficie' && v.altitude == null) delete RT.lugares_clima[ref.id];
-      else RT.lugares_clima[ref.id] = { camada: v.camada, altitude: v.altitude };
+      if (v.camada === 'superficie' && v.altitude == null && v.ajuste_temp == null) delete RT.lugares_clima[ref.id];
+      else RT.lugares_clima[ref.id] = { camada: v.camada, altitude: v.altitude, perfil_sub: v.perfil_sub, ajuste_temp: v.ajuste_temp };
     } else {
       const m = acharMini(ref.id); if (!m) return;
       if (v.camada === 'subterraneo') m.q.camada = v.camada; else delete m.q.camada;
       if (v.altitude != null) m.q.altitude = v.altitude; else delete m.q.altitude;
+      if (v.perfil_sub) m.q.perfil_sub = v.perfil_sub; else delete m.q.perfil_sub;
+      if (v.ajuste_temp != null) m.q.ajuste_temp = v.ajuste_temp; else delete m.q.ajuste_temp;
     }
     salvar(); fecharModal(); desenharPainel(); rtRender();
   }

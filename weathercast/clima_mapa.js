@@ -144,7 +144,7 @@
       const l = porNome.get(nrm(local && local.nome));
       if (!l) return null;
       const lugar = (rede.lugares_clima || {})[l.id] || {};
-      return { x: +l.x, y: +l.y, id: l.id, camada: lugar.camada || 'superficie', altitude: lugar.altitude, eventosArea: eventosAreaEm(areaEv, [+l.x, +l.y]) };
+      return { x: +l.x, y: +l.y, id: l.id, camada: lugar.camada || 'superficie', altitude: lugar.altitude, perfil_sub: lugar.perfil_sub || null, ajuste_temp: lugar.ajuste_temp, eventosArea: eventosAreaEm(areaEv, [+l.x, +l.y]) };
     };
     WC.configurar({ overrides: overrides(rede, o.overridesReais || [], nat), mapa: { pontoDe, opts: e => opts(rede, e), pins: o.pins || null } });
     return { nat, areaEv, pontoDe };
