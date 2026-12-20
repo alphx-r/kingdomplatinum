@@ -615,6 +615,11 @@
     const lim = Math.max(porTrecho[0].d * 2, porTrecho[0].d + 30);
     return porTrecho.filter(c => c.d <= lim).slice(0, 4);
   }
+  // há algum território que contém os dois pontos (em %)?
+  function mesmoTerr(a, b) {
+    const A = px(a), B = px(b);
+    return geo().terr.some(t => dentro(A, t.px) && dentro(B, t.px));
+  }
   // Saídas de um território: os lugares onde algum trecho cruza a borda dele.
   function saidas(T) {
     const pol = geo().terr.find(t => t.id === T); if (!pol) return [];
@@ -656,11 +661,11 @@
     };
     if (virt.o) lado(virt.o, true);
     if (virt.d) lado(virt.d, false);
-    // partida e chegada no mesmo território: caminhada direta entre os dois pontos
-    if (virt.o && virt.d) {
-      const T = terrEm(px(virt.o));
-      if (T && T === terrEm(px(virt.d))) out.push({ de: '__o', para: '__d', chave: '__o>__d', trecho: null, pecas: pecasDe([virt.o, virt.d], 'trilha', false, 1) });
-    }
+    // partida e chegada dentro do MESMO território (inclusive um dentro do outro, como Zarude's Dome em
+    // Koen City, ou o pin de um local que fica dentro da cidade): caminhada direta, sem passar por pins
+    if (virt.o && virt.d && mesmoTerr(virt.o, virt.d)) out.push({ de: '__o', para: '__d', chave: '__o>__d', trecho: null, pecas: pecasDe([virt.o, virt.d], 'trilha', false, 1) });
+    if (virt.o && virt.dReal) { const q = posLocal(virt.dReal); if (q && mesmoTerr(virt.o, q)) out.push({ de: '__o', para: virt.dReal, chave: '__o>>' + virt.dReal, trecho: null, pecas: pecasDe([virt.o, q], 'trilha', false, 1) }); }
+    if (virt.d && virt.oReal) { const q = posLocal(virt.oReal); if (q && mesmoTerr(q, virt.d)) out.push({ de: virt.oReal, para: '__d', chave: virt.oReal + '>>__d', trecho: null, pecas: pecasDe([q, virt.d], 'trilha', false, 1) }); }
     return out;
   }
   // Grafo para um transporte. Arestas com algum pedaço que o transporte não percorre ficam de fora.
@@ -832,13 +837,16 @@
     const v = {};
     if (orig === '__o' && rtPonto.o) v.o = rtPonto.o;
     if (dest === '__d' && rtPonto.d) v.d = rtPonto.d;
+    if (v.o && !virtual(dest)) v.dReal = dest;     // o outro lado é um local/entroncamento de verdade
+    if (v.d && !virtual(orig)) v.oReal = orig;
     return v.o || v.d ? v : null;
   }
   // já está no destino? (ponto de partida dentro do território de chegada, ou vice-versa)
   function jaNoDestino(orig, dest) {
     const pO = virtual(orig) ? rtPonto.o : null, pD = virtual(dest) ? rtPonto.d : null;
-    if (pO && temTerr(dest) && terrEm(px(pO)) === dest) return true;
-    if (pD && temTerr(orig) && terrEm(px(pD)) === orig) return true;
+    const dentroDe = (p, id) => { const t = geo().terr.find(x => x.id === id); return !!t && dentro(px(p), t.px); };
+    if (pO && temTerr(dest) && dentroDe(pO, dest)) return true;
+    if (pD && temTerr(orig) && dentroDe(pD, orig)) return true;
     return false;
   }
 
