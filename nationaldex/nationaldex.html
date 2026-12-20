@@ -2045,11 +2045,21 @@ function sazonalTemComportamentoNaoNormal(sazonal){
   if(!sazonal) return false;
   return ESTACOES_ORDEM.some(v=>(sazonal[v]||'normal')!=='normal');
 }
+// sazonal_detalhe (Dex adm): por estação {destino, destino_nome, raridade, motivo} — vai junto do objeto sazonal em _det
+function ndxSazonalComDetalhe(sazonal,detalhe){
+  if(!sazonal) return null;
+  return detalhe?Object.assign({},sazonal,{_det:detalhe}):sazonal;
+}
 function ndxSazonalFrase(sazonal){
   if(!sazonalTemComportamentoNaoNormal(sazonal)) return '';
+  const det=sazonal._det||{};
   const partes=ESTACOES_ORDEM.map(v=>{
-    const b=sazonal[v]||'normal';
-    return `${SEASON_LABEL[v]} ${SAZONAL_FRASE[b]||SAZONAL_FRASE.normal}`;
+    const b=sazonal[v]||'normal', d=det[v]||{};
+    let f=SAZONAL_FRASE[b]||SAZONAL_FRASE.normal;
+    if(b==='migracao'&&d.destino_nome) f=`migra para ${d.destino_nome}`;
+    else if(b==='hibernacao'&&d.destino_nome) f=`hiberna em ${d.destino_nome}`;
+    if(d.motivo&&b!=='normal') f+=` (${d.motivo})`;
+    return `${SEASON_LABEL[v]} ${f}`;
   });
   return partes.join('; ')+'.';
 }
@@ -2885,7 +2895,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
   }
   const temBiomas=p.biomas&&p.biomas.length;
   const temSazonal=sazonalTemComportamentoNaoNormal(p.sazonal);
-  const bioBodyInner=buildBioBodyHtml(bioText,p.biomas,label,tipos,genus,TT,p.sazonal,p.afinidade_biomas);
+  const bioBodyInner=buildBioBodyHtml(bioText,p.biomas,label,tipos,genus,TT,ndxSazonalComDetalhe(p.sazonal,p.sazonal_detalhe),p.afinidade_biomas);
   const bioHtml=`<div class="section" style="border-color:${TT.mid}40${(bioText||temBiomas||temSazonal)?'':';display:none'}" id="rpg-bio-section">
     <div class="sec-header" style="background:${TT.dark}" id="rpg-bio-header"><div class="sec-title">Biology</div></div>
     <div class="sec-body" id="rpg-bio-body">${bioBodyInner}</div>
@@ -3074,7 +3084,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
     hp:statFields.hp, attack:statFields.attack, defense:statFields.defense,
     'special-attack':statFields['special-attack'], 'special-defense':statFields['special-defense'], speed:statFields.speed,
     moves:{level:levelMoves, tm:tmMoves, egg:eggMoves},
-    bio:bioText, biomas:p.biomas||null, sazonal:p.sazonal||null, evolucoes:p.evolucoes||null,
+    bio:bioText, biomas:p.biomas||null, sazonal:ndxSazonalComDetalhe(p.sazonal,p.sazonal_detalhe), evolucoes:p.evolucoes||null,
     locomocao:p.locomocao||null
   }];
   if(p.formas_alt&&p.formas_alt.length){
@@ -3103,7 +3113,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
         sprite:f.sprite, sprite_shiny:f.sprite_shiny,
         hp:f.hp, attack:f.atk, defense:f.def,
         'special-attack':f.spa, 'special-defense':f.spd, speed:f.spe,
-        moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
+        moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:ndxSazonalComDetalhe(f.sazonal,f.sazonal_detalhe),
         height:f.height||null, weight:f.weight||null,
         genero:f.genero||null, classification:f.classification||null, egg_group:f.egg_group||null,
         evolucoes:f.evolucoes||null, locomocao:f.locomocao||null
@@ -3495,7 +3505,7 @@ async function renderDetail(p,s,container,navToken){
   // Biomas vêm sempre do mesmo registro do admin usado pra bio acima (dbRec) —
   // não existe equivalente de biomas na PokéAPI.
   const dbBiomasOfficial=dbRec?.biomas;
-  const dbSazonalOfficial=dbRec?.sazonal;
+  const dbSazonalOfficial=ndxSazonalComDetalhe(dbRec?.sazonal,dbRec?.sazonal_detalhe);
   const dbAfinidadeOfficial=dbRec?.afinidade_biomas;
   // Gênero: prioriza o campo cadastrado no admin (dbRec.genero), igual à
   // classificação/bio/biomas acima; só cai pro gender_rate da PokéAPI
@@ -3738,7 +3748,7 @@ async function renderDetail(p,s,container,navToken){
         sprite:f.sprite, sprite_shiny:f.sprite_shiny,
         hp:f.hp, attack:f.atk, defense:f.def,
         'special-attack':f.spa, 'special-defense':f.spd, speed:f.spe,
-        moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
+        moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:ndxSazonalComDetalhe(f.sazonal,f.sazonal_detalhe),
         evolucoes:f.evolucoes||null, classification:f.classification||null
       });
     }

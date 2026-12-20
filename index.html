@@ -8,6 +8,7 @@
 <script src="/lib/encontros_calc.js"></script>
 <script src="/weathercast/weathercast_calc.js"></script>
 <script src="/weathercast/clima_mapa.js"></script>
+<script src="/lib/clima_local.js"></script>
 <!-- KP-NAV-CSS:BEGIN (gerado por build_nav.py — não edite à mão) --><style id="kp-nav-base">:root{--sidenav-w:64px;--sidenav-w-open:220px}
 body{padding-left:var(--sidenav-w);transition:padding-left .25s ease}
 .nav{display:flex;flex-direction:column;align-items:stretch;padding:0;width:var(--sidenav-w);height:100vh;height:100dvh;background:var(--nav-bg,var(--brand));position:fixed;top:0;left:0;z-index:9000;overflow:hidden;transition:width .25s ease;box-shadow:2px 0 12px rgba(0,0,0,.15)}
@@ -9783,7 +9784,8 @@ let LOCAIS_ENCONTRO_DB=null;
 // Cadastro ÚNICO de locais (data/locais.json, /locais.js): quando carregado, é a fonte da lista do rolador
 // (só locais com "Rolador ativo"); locais_encontro/constante ficam de reserva.
 let LOCAIS_CADASTRO=null;   // [{id,nome,rolador:{ativo,grupo},...}] ou null enquanto não carregou
-function locaisCadastroRolador(){ return (LOCAIS_CADASTRO||[]).filter(l=>l&&l.nome&&l.rolador&&l.rolador.ativo); }
+// sublocais (com "pai") não entram sozinhos: viram Área do local pai (entram só se tiverem lista própria de Pokémon)
+function locaisCadastroRolador(){ return (LOCAIS_CADASTRO||[]).filter(l=>l&&l.nome&&!l.pai&&l.rolador&&l.rolador.ativo); }
 // Nome canônico do cadastro (aceita apelido, id ou grafia antiga); sem cadastro devolve o próprio nome.
 function localCanon(nome){
   if(!nome||!LOCAIS_CADASTRO||!window.KPLocais) return nome;
@@ -9796,6 +9798,8 @@ async function carregarLocaisCadastro(fresh){
     const lista=await KPLocais.carregar(fresh?{fresh:true}:undefined);
     if(!Array.isArray(lista)||!lista.length) return;   // cadastro vazio: segue com a lista antiga
     LOCAIS_CADASTRO=lista;
+    // sublocais do cadastro (locais com "pai") viram as Áreas do rolador
+    try{ if(typeof EncontrosCalc!=='undefined') EncontrosCalc.registrarAreas(lista.filter(l=>l&&l.pai)); }catch(e){}
     try{ if(pokemonDB&&pokemonDB.length) pkReconstruirEncontrosLocal(pokemonDB); }catch(e){}
     if(document.getElementById('bioma')) syncBiomaSelect();
     syncBiomaSelects();
@@ -14038,6 +14042,7 @@ function pkAltFormUnits(p){
       sprite:f.sprite||p.sprite||null, sprite_shiny:p.sprite_shiny||null,
       emoji:p.emoji||'❓', genero:p.genero,
       estacao:p.estacao||null, estacao_boost:p.estacao_boost||null,
+      sazonal:f.sazonal||p.sazonal||null, sazonal_detalhe:f.sazonal_detalhe||(f.sazonal?null:p.sazonal_detalhe)||null,
       biomas:f.biomas||[],
       _isAltForm:true, _baseId:p.id, _altIndex:i,
       _semSpriteProprio:!(f.sprite && String(f.sprite).trim())   // herda o sprite da base só p/ uso interno (admin); não vale como foto própria
@@ -14104,6 +14109,22 @@ function pkRaridadeSazonal(r, comp){
   if(comp==='hibernacao') return 'rarissimo';
   return r;
 }
+// Destino sazonal (Dex adm → Comportamento sazonal → "Para onde vai"): sazonal_detalhe[estacao] = {destino, raridade, motivo}.
+// Migração/Hibernação COM destino: o Pokémon some dos locais de sempre e aparece SÓ no destino (raridade escolhida).
+// Sem destino: comportamento antigo (Migrando = Raro, Hibernando = Raríssimo nos próprios locais).
+const SAZ_EST_LBL={primavera:'primavera',verao:'verão',outono:'outono',inverno:'inverno'};
+function pkDestinoSazonal(p, estacao){
+  if(!estacao) return null;
+  const comp=pkComportamentoSazonal(p,estacao);
+  if(comp!=='migracao'&&comp!=='hibernacao') return null;
+  const d=p&&p.sazonal_detalhe&&p.sazonal_detalhe[estacao];
+  if(!d||!d.destino) return null;
+  const l=(window.KPLocais&&LOCAIS_CADASTRO)?(KPLocais.porId(d.destino)||KPLocais.achar(d.destino)):null;
+  const nome=l?l.nome:d.destino;
+  const raridade=['comum','incomum','raro','rarissimo'].includes(d.raridade)?d.raridade:(comp==='migracao'?'incomum':'rarissimo');
+  const label=(comp==='migracao'?`Migração (${SAZ_EST_LBL[estacao]||estacao})`:`Hibernando (${SAZ_EST_LBL[estacao]||estacao})`)+(d.motivo?' · '+d.motivo:'');
+  return {comp,destino:nome,raridade,label};
+}
 function pkPesoSazonal(comp){ return comp==='mais_ativo'?2:(comp==='menos_ativo'?0.5:1); }
 // ══ RARIDADE POR CONDIÇÃO (lib/encontros_calc.js) ══
 // Cada Local do Pokémon tem uma raridade base (regra "Sempre") e variações (regras com condição):
@@ -14112,46 +14133,27 @@ function pkPesoSazonal(comp){ return comp==='mais_ativo'?2:(comp==='menos_ativo'
 const ENC_WC={pronto:false,carregando:null,locais:[]};
 const ENC_EVENTOS_ADM=['eclipse','chuva_meteoros','seca','evento_especial'];   // só ADM marca; lua cheia/nova vêm da data
 function encAtivo(){ return typeof EncontrosCalc!=='undefined'; }
-// Clima do Weather Cast NOVO: mesmos dados e mesmo cálculo da página /weathercast
-// (cadastro único de locais + rede do mapa com zonas/microclimas desenhados + eventos forçados pela staff).
+// Clima do Weather Cast NOVO: mesmos dados e mesmo cálculo da página /weathercast (lib/clima_local.js:
+// cadastro único de locais + rede do mapa com zonas/microclimas desenhados + eventos forçados pela staff).
 async function encCarregarWeatherCast(){
-  if(ENC_WC.pronto||!encAtivo()||typeof WeathercastCalc==='undefined') return;
+  if(ENC_WC.pronto||!encAtivo()||typeof ClimaLocal==='undefined') return;
   if(ENC_WC.carregando) return ENC_WC.carregando;
-  ENC_WC.carregando=(async()=>{
-    const [cad,rj,overrides]=await Promise.all([
-      window.KPLocais?KPLocais.carregar():Promise.resolve([]),
-      fetch('/api/ficha-salvar?mapa=1').then(r=>r.ok?r.json():null).catch(()=>null),
-      dbGet('weathercast_overrides','select=*&order=data_inicio.asc').catch(()=>[]),
-    ]);
-    const W=WeathercastCalc, ov=(Array.isArray(overrides)?overrides:[]).filter(o=>o.ativo!==false);
-    const temPin=l=>!!(window.KPLocais&&KPLocais.temPin(l));
-    ENC_WC.locais=(cad||[]).filter(l=>!l.clima||l.clima.weathercast!==false);
-    ENC_WC.obj=l=>({id:l.id,nome:l.nome,sigla:l.sigla,pos_x:temPin(l)?l.x:null,pos_y:temPin(l)?l.y:null,zona_climatica:(l.clima&&l.clima.zona)||null,bioma_primario:null});
-    W.configurar({locais:ENC_WC.locais.map(ENC_WC.obj),pinsClimaticos:{norte:null,sul:null},overrides:ov,limiteLatitude:{ativo:false},estacaoAtiva:estacaoAtiva||undefined});
-    const rede=rj&&rj.rede;
-    if(rede&&typeof ClimaMapa!=='undefined'){
-      // camada e altitude do cadastro valem por cima das do mapa (igual ao Weather Cast)
-      const lugares=Object.assign({},rede.lugares_clima||{});
-      ENC_WC.locais.forEach(l=>{ const c=l.clima||{}; if(c.camada==='subterraneo'||c.altitude!=null) lugares[l.id]=Object.assign({},lugares[l.id],{camada:c.camada||'superficie',altitude:c.altitude}); });
-      const pins=ENC_WC.locais.filter(temPin).map(l=>({id:l.id,nome:l.nome,x:l.x,y:l.y}));
-      try{ ClimaMapa.ligar(W,Object.assign({},rede,{lugares_clima:lugares}),pins,{overridesReais:ov,estacao:estacaoAtiva||undefined}); }
-      catch(e){ console.warn('[encontros] mapa do clima:',e); }
-    }
-    ENC_WC.pronto=true;
-  })();
+  ENC_WC.carregando=ClimaLocal.carregar({
+    estacao: estacaoAtiva||undefined,
+    overrides: ()=>dbGet('weathercast_overrides','select=*&order=data_inicio.asc').catch(()=>[]),
+  }).then(ok=>{ ENC_WC.pronto=!!ok; if(!ok) ENC_WC.carregando=null; });
   return ENC_WC.carregando;
 }
 // Clima de hoje no Local, pelo Weather Cast ({chave, nome, temp} ou null)
 function encClimaDoLocal(local){
-  if(!ENC_WC.pronto||typeof WeathercastCalc==='undefined'||!local) return null;
-  const c=localDoCadastro(local);
-  const l=c?ENC_WC.locais.find(x=>x.id===c.id):ENC_WC.locais.find(x=>String(x.nome||'').trim().toLowerCase()===String(local).trim().toLowerCase());
-  if(!l) return null;
-  try{
-    const d=WeathercastCalc.climaDoLocal(ENC_WC.obj(l),new Date()), ic=d.condicao.icon;
-    const chave=(ic in EncontrosCalc.CLIMA_DO_WEATHERCAST)?EncontrosCalc.CLIMA_DO_WEATHERCAST[ic]:ic;
-    return {chave,nome:d.condicao.nome,temp:d.temp};
-  }catch(e){ console.warn('[encontros] clima do local:',e); return null; }
+  if(!ENC_WC.pronto||typeof ClimaLocal==='undefined'||!local) return null;
+  return ClimaLocal.hoje(local);
+}
+// Áreas (sublocais) do Local no cadastro único: locais cujo "pai" é ele (chave igual à das regras gravadas)
+function encAreasDoLocal(local){
+  const l=localDoCadastro(local); if(!l||!encAtivo()) return [];
+  // um sublocal com lista própria de Pokémon (ex.: caverna dentro de uma rota) é rolado como local, não como área
+  return (LOCAIS_CADASTRO||[]).filter(x=>x&&x.pai===l.id&&!Object.keys(ENC_LOCAL_TAB[x.nome]||{}).length).map(x=>EncontrosCalc.chaveArea(x.id,x.nome));
 }
 function encHoraBrasilia(){ return parseInt(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'numeric',hour12:false}).format(new Date()),10); }
 // Entrada do Local no formato novo (convertida das regras gravadas; cache pelo array de regras)
@@ -14230,16 +14232,16 @@ function encAtualizarInfo(){
   encMontarCampos();
   const local=document.getElementById('bioma')?.value;
   const C=EncontrosCalc, us=C.exclusivasUsadas(local?encEntradasDoLocal(local):[]);
-  const prep=(wrapId,selId,cat,lista,padrao)=>{
+  const prep=(wrapId,selId,cat,lista,padrao,extras)=>{
     const w=document.getElementById(wrapId), s=document.getElementById(selId); if(!w||!s) return;
-    const usados=us[cat].filter(x=>x!==padrao);
+    const usados=[...new Set([...us[cat],...(extras||[])])].filter(x=>x!==padrao);
     w.style.display=usados.length?'':'none';
     const atual=s.value;
     s.innerHTML=`<option value="${padrao||''}">${padrao?C.labelDe(cat,padrao):'Local principal'}</option>`+usados.map(x=>`<option value="${x}">${C.labelDe(cat,x)}</option>`).join('');
     s.value=usados.includes(atual)?atual:(padrao||'');
   };
   prep('enc-camada-wrap','enc-camada','camada',C.CAMADAS,'superficie');
-  prep('enc-area-wrap','enc-area','area',C.AREAS,null);
+  prep('enc-area-wrap','enc-area','area',C.AREAS,null,encAreasDoLocal(local));
   const info=document.getElementById('enc-info'); if(!info) return;
   const auto=encClimaDoLocal(local);
   const partes=[];
@@ -14261,6 +14263,15 @@ function pkMontarPoolsSazonais(units, bioma, estacao, nivelMax, ctx){   // nivel
   for(const p of units){
     if(p._encEf) delete p._encEf[bioma];
     if(nivelMax!=null && pkNivelMinimoEvo(p)>nivelMax) continue;
+    const dst=pkDestinoSazonal(p,estacao);
+    if(dst){
+      if(localCanon(dst.destino)===localCanon(bioma)){
+        if(!pools[dst.raridade].includes(p)) pools[dst.raridade].push(p);
+        p._sazComp=dst.comp;
+        (p._encEf=p._encEf||{})[bioma]={raridade:dst.raridade,condicao:dst.label,peso:100};
+      }
+      continue;   // fora do destino, não aparece nesta estação
+    }
     if(ctx && ENC_LOCAL_TAB[bioma]){
       const ent=encEntrada(p,bioma); if(!ent) continue;
       const ef=EncontrosCalc.raridadeEfetiva(ent,ctx);
