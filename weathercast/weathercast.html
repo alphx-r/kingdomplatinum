@@ -35,7 +35,17 @@ select.chip{cursor:pointer;appearance:none;padding-right:26px;background-image:l
 .wc-col{display:flex;flex-direction:column;gap:18px;min-width:0}
 /* mapa */
 .wc-map{position:relative;aspect-ratio:1400/819;background:#2a9ec9}
-.wc-map img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.wc-map{overflow:hidden}
+.wc-mv{position:absolute;inset:0;overflow:auto;scrollbar-width:none;cursor:grab;touch-action:pan-x pan-y}
+.wc-mv::-webkit-scrollbar{display:none}
+.wc-mv.arrastando{cursor:grabbing}
+.wc-mz{position:relative;width:100%;height:100%}
+.wc-mz img{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-drag:none}
+.wc-zoom{position:absolute;right:10px;top:10px;z-index:6;display:flex;flex-direction:column;background:#fff;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.25);overflow:hidden}
+.wc-zoom button{width:34px;height:34px;border:none;background:#fff;color:var(--brand);font-size:20px;font-weight:800;cursor:pointer;line-height:1}
+.wc-zoom button+button{border-top:1px solid var(--border)}
+.wc-zoom button:hover{background:#f1f5fb}
+.wc-zoom button:disabled{color:#c3ccd9;cursor:default}
 .wc-map svg.areas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .wc-pin{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:3px;background:rgba(255,255,255,.95);border:none;border-radius:999px;padding:2px 8px 2px 2px;box-shadow:0 2px 8px rgba(0,0,0,.28);font-weight:800;font-size:12px;color:var(--brand);cursor:pointer;white-space:nowrap;z-index:2}
 .wc-pin > svg{width:22px;height:22px;background:var(--ico-bg);border-radius:50%}
@@ -200,7 +210,7 @@ const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''
 const fmtD = d => WeathercastCalc.fmtData(d);
 const dBR = s => { const [y, m, d] = String(s).split('-'); return `${d}/${m}`; };
 
-const S = { locais: [], rede: null, ligado: null, est: null, overrides: [], fav: [], player: null, sel: null, filtro: 'todos', busca: '', tipos: [], antigo: false, info: {} };
+const S = { locais: [], rede: null, ligado: null, est: null, overrides: [], fav: [], player: null, sel: null, filtro: 'todos', busca: '', tipos: [], antigo: false, info: {}, zoom: 1, arrastou: false };
 const staff = () => { try { return !!(window.KPAdm && KPAdm.pode()); } catch (e) { return false; } };
 
 /* ── dados ── */
@@ -326,10 +336,51 @@ function desenharMapa(){
     const c = ClimaMapa.centroide ? ClimaMapa.centroide(poli) : poli[0];
     tags += `<div class="wc-evtag" style="left:${c[0]}%;top:${c[1]}%">${esc(e.nome || e.nota || 'Evento')}${e.data_fim ? ' · até ' + dBR(e.data_fim) : ''}</div>`;
   });
-  box.innerHTML = `<img src="/mapa_nendo.png" alt="Mapa de Nendo"><svg class="areas" viewBox="0 0 1400 819" preserveAspectRatio="none">${areas}</svg>${tags}` +
+  const mvAnt = box.querySelector('.wc-mv'), rol = mvAnt ? [mvAnt.scrollLeft, mvAnt.scrollTop] : null;
+  box.innerHTML = `<div class="wc-mv"><div class="wc-mz" style="width:${S.zoom * 100}%;height:${S.zoom * 100}%"><img src="/mapa_nendo.png" alt="Mapa de Nendo" draggable="false"><svg class="areas" viewBox="0 0 1400 819" preserveAspectRatio="none">${areas}</svg>${tags}` +
     S.locais.filter(l => KPLocais.temPin(l) && vis.has(l.id) && !(l.clima && l.clima.camada === 'subterraneo' && l.pai)).map(pinHtml).join('') +
+    `</div></div><div class="wc-zoom"><button type="button" data-z="1" title="Aproximar">+</button><button type="button" data-z="-1" title="Afastar">−</button></div>` +
     `<div class="wc-legend">Toque num local para ver a previsão${areas ? ' · tracejado = evento natural' : ''}</div>`;
-  box.querySelectorAll('.wc-pin').forEach(b => b.onclick = () => selecionar(b.dataset.id));
+  const mv = box.querySelector('.wc-mv');
+  if (rol) { mv.scrollLeft = rol[0]; mv.scrollTop = rol[1]; }
+  box.querySelectorAll('.wc-pin').forEach(b => b.onclick = () => { if (!S.arrastou) selecionar(b.dataset.id); });
+  box.querySelectorAll('.wc-zoom button').forEach(b => b.onclick = () => zoomMapa(+b.dataset.z > 0 ? 1.5 : 1 / 1.5));
+  zoomBotoes();
+  ligarGestosMapa(mv);
+}
+/* zoom do mapa: o conteúdo cresce de verdade (não é escala de imagem), então pins e textos ficam nítidos */
+const ZOOM_MAX = 4;
+let ARR = null;   // arrasto em andamento (ouvintes da janela ligados uma vez só)
+window.addEventListener('pointermove', e => { if (!ARR) return; const dx = e.clientX - ARR.x, dy = e.clientY - ARR.y; if (Math.abs(dx) + Math.abs(dy) > 4) { S.arrastou = true; ARR.mv.classList.add('arrastando'); } ARR.mv.scrollLeft = ARR.l - dx; ARR.mv.scrollTop = ARR.t - dy; });
+window.addEventListener('pointerup', () => { if (!ARR) return; ARR.mv.classList.remove('arrastando'); ARR = null; setTimeout(() => { S.arrastou = false; }, 0); });
+function zoomBotoes(){ const b = document.querySelectorAll('.wc-zoom button'); if (b.length) { b[0].disabled = S.zoom >= ZOOM_MAX; b[1].disabled = S.zoom <= 1; } }
+function zoomMapa(f, cx, cy){
+  const mv = document.querySelector('#wc-map .wc-mv'), mz = mv && mv.querySelector('.wc-mz'); if (!mz) return;
+  const z = Math.min(ZOOM_MAX, Math.max(1, S.zoom * f)); if (Math.abs(z - S.zoom) < 1e-3) return;
+  if (cx == null) { cx = mv.clientWidth / 2; cy = mv.clientHeight / 2; }
+  const k = z / S.zoom, px = mv.scrollLeft + cx, py = mv.scrollTop + cy;
+  S.zoom = z; mz.style.width = mz.style.height = (z * 100) + '%';
+  mv.scrollLeft = px * k - cx; mv.scrollTop = py * k - cy;
+  zoomBotoes();
+}
+function ligarGestosMapa(mv){
+  mv.addEventListener('wheel', e => {
+    if (e.ctrlKey === false && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const r = mv.getBoundingClientRect();
+    zoomMapa(e.deltaY < 0 ? 1.25 : 1 / 1.25, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  // arrastar com o mouse para mover (no toque o próprio navegador rola)
+  mv.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' || e.button !== 0) return; ARR = { mv, x: e.clientX, y: e.clientY, l: mv.scrollLeft, t: mv.scrollTop }; S.arrastou = false; });
+  // pinça com dois dedos
+  let pin = null; const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  mv.addEventListener('touchstart', e => { if (e.touches.length === 2) pin = dist(e.touches); }, { passive: true });
+  mv.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || !pin) return; e.preventDefault();
+    const d = dist(e.touches), r = mv.getBoundingClientRect();
+    zoomMapa(d / pin, (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top); pin = d;
+  }, { passive: false });
+  mv.addEventListener('touchend', () => { pin = null; });
 }
 function desenharAlertas(){
   const el = document.getElementById('wc-alertas'); if (!el) return;
