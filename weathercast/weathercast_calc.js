@@ -63,7 +63,11 @@ const CONDICOES = {
   vento:      { nome:'Ventania',              flavor:'Rajadas fortes o dia todo.',                       tempMod:-1 },
   cinzas:     { nome:'Cinzas no Ar',          flavor:'Uma fina camada de cinza cobre a região.',         tempMod: 0 },
   escuro:     { nome:'Escuridão',             flavor:'Nenhuma luz externa alcança este ponto.',          tempMod: 0 },
-  lua:        { nome:'Céu Estrelado',         flavor:'Noite clara e fria.',                              tempMod:-2 }
+  lua:        { nome:'Céu Estrelado',         flavor:'Noite clara e fria.',                              tempMod:-2 },
+  // TESTE (/encontros-teste): climas novos pedidos para ligar a raridade dos Pokémon ao clima
+  garoa:      { nome:'Garoa',                 flavor:'Chuva fina e intermitente ao longo do dia.',       tempMod:-1 },
+  granizo:    { nome:'Granizo',               flavor:'Pancadas de granizo com nuvens carregadas.',       tempMod:-3 },
+  areia:      { nome:'Tempestade de Areia',   flavor:'Ventos fortes levantam areia e poeira.',           tempMod: 1 }
 };
 
 const ZONA_PERFIL = {
@@ -74,15 +78,15 @@ const ZONA_PERFIL = {
     inverno:  { tempMin:19, tempMax:26, umid:65, vento:11, condPesos:{ sol:45, parcial:30, vento:15, chuva:10 } }
   }},
   'Temperada': { bg:['#3c5c3a','#182818'], estacoes:{
-    primavera:{ tempMin:12, tempMax:20, umid:60, vento:14, condPesos:{ sol:30, parcial:25, chuva:25, vento:15, nublado:5 } },
-    verao:    { tempMin:21, tempMax:31, umid:55, vento:12, condPesos:{ sol:40, parcial:30, vento:15, chuva:10, tempestade:5 } },
-    outono:   { tempMin:9,  tempMax:17, umid:68, vento:16, condPesos:{ nublado:25, chuva:30, vento:20, parcial:15, sol:10 } },
-    inverno:  { tempMin:-2, tempMax:8,  umid:70, vento:15, condPesos:{ nublado:30, neve:20, chuva:15, vento:20, sol:15 } }
+    primavera:{ tempMin:12, tempMax:20, umid:60, vento:14, condPesos:{ sol:30, parcial:25, chuva:20, vento:15, nublado:5, garoa:10, granizo:3 } },
+    verao:    { tempMin:21, tempMax:31, umid:55, vento:12, condPesos:{ sol:40, parcial:30, vento:15, chuva:10, tempestade:5, granizo:3 } },
+    outono:   { tempMin:9,  tempMax:17, umid:68, vento:16, condPesos:{ nublado:25, chuva:22, vento:20, parcial:15, sol:10, garoa:12 } },
+    inverno:  { tempMin:-2, tempMax:8,  umid:70, vento:15, condPesos:{ nublado:30, neve:20, chuva:10, garoa:8, vento:20, sol:15 } }
   }},
   'Fria': { bg:['#3d5266','#182430'], estacoes:{
-    primavera:{ tempMin:4,   tempMax:12, umid:65, vento:16, condPesos:{ parcial:30, neblina:25, vento:20, sol:15, chuva:10 } },
+    primavera:{ tempMin:4,   tempMax:12, umid:65, vento:16, condPesos:{ parcial:30, neblina:25, vento:20, sol:15, chuva:5, garoa:8, granizo:5 } },
     verao:    { tempMin:12,  tempMax:20, umid:58, vento:14, condPesos:{ sol:30, parcial:30, vento:20, chuva:15, neblina:5 } },
-    outono:   { tempMin:2,   tempMax:10, umid:70, vento:18, condPesos:{ neblina:30, nublado:25, vento:20, chuva:20, sol:5 } },
+    outono:   { tempMin:2,   tempMax:10, umid:70, vento:18, condPesos:{ neblina:30, nublado:25, vento:20, chuva:12, sol:5, garoa:10 } },
     inverno:  { tempMin:-10, tempMax:-1, umid:72, vento:20, condPesos:{ neve:35, neblina:25, vento:20, nublado:15, sol:5 } }
   }},
   'Polar': { bg:['#3d5a6e','#101a2b'], estacoes:{
@@ -92,16 +96,16 @@ const ZONA_PERFIL = {
     inverno:  { tempMin:-25, tempMax:-14, umid:65, vento:30, condPesos:{ neve:45, vento:35, neblina:20 } }
   }},
   'Desértica': { bg:['#a6672f','#4a2e17'], estacoes:{
-    primavera:{ tempMin:20, tempMax:30, umid:22, vento:16, condPesos:{ sol:45, vento:25, parcial:20, lua:10 } },
-    verao:    { tempMin:28, tempMax:42, umid:12, vento:18, condPesos:{ sol:55, vento:25, lua:20 } },
-    outono:   { tempMin:18, tempMax:28, umid:20, vento:17, condPesos:{ sol:40, vento:30, parcial:20, lua:10 } },
+    primavera:{ tempMin:20, tempMax:30, umid:22, vento:16, condPesos:{ sol:45, vento:20, parcial:17, lua:10, areia:8 } },
+    verao:    { tempMin:28, tempMax:42, umid:12, vento:18, condPesos:{ sol:50, vento:20, lua:15, areia:15 } },
+    outono:   { tempMin:18, tempMax:28, umid:20, vento:17, condPesos:{ sol:40, vento:22, parcial:18, lua:10, areia:10 } },
     inverno:  { tempMin:8,  tempMax:18, umid:25, vento:15, condPesos:{ sol:35, vento:30, parcial:25, lua:10 } }
   }},
   'Oceânica': { bg:['#3c7fa0','#154864'], estacoes:{
-    primavera:{ tempMin:15, tempMax:22, umid:70, vento:20, condPesos:{ parcial:30, sol:25, vento:25, chuva:20 } },
+    primavera:{ tempMin:15, tempMax:22, umid:70, vento:20, condPesos:{ parcial:30, sol:25, vento:25, chuva:12, garoa:10 } },
     verao:    { tempMin:20, tempMax:27, umid:65, vento:18, condPesos:{ sol:35, parcial:30, vento:20, chuva:15 } },
-    outono:   { tempMin:14, tempMax:21, umid:75, vento:24, condPesos:{ vento:30, nublado:25, chuva:25, parcial:20 } },
-    inverno:  { tempMin:8,  tempMax:15, umid:78, vento:26, condPesos:{ tempestade:20, vento:30, nublado:25, chuva:25 } }
+    outono:   { tempMin:14, tempMax:21, umid:75, vento:24, condPesos:{ vento:30, nublado:25, chuva:18, parcial:20, garoa:10 } },
+    inverno:  { tempMin:8,  tempMax:15, umid:78, vento:26, condPesos:{ tempestade:20, vento:30, nublado:25, chuva:18, garoa:8 } }
   }},
   'Subterrânea': { bg:['#332c47','#151221'], estacoes:{
     primavera:{ tempMin:13, tempMax:17, umid:75, vento:4, condPesos:{ escuro:30, neblina:30, vento:15, nublado:25 } },
@@ -464,7 +468,7 @@ function climaNaHora(local, data, hora){
   const oscil = Math.sin((hora/24)*Math.PI*2 - Math.PI/2) * 4;
   const temp = Math.round(base.temp + oscil + ((hVar % 5) - 2));
   const hProb = hashStr(seed + '-prob');
-  const chuva = ['chuva','tempestade','neve'].includes(base.condicao.icon) ? 40 + (hProb % 45) : (hProb % 18);
+  const chuva = ['chuva','tempestade','neve','garoa','granizo'].includes(base.condicao.icon) ? 40 + (hProb % 45) : (hProb % 18);
   let icon = base.condicao.icon;
   const noite = hora < 6 || hora >= 19;
   if (icon === 'sol' && noite) icon = 'lua';
@@ -573,9 +577,9 @@ const MICROCLIMAS = {
   floresta:      { label:'Floresta densa',            dTemp:-1.5, dUmid: 10, amp: 0.85, cond:{ neblina:5, chuva:5, sol:-10 } },
   lago:          { label:'Lago / margem',             dTemp: 0,   dUmid: 12, amp: 0.85, cond:{ neblina:10, sol:-5 } },
   cidade:        { label:'Cidade',                    dTemp: 1.5, dUmid:-3,  amp: 1,    cond:{} },
-  montanha:      { label:'Montanha (altitude)',       dTemp: 0,   dUmid: 0,  amp: 1,    cond:{ vento:10, neblina:5 }, altitude: 1500 },
+  montanha:      { label:'Montanha (altitude)',       dTemp: 0,   dUmid: 0,  amp: 1,    cond:{ vento:10, neblina:5, granizo:3 }, altitude: 1500 },
   // extras (efeitos descritos pela climatologia de microclimas)
-  litoral:       { label:'Litoral / brisa marítima',  dTemp: 0,   dUmid: 8,  amp: 0.7,  cond:{ vento:10, neblina:5 } },
+  litoral:       { label:'Litoral / brisa marítima',  dTemp: 0,   dUmid: 8,  amp: 0.7,  cond:{ vento:10, neblina:5, garoa:5 } },
   manguezal:     { label:'Manguezal',                 dTemp: 0.5, dUmid: 18, amp: 0.8,  cond:{ neblina:10, chuva:5, sol:-10 } },
   oasis:         { label:'Oásis',                     dTemp:-3,   dUmid: 25, amp: 0.8,  cond:{ sol:-5, vento:-10 } },
   geotermal:     { label:'Fontes termais / geotermal', dTemp: 6,  dUmid: 15, amp: 0.7,  cond:{ neblina:20, neve:-20 } },
@@ -748,7 +752,7 @@ global.WeathercastCalc = {
       ? `${Number(local.pos_x).toFixed(2)},${Number(local.pos_y).toFixed(2)}`
       : local.nome;
     const h = hashStr(posKey + fmtData(data) + 'p');
-    if (['chuva','tempestade','neve'].includes(condicaoIcon)) return 45 + (h % 45);
+    if (['chuva','tempestade','neve','garoa','granizo'].includes(condicaoIcon)) return 45 + (h % 45);
     return Math.max(4, h % 35);
   },
   ZONA_PERFIL_EXTRA, perfilZona, sensacaoTermica,

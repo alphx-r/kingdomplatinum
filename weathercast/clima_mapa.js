@@ -19,7 +19,7 @@
   const EV_NATURAIS = [
     { tipo: 'furacao', nome: 'Furacão', ico: '🌀', condicao: 'tempestade', chance: 0.08, dur: [2, 4], est: ['verao', 'outono'],
       zonas: ['Oceânica', 'Tropical'], efeito: { terra: null, fly: null, taxi: null, surf: null, balsa: null } },
-    { tipo: 'areia', nome: 'Tempestade de areia', ico: '🏜️', condicao: 'vento', chance: 0.12, dur: [1, 2], est: ['primavera', 'verao', 'outono'],
+    { tipo: 'areia', nome: 'Tempestade de areia', ico: '🏜️', condicao: 'areia', chance: 0.12, dur: [1, 2], est: ['primavera', 'verao', 'outono'],
       zonas: ['Desértica'], efeito: { terra: 0.5, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
     { tipo: 'calor', nome: 'Onda de calor', ico: '🔥', condicao: 'sol', dT: 7, chance: 0.10, dur: [3, 5], est: ['verao'],
       zonas: ['Tropical', 'Temperada', 'Desértica'], efeito: { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1 } },

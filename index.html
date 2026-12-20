@@ -5,6 +5,9 @@
 <!-- KP-LANDING:BEGIN tela inicial (boas-vindas + login) para quem não está logado — edite em /landing.js -->
 <script src="/landing.js"></script>
 <!-- KP-LANDING:END -->
+<script src="/lib/encontros_calc.js"></script>
+<script src="/weathercast/weathercast_calc.js"></script>
+<script src="/weathercast/clima_mapa.js"></script>
 <!-- KP-NAV-CSS:BEGIN (gerado por build_nav.py — não edite à mão) --><style id="kp-nav-base">:root{--sidenav-w:64px;--sidenav-w-open:220px}
 body{padding-left:var(--sidenav-w);transition:padding-left .25s ease}
 .nav{display:flex;flex-direction:column;align-items:stretch;padding:0;width:var(--sidenav-w);height:100vh;height:100dvh;background:var(--nav-bg,var(--brand));position:fixed;top:0;left:0;z-index:9000;overflow:hidden;transition:width .25s ease;box-shadow:2px 0 12px rgba(0,0,0,.15)}
@@ -237,6 +240,12 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:non
 .roller-header p{font-size:14px;color:var(--muted)}
 .roller-controls{display:grid;grid-template-columns:0.96fr 1.5fr 0.7fr 1.5fr;gap:14px;margin-bottom:18px}
 .ctrl-group{display:flex;flex-direction:column;gap:6px}
+.enc-momento{display:grid;grid-template-columns:1fr 1.3fr 1fr 1fr;gap:14px;margin-bottom:8px}
+.enc-momento .enc-evs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:40px}
+.enc-momento .enc-evs label{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--text);text-transform:none;letter-spacing:0;background:var(--surface);border:1.5px solid var(--border);border-radius:16px;padding:4px 10px;cursor:pointer}
+.enc-momento .enc-evs label.auto{border-color:var(--brand-mid)}
+.enc-info{font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.5}
+@media(max-width:700px){.enc-momento{grid-template-columns:1fr 1fr}}
 .ctrl-group label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px}
 .ctrl-group select,.ctrl-group input{padding:9px 12px;border-radius:var(--r);border:1.5px solid var(--border);background:var(--surface);font-family:var(--font-body);font-size:14px;color:var(--text);transition:border .2s;width:100%}
 .ctrl-group select:focus,.ctrl-group input:focus{outline:none;border-color:var(--brand-mid)}
@@ -5287,7 +5296,7 @@ window.calcSituSoma = function(){
   <div id="roller-modo-encontro">
   <div id="niveis-box" class="niv-box" style="display:none"></div>
   <div class="roller-controls">
-    <div class="ctrl-group"><label>Local</label><select id="bioma" onchange="atualizarHoneyStatus()"></select></div>
+    <div class="ctrl-group"><label>Local</label><select id="bioma" onchange="atualizarHoneyStatus();encAtualizarInfo()"></select></div>
     <div class="ctrl-group">
       <label>Personagem</label>
       <select id="personagem" required onchange="if(this.value.trim())localStorage.setItem('ultimo_personagem',this.value.trim());atualizarHoneyStatus()">
@@ -5303,6 +5312,16 @@ window.calcSituSoma = function(){
       <input type="text" id="motivo-extras" placeholder="Habilidade, Item ou Skill"/>
     </div>
   </div>
+
+  <!-- Momento do encontro: a raridade de cada Pokémon no local muda com período, clima, camada/área e eventos (lib/encontros_calc.js) -->
+  <div class="enc-momento" id="enc-momento">
+    <div class="ctrl-group"><label title="Quando o encontro acontece na sua narração">Período</label><select id="enc-periodo" onchange="encAtualizarInfo()"></select></div>
+    <div class="ctrl-group"><label>Clima</label><select id="enc-clima" onchange="encAtualizarInfo()"><option value="auto">Automático (Weather Cast)</option></select></div>
+    <div class="ctrl-group" id="enc-camada-wrap" style="display:none"><label>Camada</label><select id="enc-camada" onchange="encAtualizarInfo()"></select></div>
+    <div class="ctrl-group" id="enc-area-wrap" style="display:none"><label>Área do local</label><select id="enc-area" onchange="encAtualizarInfo()"></select></div>
+    <div class="ctrl-group"><label>Eventos</label><div class="enc-evs" id="enc-eventos"></div></div>
+  </div>
+  <div class="enc-info" id="enc-info"></div>
 
   <div class="ctrl-group" style="margin-bottom:18px;flex-direction:row;align-items:center;gap:20px">
     <label style="margin:0">Bônus</label>
@@ -6610,16 +6629,16 @@ document.addEventListener('change',e=>{
                 <!-- POOL DE POKÉMON — seletor principal -->
                 <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Pool de Pokémon do evento</div>
                 <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-                  <button type="button" id="ev-pool-modo-global" class="ev-pool-btn active" onclick="setEvPoolModo('global')">Usar biomas existentes</button>
+                  <button type="button" id="ev-pool-modo-global" class="ev-pool-btn active" onclick="setEvPoolModo('global')">Usar locais do cadastro</button>
                   <button type="button" id="ev-pool-modo-custom" class="ev-pool-btn" onclick="setEvPoolModo('custom')">Pokémon personalizados</button>
                 </div>
 
-                <!-- CONTEÚDO: biomas existentes -->
+                <!-- CONTEÚDO: locais do cadastro único -->
                 <div id="ev-pool-global-info">
                   <div style="font-size:11px;font-weight:700;color:var(--brand);text-transform:uppercase;letter-spacing:.6px;margin-bottom:10px">Configuração de Pokémon</div>
                   <div class="g2" style="margin-bottom:12px">
                     <div class="field" style="margin-bottom:0">
-                      <label>Bioma padrão</label>
+                      <label>Local padrão</label>
                       <select id="ev-bioma"></select>
                     </div>
                     <div class="field" style="margin-bottom:0">
@@ -6629,7 +6648,7 @@ document.addEventListener('change',e=>{
                   </div>
                   <div style="display:flex;gap:4px;align-items:center;margin-bottom:8px">
                     <input type="checkbox" id="ev-lock-bioma" style="cursor:pointer"/>
-                    <label for="ev-lock-bioma" style="font-size:12px;font-weight:600;color:var(--text);cursor:pointer">Travar bioma (jogadores não podem trocar)</label>
+                    <label for="ev-lock-bioma" style="font-size:12px;font-weight:600;color:var(--text);cursor:pointer">Travar local (jogadores não podem trocar)</label>
                   </div>
                   <div style="display:flex;gap:4px;align-items:center">
                     <input type="checkbox" id="ev-lock-adicionais" style="cursor:pointer"/>
@@ -6980,7 +6999,7 @@ document.addEventListener('change',e=>{
     <div style="font-family:var(--font-title);font-size:16px;color:var(--brand);margin-bottom:16px" id="modal-cidade-titulo">🏙️ Nova Cidade</div>
     <input type="hidden" id="modal-cidade-idx"/>
     <div class="g2">
-      <div class="field"><label>Nome</label><input type="text" id="modal-cidade-nome" placeholder="Ex: Pallet Town"/></div>
+      <div class="field"><label>Nome</label><input type="text" id="modal-cidade-nome" list="modal-cidade-locais" placeholder="Escolha um local do cadastro"/><datalist id="modal-cidade-locais"></datalist><div id="modal-cidade-aviso-local" style="display:none;font-size:11px;color:var(--muted);margin-top:4px">Este nome não está no cadastro de locais. A cidade funciona, mas não fica ligada ao mapa e ao Weather Cast.</div></div>
       <div class="field"><label>Emoji</label><input type="text" id="modal-cidade-emoji" placeholder="🌿" style="width:80px"/></div>
       <div class="field"><label>Cor (hex)</label><input type="color" id="modal-cidade-cor" value="#4caf50" style="height:40px;width:100%;cursor:pointer;border-radius:6px;border:1.5px solid var(--border)"/></div>
     </div>
@@ -7338,16 +7357,16 @@ document.addEventListener('change',e=>{
         <!-- seletor principal -->
         <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Pool de Pokémon</div>
         <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap">
-          <button type="button" id="edit-ev-pool-global" class="ev-pool-btn active" onclick="editEvSetPool('global')">Biomas existentes</button>
+          <button type="button" id="edit-ev-pool-global" class="ev-pool-btn active" onclick="editEvSetPool('global')">Locais do cadastro</button>
           <button type="button" id="edit-ev-pool-custom" class="ev-pool-btn"        onclick="editEvSetPool('custom')">Pokémon personalizados</button>
         </div>
 
-        <!-- biomas existentes: mostra config de bioma -->
+        <!-- locais do cadastro: mostra config de local -->
         <div id="edit-ev-pool-global-info">
           <div style="font-size:11px;font-weight:700;color:var(--brand);text-transform:uppercase;letter-spacing:.5px;margin-bottom:10px">Configuração de Pokémon</div>
           <div class="g2" style="margin-bottom:10px">
             <div class="field" style="margin-bottom:0">
-              <label>Bioma padrão</label>
+              <label>Local padrão</label>
               <select id="edit-ev-bioma"></select>
             </div>
             <div class="field" style="margin-bottom:0">
@@ -7357,7 +7376,7 @@ document.addEventListener('change',e=>{
           </div>
           <div style="display:flex;gap:4px;align-items:center;margin-bottom:6px">
             <input type="checkbox" id="edit-ev-lock-bioma" style="cursor:pointer"/>
-            <label for="edit-ev-lock-bioma" style="font-size:12px;font-weight:600;color:var(--text);cursor:pointer">Travar bioma</label>
+            <label for="edit-ev-lock-bioma" style="font-size:12px;font-weight:600;color:var(--text);cursor:pointer">Travar local</label>
           </div>
           <div style="display:flex;gap:4px;align-items:center">
             <input type="checkbox" id="edit-ev-lock-adicionais" style="cursor:pointer"/>
@@ -7544,6 +7563,7 @@ document.addEventListener('change',e=>{
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="/locais.js"></script>
 <script>
 // ══════════════════════════════════════
 // PK — PokemonStore
@@ -7972,6 +7992,8 @@ async function carregarAba(page){
         dbPatch('config','chave=eq.estacao_ativa',{valor:estacaoAtiva}).catch(()=>{});
       }
       renderEstacaoFab();
+      // Momento do encontro: campos + clima do Weather Cast (não trava o carregamento)
+      try{ encAtualizarInfo(); encCarregarWeatherCast().then(encAtualizarInfo).catch(e=>console.warn('[encontros] Weather Cast:',e)); }catch(e){ console.warn('[encontros]',e); }
       // Não marca como carregado se biomas vieram vazios (RLS ou rede)
       // pokemonDB pode legitimamente estar vazio no início — não causar loop
       if(!biomas.length){ loaded['roller']=false; console.warn('[carregarAba] roller: biomas vazios'); }
@@ -7998,7 +8020,7 @@ async function carregarAba(page){
     else if(page==='npcs'){
       // carrega cidades + npcs do Supabase
       const [_cidades,_npcs] = await Promise.all([
-        sb('npc_cidades?order=nome.asc'),
+        sbNpcCidades(),
         sb('npcs?order=nome.asc'),
       ]);
       npcCidades=_cidades||[];
@@ -8023,7 +8045,7 @@ async function carregarAba(page){
         dbGet('players','select=id,nome'),
         carregarPersonagensDeFichas(),
         dbGet('biomas'),
-        sb('npc_cidades?order=nome.asc'),
+        sbNpcCidades(),
       ]);
       admins=_admins; players=_players; personagens=_personagens;
       biomas=(_biomas||[]).sort((a,b)=>a.nome?.localeCompare(b.nome,'pt-BR'));
@@ -8296,7 +8318,7 @@ function bioBuscaAplicar(){
   const unidades=getEncounterUnits(pokemonDB);   // também reconstrói ENC_LOCAL_TAB
   const locais=locaisEncontroNomes(Object.keys(ENC_LOCAL_TAB||{}).filter(n=>n && Object.keys(ENC_LOCAL_TAB[n]||{}).length));
   const ordemRar=['comum','incomum','raro','rarissimo'];
-  const nomesRar={rarissimo:'Raríssimo',raro:'Raro',incomum:'Incomum',comum:'Comum'};
+  const nomesRar={rarissimo:'Raríssimo',raro:'Raro',incomum:'Incomum',comum:'Comum',ausente:'Ausente'};
   const rcls={comum:'rc',incomum:'ri',raro:'rr',rarissimo:'rrr'};
   const esc=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const escJs=t=>String(t||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;');
@@ -9758,10 +9780,41 @@ function pkRegrasDerivadas(p, local){
 // Fonte: tabela `locais` (coluna encontro = true) — assim, mudar a lista é só editar no banco.
 // A constante acima é só reserva (coluna ainda não criada, banco fora do ar, etc.).
 let LOCAIS_ENCONTRO_DB=null;
+// Cadastro ÚNICO de locais (data/locais.json, /locais.js): quando carregado, é a fonte da lista do rolador
+// (só locais com "Rolador ativo"); locais_encontro/constante ficam de reserva.
+let LOCAIS_CADASTRO=null;   // [{id,nome,rolador:{ativo,grupo},...}] ou null enquanto não carregou
+function locaisCadastroRolador(){ return (LOCAIS_CADASTRO||[]).filter(l=>l&&l.nome&&l.rolador&&l.rolador.ativo); }
+// Nome canônico do cadastro (aceita apelido, id ou grafia antiga); sem cadastro devolve o próprio nome.
+function localCanon(nome){
+  if(!nome||!LOCAIS_CADASTRO||!window.KPLocais) return nome;
+  const l=KPLocais.achar(nome); return l?l.nome:nome;
+}
+function localDoCadastro(nome){ return (nome&&LOCAIS_CADASTRO&&window.KPLocais)?KPLocais.achar(nome):null; }
+async function carregarLocaisCadastro(fresh){
+  if(!window.KPLocais) return;
+  try{
+    const lista=await KPLocais.carregar(fresh?{fresh:true}:undefined);
+    if(!Array.isArray(lista)||!lista.length) return;   // cadastro vazio: segue com a lista antiga
+    LOCAIS_CADASTRO=lista;
+    try{ if(pokemonDB&&pokemonDB.length) pkReconstruirEncontrosLocal(pokemonDB); }catch(e){}
+    if(document.getElementById('bioma')) syncBiomaSelect();
+    syncBiomaSelects();
+    try{ syncEventoBiomaSelect(); }catch(e){}
+    try{ if(typeof currentPage!=='undefined'&&currentPage==='bioma') renderBiomaPage(); }catch(e){}
+  }catch(e){ console.warn('[locais] cadastro único indisponível, usando lista antiga:', e); }
+}
 function locaisEncontroNomes(extras){
-  const base=(LOCAIS_ENCONTRO_DB&&LOCAIS_ENCONTRO_DB.length)?LOCAIS_ENCONTRO_DB:LOCAIS_ENCONTRO;
+  const cad=locaisCadastroRolador();
+  const base=cad.length?cad.map(l=>l.nome):((LOCAIS_ENCONTRO_DB&&LOCAIS_ENCONTRO_DB.length)?LOCAIS_ENCONTRO_DB:LOCAIS_ENCONTRO);
+  // com cadastro: extras (listas de Pokémon) entram pelo nome canônico, e locais marcados "sem rolador" ficam de fora
+  const ext=(extras||[]).map(n=>{
+    if(!cad.length) return n;
+    const l=localDoCadastro(n);
+    if(!l) return n;
+    return (l.rolador&&l.rolador.ativo)?l.nome:null;
+  });
   const vistos=new Set(), out=[];
-  [...base, ...(extras||[])].forEach(n=>{ if(n&&!vistos.has(n)){ vistos.add(n); out.push(n); } });
+  [...base, ...ext].forEach(n=>{ if(n&&!vistos.has(n)){ vistos.add(n); out.push(n); } });
   // ordem alfabética; Rotas sempre por último (em ordem numérica)
   const ehRota=n=>/^Rota \d+$/.test(n);
   const normais=out.filter(n=>!ehRota(n)).sort((a,b)=>a.localeCompare(b,'pt-BR',{sensitivity:'base'}));
@@ -9800,7 +9853,9 @@ function pkReconstruirEncontrosLocal(db){
       if(!e||!e.local) continue;
       const rg=Array.isArray(e.regras)?e.regras:[];
       if(!rg.length) continue;
-      (tab[e.local]=tab[e.local]||{})[String(uid)]=rg;
+      const nomeLoc=localCanon(e.local);
+      const atual=(tab[nomeLoc]=tab[nomeLoc]||{});
+      atual[String(uid)]=atual[String(uid)]?atual[String(uid)].concat(rg):rg;
     }
   };
   for(const p of (db||[])){
@@ -9811,6 +9866,7 @@ function pkReconstruirEncontrosLocal(db){
 }
 // Chamar sempre que o estado de ADM mudar (login, logout, sessão restaurada).
 function atualizarSeletoresLocais(){
+  try{ if(typeof encAtualizarInfo==='function') encAtualizarInfo(); }catch(e){}
   try{
     if(admLogado&&!LOCAIS_ENCONTRO_DB){ carregarLocaisEncontro(); }   // re-sincroniza sozinho ao terminar
     if(document.getElementById('bioma')) syncBiomaSelect();
@@ -9818,6 +9874,7 @@ function atualizarSeletoresLocais(){
   }catch(e){ console.warn('[locais] refresh seletores:', e); }
 }
 window.addEventListener('load',()=>setTimeout(carregarLocaisEncontro,1500));
+window.addEventListener('load',()=>carregarLocaisCadastro());
 // <optgroup> "Locais" (primeiro) + "Biomas" (os de sempre). value = nome.
 function biomaLocalOptionsHtml(selecionado){
   const op=n=>`<option value="${n}"${n===selecionado?' selected':''}>${n}</option>`;
@@ -13893,8 +13950,8 @@ function spriteHtml(pk){
    - {nome, raridade, condicao}            (legado por bioma)
    - {nome, regras:[{categoria,condicao,raridade}|{legado:true,condicao,raridade}]}  (atual, salvo pelo ADM)
    Um bioma pode ter VÁRIAS regras (ex.: Comum "Sempre" + Raro "Período: Noite"). */
-const PK_COND_CAT={clima:'Clima',periodo:'Período',ambiente:'Ambiente',recursos:'Recursos',interacoes:'Interações',eventos:'Eventos'};
-const PK_COND_LBL={sempre:'Sempre',ensolarado:'Ensolarado',nublado:'Nublado',chuva:'Chuva',tempestade:'Tempestade',garoa:'Garoa',neblina:'Neblina',ventania:'Ventania',seca:'Seca',neve:'Neve',granizo:'Granizo',
+const PK_COND_CAT={clima:'Clima',periodo:'Período',ambiente:'Ambiente',recursos:'Recursos',interacoes:'Interações',eventos:'Eventos',estacao:'Estação',camada:'Camada',area:'Área'};
+const PK_COND_LBL={parcial:'Parcialmente nublado',areia:'Tempestade de areia',cinzas:'Cinzas no ar',seca:'Seca',primavera:'Primavera',verao:'Verão',outono:'Outono',inverno:'Inverno',subterraneo:'Subterrâneo',sempre:'Sempre',ensolarado:'Ensolarado',nublado:'Nublado',chuva:'Chuva',tempestade:'Tempestade',garoa:'Garoa',neblina:'Neblina',ventania:'Ventania',seca:'Seca',neve:'Neve',granizo:'Granizo',
   dia:'Dia',noite:'Noite',amanhecer:'Amanhecer',entardecer:'Entardecer',
   agua_doce:'Água doce',agua_salgada:'Água salgada',agua_rasa:'Água rasa',agua_profunda:'Água profunda',prox_vegetacao:'Próximo à vegetação',prox_arvores:'Próximo a árvores',prox_flores:'Próximo a flores',prox_rochas:'Próximo a rochas',cavernas:'Dentro de cavernas',locais_elevados:'Locais elevados',areas_sombreadas:'Áreas sombreadas',areas_abertas:'Áreas abertas',sewers:'Sewers',power_plant:'Power Plant',superficie:'Superfície',dive:'Dive',deep_dive:'Deep Dive',farol:'Farol',outskirts:'Outskirts',
   arvores_frutiferas:'Árvores frutíferas',cogumelos:'Cogumelos',flores:'Flores',algas:'Algas',corpos_dagua:"Corpos d'água",madeira_caida:'Madeira caída',
@@ -13931,8 +13988,8 @@ function pkCondLabel(r){
 }
 // Todas as regras {raridade, condicao(texto exibível)} do Pokémon naquele bioma/local ([] se não tiver).
 function pkRegrasNoBioma(p, bioma){
-  const ehLocal=!!LOCAIS_COMPOSICAO[bioma];
-  const tabLocal=ENC_LOCAL_TAB[bioma];
+  const tabLocal=ENC_LOCAL_TAB[bioma]||ENC_LOCAL_TAB[localCanon(bioma)];
+  const ehLocal=!!LOCAIS_COMPOSICAO[bioma] || !!localDoCadastro(bioma);
   if(ehLocal && !tabLocal) return [];   // Local sem lista cadastrada: nada (sem dedução por bioma, sem cadastro antigo em p.biomas)
   if(tabLocal){   // Local com lista própria cadastrada (encontros_local)
     const rg=tabLocal[String(p.id)];
@@ -14015,7 +14072,7 @@ function sortearPonderado(lista, pesoFn){
 // Peso do Pokémon dentro da raridade, naquele bioma/Local (campo `peso` da regra, definido no ADM; sem campo = 100).
 function pkPesoNoBioma(p, bioma, rarity){
   if(!bioma) return 100;
-  const i = pkInfoNoBioma(p, bioma, rarity) || pkInfoNoBioma(p, bioma);
+  const i = (p._encEf && p._encEf[bioma]) || pkInfoNoBioma(p, bioma, rarity) || pkInfoNoBioma(p, bioma);
   const n = Number(i && i.peso);
   return n > 0 ? n : 100;
 }
@@ -14048,13 +14105,174 @@ function pkRaridadeSazonal(r, comp){
   return r;
 }
 function pkPesoSazonal(comp){ return comp==='mais_ativo'?2:(comp==='menos_ativo'?0.5:1); }
+// ══ RARIDADE POR CONDIÇÃO (lib/encontros_calc.js) ══
+// Cada Local do Pokémon tem uma raridade base (regra "Sempre") e variações (regras com condição):
+// a raridade do momento sai de período (escolhido pelo jogador), clima (Weather Cast do local),
+// camada/área e eventos. Vence a variação mais específica; empate: Evento > Clima > Período > Estação.
+const ENC_WC={pronto:false,carregando:null,locais:[]};
+const ENC_EVENTOS_ADM=['eclipse','chuva_meteoros','seca','evento_especial'];   // só ADM marca; lua cheia/nova vêm da data
+function encAtivo(){ return typeof EncontrosCalc!=='undefined'; }
+// Clima do Weather Cast NOVO: mesmos dados e mesmo cálculo da página /weathercast
+// (cadastro único de locais + rede do mapa com zonas/microclimas desenhados + eventos forçados pela staff).
+async function encCarregarWeatherCast(){
+  if(ENC_WC.pronto||!encAtivo()||typeof WeathercastCalc==='undefined') return;
+  if(ENC_WC.carregando) return ENC_WC.carregando;
+  ENC_WC.carregando=(async()=>{
+    const [cad,rj,overrides]=await Promise.all([
+      window.KPLocais?KPLocais.carregar():Promise.resolve([]),
+      fetch('/api/ficha-salvar?mapa=1').then(r=>r.ok?r.json():null).catch(()=>null),
+      dbGet('weathercast_overrides','select=*&order=data_inicio.asc').catch(()=>[]),
+    ]);
+    const W=WeathercastCalc, ov=(Array.isArray(overrides)?overrides:[]).filter(o=>o.ativo!==false);
+    const temPin=l=>!!(window.KPLocais&&KPLocais.temPin(l));
+    ENC_WC.locais=(cad||[]).filter(l=>!l.clima||l.clima.weathercast!==false);
+    ENC_WC.obj=l=>({id:l.id,nome:l.nome,sigla:l.sigla,pos_x:temPin(l)?l.x:null,pos_y:temPin(l)?l.y:null,zona_climatica:(l.clima&&l.clima.zona)||null,bioma_primario:null});
+    W.configurar({locais:ENC_WC.locais.map(ENC_WC.obj),pinsClimaticos:{norte:null,sul:null},overrides:ov,limiteLatitude:{ativo:false},estacaoAtiva:estacaoAtiva||undefined});
+    const rede=rj&&rj.rede;
+    if(rede&&typeof ClimaMapa!=='undefined'){
+      // camada e altitude do cadastro valem por cima das do mapa (igual ao Weather Cast)
+      const lugares=Object.assign({},rede.lugares_clima||{});
+      ENC_WC.locais.forEach(l=>{ const c=l.clima||{}; if(c.camada==='subterraneo'||c.altitude!=null) lugares[l.id]=Object.assign({},lugares[l.id],{camada:c.camada||'superficie',altitude:c.altitude}); });
+      const pins=ENC_WC.locais.filter(temPin).map(l=>({id:l.id,nome:l.nome,x:l.x,y:l.y}));
+      try{ ClimaMapa.ligar(W,Object.assign({},rede,{lugares_clima:lugares}),pins,{overridesReais:ov,estacao:estacaoAtiva||undefined}); }
+      catch(e){ console.warn('[encontros] mapa do clima:',e); }
+    }
+    ENC_WC.pronto=true;
+  })();
+  return ENC_WC.carregando;
+}
+// Clima de hoje no Local, pelo Weather Cast ({chave, nome, temp} ou null)
+function encClimaDoLocal(local){
+  if(!ENC_WC.pronto||typeof WeathercastCalc==='undefined'||!local) return null;
+  const c=localDoCadastro(local);
+  const l=c?ENC_WC.locais.find(x=>x.id===c.id):ENC_WC.locais.find(x=>String(x.nome||'').trim().toLowerCase()===String(local).trim().toLowerCase());
+  if(!l) return null;
+  try{
+    const d=WeathercastCalc.climaDoLocal(ENC_WC.obj(l),new Date()), ic=d.condicao.icon;
+    const chave=(ic in EncontrosCalc.CLIMA_DO_WEATHERCAST)?EncontrosCalc.CLIMA_DO_WEATHERCAST[ic]:ic;
+    return {chave,nome:d.condicao.nome,temp:d.temp};
+  }catch(e){ console.warn('[encontros] clima do local:',e); return null; }
+}
+function encHoraBrasilia(){ return parseInt(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'numeric',hour12:false}).format(new Date()),10); }
+// Entrada do Local no formato novo (convertida das regras gravadas; cache pelo array de regras)
+const _encConvCache=new WeakMap();
+function encEntrada(p, local){
+  const rg=(ENC_LOCAL_TAB[local]||ENC_LOCAL_TAB[localCanon(local)]||{})[String(p.id)];
+  if(!rg||!encAtivo()) return null;
+  let e=_encConvCache.get(rg);
+  if(!e){ e=EncontrosCalc.converterLegado({local,regras:rg}).principal; _encConvCache.set(rg,e); }
+  return e;
+}
+function encEntradasDoLocal(local){
+  if(!encAtivo()) return [];
+  return Object.values(ENC_LOCAL_TAB[local]||ENC_LOCAL_TAB[localCanon(local)]||{}).map(rg=>{
+    let e=_encConvCache.get(rg);
+    if(!e){ e=EncontrosCalc.converterLegado({local,regras:rg}).principal; _encConvCache.set(rg,e); }
+    return e;
+  });
+}
+// Contexto do momento (lido dos campos do rolador). null = sem o módulo (cai na regra antiga).
+function encContexto(local){
+  if(!encAtivo()) return null;
+  const v=id=>document.getElementById(id)?.value||'';
+  const cl=v('enc-clima')||'auto';
+  const auto=encClimaDoLocal(local);
+  const eventos=[...document.querySelectorAll('#enc-eventos input:checked')].map(i=>i.value);
+  return {
+    clima: cl==='auto' ? (auto?auto.chave:null) : cl,
+    periodo: v('enc-periodo') || EncontrosCalc.periodoDaHora(encHoraBrasilia()),
+    estacao: estacaoAtiva||null,
+    camada: v('enc-camada')||'superficie',
+    area: v('enc-area')||null,
+    eventos,
+    _climaAuto: cl==='auto' ? auto : null,
+  };
+}
+// Texto curto do momento, para o banner do resultado e o histórico
+function encResumoContexto(ctx){
+  if(!ctx) return '';
+  const C=EncontrosCalc, p=[];
+  p.push(C.labelDe('periodo',ctx.periodo));
+  if(ctx.clima) p.push(C.labelDe('clima',ctx.clima)+(ctx._climaAuto?' (Weather Cast)':''));
+  if(ctx.camada&&ctx.camada!=='superficie') p.push(C.labelDe('camada',ctx.camada));
+  if(ctx.area) p.push(C.labelDe('area',ctx.area));
+  (ctx.eventos||[]).forEach(e=>p.push(C.labelDe('evento',e)));
+  return p.join(' · ');
+}
+function encMontarCampos(){
+  if(!encAtivo()) { const m=document.getElementById('enc-momento'); if(m) m.style.display='none'; return; }
+  const C=EncontrosCalc, sel=document.getElementById('enc-periodo');
+  if(sel && !sel.options.length){
+    sel.innerHTML=C.PERIODOS.map(p=>`<option value="${p[0]}">${p[1]} (${p[2]}h–${p[3]}h)</option>`).join('');
+    sel.value=C.periodoDaHora(encHoraBrasilia());
+  }
+  const cl=document.getElementById('enc-clima');
+  if(cl){
+    const atual=cl.value||'auto';
+    cl.innerHTML='<option value="auto">Automático (Weather Cast)</option>'+(admLogado?C.CLIMAS.map(c=>`<option value="${c[0]}">${c[1]} (ADM)</option>`).join(''):'');
+    cl.value=[...cl.options].some(o=>o.value===atual)?atual:'auto';
+    cl.disabled=!admLogado;
+    cl.title=admLogado?'ADM pode testar outro clima':'O clima vem do Weather Cast do local';
+  }
+  const ev=document.getElementById('enc-eventos');
+  if(ev){
+    const marcados=new Set([...ev.querySelectorAll('input:checked')].filter(i=>!i.dataset.auto).map(i=>i.value));
+    const lua=C.faseDaLua(new Date()).id;
+    let h='';
+    if(lua) h+=`<label class="auto" title="Pela data de hoje"><input type="checkbox" value="${lua}" data-auto="1" checked disabled>${C.labelDe('evento',lua)}</label>`;
+    if(admLogado) h+=ENC_EVENTOS_ADM.map(k=>`<label title="Só ADM"><input type="checkbox" value="${k}"${marcados.has(k)?' checked':''} onchange="encAtualizarInfo()">${C.labelDe('evento',k)}</label>`).join('');
+    ev.innerHTML=h||'<span style="font-size:12px;color:var(--muted)">Nenhum hoje</span>';
+  }
+}
+// Mostra/esconde Camada e Área conforme o Local e escreve a linha de informação
+function encAtualizarInfo(){
+  if(!encAtivo()) return;
+  encMontarCampos();
+  const local=document.getElementById('bioma')?.value;
+  const C=EncontrosCalc, us=C.exclusivasUsadas(local?encEntradasDoLocal(local):[]);
+  const prep=(wrapId,selId,cat,lista,padrao)=>{
+    const w=document.getElementById(wrapId), s=document.getElementById(selId); if(!w||!s) return;
+    const usados=us[cat].filter(x=>x!==padrao);
+    w.style.display=usados.length?'':'none';
+    const atual=s.value;
+    s.innerHTML=`<option value="${padrao||''}">${padrao?C.labelDe(cat,padrao):'Local principal'}</option>`+usados.map(x=>`<option value="${x}">${C.labelDe(cat,x)}</option>`).join('');
+    s.value=usados.includes(atual)?atual:(padrao||'');
+  };
+  prep('enc-camada-wrap','enc-camada','camada',C.CAMADAS,'superficie');
+  prep('enc-area-wrap','enc-area','area',C.AREAS,null);
+  const info=document.getElementById('enc-info'); if(!info) return;
+  const auto=encClimaDoLocal(local);
+  const partes=[];
+  if(!ENC_WC.pronto) partes.push('Carregando o clima do Weather Cast…');
+  else if(auto) partes.push(`Clima de hoje em ${local}: <b>${auto.nome}</b>, ${auto.temp}°C.`);
+  else if(local) partes.push(`Sem clima do Weather Cast para “${local}”: só valem as condições sem clima.`);
+  partes.push('A raridade de cada Pokémon muda com o período, o clima e os eventos do momento.');
+  info.innerHTML=partes.join(' ');
+}
+
 // Monta os pools por raridade já aplicando o comportamento da estação ativa.
-function pkMontarPoolsSazonais(units, bioma, estacao, nivelMax){   // nivelMax (opcional): descarta evoluídos cujo nível mínimo passa do máximo do personagem
+// ctx (opcional): contexto do momento; sem ele, usa os campos do rolador (encContexto). null = regra antiga.
+function pkMontarPoolsSazonais(units, bioma, estacao, nivelMax, ctx){   // nivelMax (opcional): descarta evoluídos cujo nível mínimo passa do máximo do personagem
   const raridades=['comum','incomum','raro','rarissimo'];
   const pools={}, usedIds={};
   raridades.forEach(r=>{ pools[r]=[]; usedIds[r]=new Set(); });
+  if(ctx===undefined) ctx=ENC_LOCAL_TAB[bioma]?encContexto(bioma):null;
+  if(ctx) ctx={...ctx, estacao: estacao||ctx.estacao||null};
   for(const p of units){
+    if(p._encEf) delete p._encEf[bioma];
     if(nivelMax!=null && pkNivelMinimoEvo(p)>nivelMax) continue;
+    if(ctx && ENC_LOCAL_TAB[bioma]){
+      const ent=encEntrada(p,bioma); if(!ent) continue;
+      const ef=EncontrosCalc.raridadeEfetiva(ent,ctx);
+      const comp=pkComportamentoSazonal(p,estacao);
+      p._sazComp=comp;
+      if(!ef.raridade || comp==='ausencia') continue;
+      const alvo=pkRaridadeSazonal(ef.raridade,comp);
+      if(!pools[alvo].includes(p)) pools[alvo].push(p);
+      const cond=[ef.variacao?EncontrosCalc.descreverQuando(ef.variacao.quando):null, ...(ent.notas||[])].filter(Boolean).join(' · ')||null;
+      (p._encEf=p._encEf||{})[bioma]={raridade:ef.raridade,condicao:cond,peso:ef.peso};
+      continue;
+    }
     const comp=pkComportamentoSazonal(p,estacao);
     if(comp==='ausencia') continue;
     for(const r of raridades){
@@ -14081,7 +14299,7 @@ function pickFromPool(pool, usedIds, rarity, bioma){
   usedIds.add(p.id);
   const gender=rollGender(p.genero);
   // Condição de captura é a do bioma sorteado especificamente, não uma global do pokémon
-  const info=bioma?(pkInfoNoBioma(p,bioma,rarity)||pkInfoNoBioma(p,bioma)):null;
+  const info=bioma?((p._encEf&&p._encEf[bioma])||pkInfoNoBioma(p,bioma,rarity)||pkInfoNoBioma(p,bioma)):null;
   const condicao=info?info.condicao:(p.condicao||null);
   return{nome:p.name||p.nome,tipos:[p.tipo1,p.tipo2].filter(Boolean),emoji:p.emoji||'❓',sprite:p.sprite||null,sprite_shiny:p.sprite_shiny||null,habilidade:rollAbility(p.habilidade1,p.habilidade2),condicao,rarity,genderS:gender.s,genderC:gender.c,nature:rollNature(),isShiny:rollShiny(),...((p._sazComp==='reproducao'||p._sazComp==='migracao'||p._sazComp==='hibernacao')?{saz:p._sazComp}:{})};
 }
@@ -15242,8 +15460,12 @@ setInterval(()=>{ if(_honeyStateCarregado && typeof carregarHoneyState==='functi
 function pkDiagnosticoLocal(local, personagem){
   const units=getEncounterUnitsCompletos(pokemonDB);
   const noLocal=units.filter(p=>pkRegrasNoBioma(p,local).length);
-  const disp=noLocal.filter(p=>!p.estacao||p.estacao===estacaoAtiva);
-  return {local,estacao:estacaoAtiva,listaDoLocal:!!ENC_LOCAL_TAB[local],noLocal:noLocal.length,disponiveis:disp.length};
+  let disponiveis;
+  if(ENC_LOCAL_TAB[local] && encAtivo()){
+    const {pools}=pkMontarPoolsSazonais(units,local,estacaoAtiva);
+    disponiveis=Object.values(pools).reduce((n,l)=>n+l.length,0);
+  } else disponiveis=noLocal.filter(p=>!p.estacao||p.estacao===estacaoAtiva).length;
+  return {local,estacao:estacaoAtiva,listaDoLocal:!!(ENC_LOCAL_TAB[local]||ENC_LOCAL_TAB[localCanon(local)]),noLocal:noLocal.length,disponiveis};
 }
 // ══════════════════════════════════════
 // PENALIDADES TEMPORÁRIAS DE ROLAGEM
@@ -15354,7 +15576,7 @@ async function rolarEncontro(){
     if(!dg.disponiveis){
       console.warn('[rolagem vazia]', dg);
       alert(`Nenhum Pokémon disponível em "${bioma}" para ${personagem}.\n\n`
-        + `Cadastrados no local: ${dg.noLocal}\nApós filtro de estação (${dg.estacao||'nenhuma'}): ${dg.disponiveis}\n\n`
+        + `Cadastrados no local: ${dg.noLocal}\nDisponíveis neste momento (estação ${dg.estacao||'nenhuma'}${encAtivo()?', '+encResumoContexto(encContexto(bioma)):''}): ${dg.disponiveis}\n\n`
         + `Nada foi rolado nem consumido. Este local não tem Pokémon na lista cadastrada (ou nenhum liberado para a estação). Avise o ADM.`);
       return;
     } }
@@ -15370,7 +15592,8 @@ async function rolarEncontro(){
   // bioma próprio cadastrado — elas entram como unidades independentes.
   const encounterUnits = getEncounterUnitsCompletos(pokemonDB);
   const nivelMaxPool = await pkNivelMaxParaPool(personagem);
-  const { pools, usedIds } = pkMontarPoolsSazonais(encounterUnits, bioma, estacaoAtiva, nivelMaxPool);
+  const encCtxRolagem = ENC_LOCAL_TAB[bioma] ? encContexto(bioma) : null;   // momento do encontro (período, clima, eventos…)
+  const { pools, usedIds } = pkMontarPoolsSazonais(encounterUnits, bioma, estacaoAtiva, nivelMaxPool, encCtxRolagem);
   const boostedPools = pools; // o comportamento sazonal já está aplicado nos pools
 
   // Verifica se há resultado forçado para este personagem
@@ -15447,6 +15670,12 @@ async function rolarEncontro(){
   const section=document.getElementById('results-section');
   section.innerHTML='';
 
+  if(encCtxRolagem){
+    const banner=document.createElement('div');
+    banner.style.cssText='background:var(--brand-light);border:1.5px solid var(--border2);border-radius:8px;padding:8px 14px;margin-bottom:12px;font-size:13px;color:var(--brand);font-family:var(--font-body)';
+    banner.innerHTML=`<strong>Momento do encontro:</strong> ${encResumoContexto(encCtxRolagem)}`;
+    section.appendChild(banner);
+  }
   if(motivoExtras&&total>10){
     const banner=document.createElement('div');
     banner.style.cssText='background:var(--accent-light);border:1.5px solid var(--accent);border-radius:8px;padding:8px 14px;margin-bottom:12px;font-size:13px;color:#7a5010;font-family:var(--font-body);display:flex;align-items:center;gap:8px';
@@ -17562,8 +17791,21 @@ function setNpcAdmTab(tabId,btn){
   if(tabId==='tab-npc-npc') renderNpcAdmSelCidade();
 }
 
+// Cidades dos NPCs ligadas ao cadastro único de locais: a linha de npc_cidades continua (os NPCs apontam pro id dela),
+// mas nome, emoji e cor vêm do local do cadastro com o mesmo nome/apelido (campo npc{emoji,cor}), quando preenchidos.
+function npcCidadeAplicarCadastro(c){
+  if(!c) return c;
+  const l=localDoCadastro(c.nome);
+  if(!l) return c;
+  const n=l.npc||{};
+  return {...c, nome_original:c.nome, nome:l.nome, emoji:n.emoji||c.emoji, cor:n.cor||c.cor, local_id:l.id};
+}
+async function sbNpcCidades(){
+  const [rows]=await Promise.all([sb('npc_cidades?order=nome.asc'), (window.KPLocais&&!LOCAIS_CADASTRO)?carregarLocaisCadastro():null]);
+  return (rows||[]).map(npcCidadeAplicarCadastro).sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+}
 async function carregarNpcCidades(){
-  const rows=await sb('npc_cidades?order=nome.asc');
+  const rows=await sbNpcCidades();
   npcCidades=rows||[];
   return npcCidades;
 }
@@ -17571,7 +17813,7 @@ async function carregarNpcCidades(){
 // Resincroniza NPC_CIDADES (usado pela página pública) a partir do banco
 async function _resyncNpcCidades(){
   const [_cidades,_npcs] = await Promise.all([
-    sb('npc_cidades?order=nome.asc'),
+    sbNpcCidades(),
     sb('npcs?order=nome.asc'),
   ]);
   npcCidades=_cidades||[];
@@ -17780,6 +18022,21 @@ function abrirModalCidade(id){
   document.getElementById('modal-cidade-fb').style.display='none';
   document.getElementById('modal-cidade-fb-err').style.display='none';
   const delBtn=document.getElementById('modal-cidade-del');
+  // sugestões = locais do cadastro único (cidades primeiro); aviso quando o nome digitado não está no cadastro
+  const dl=document.getElementById('modal-cidade-locais'), nomeIn=document.getElementById('modal-cidade-nome'), avisoLoc=document.getElementById('modal-cidade-aviso-local');
+  if(dl){
+    const L=(LOCAIS_CADASTRO||[]).slice().sort((a,b)=>((a.tipo==='cidade'||a.tipo==='vilarejo')?0:1)-((b.tipo==='cidade'||b.tipo==='vilarejo')?0:1)||String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+    dl.innerHTML=L.map(l=>`<option value="${String(l.nome).replace(/"/g,'&quot;')}"></option>`).join('');
+  }
+  if(nomeIn&&avisoLoc){
+    nomeIn.oninput=()=>{
+      const v=nomeIn.value.trim(), l=localDoCadastro(v);
+      avisoLoc.style.display=(LOCAIS_CADASTRO&&v&&!l)?'block':'none';
+      // escolheu um local do cadastro: traz emoji/cor de lá (se tiver)
+      if(l&&l.npc){ if(l.npc.emoji) document.getElementById('modal-cidade-emoji').value=l.npc.emoji; if(l.npc.cor) document.getElementById('modal-cidade-cor').value=l.npc.cor; }
+    };
+    setTimeout(()=>{ const v=nomeIn.value.trim(); avisoLoc.style.display=(LOCAIS_CADASTRO&&v&&!localDoCadastro(v))?'block':'none'; },0);
+  }
   if(id){
     const c=npcCidades.find(x=>x.id===id||x.id==id);
     document.getElementById('modal-cidade-titulo').textContent='✎ Editar Cidade';
@@ -17820,6 +18077,12 @@ async function salvarCidade(){
   } else {
     const res=await dbPost('npc_cidades',{nome,emoji,cor});
     if(res&&res[0])npcCidades.push(res[0]);
+  }
+  // mantém o cadastro único em dia: emoji/cor da cidade ficam no local de mesmo nome (o mapa e as outras páginas leem de lá)
+  const loc=localDoCadastro(nome);
+  if(loc && window.KPLocais && ((loc.npc||{}).emoji!==emoji || (loc.npc||{}).cor!==cor)){
+    try{ await KPLocais.salvar({...loc, npc:{...(loc.npc||{}), emoji, cor}}); loc.npc={...(loc.npc||{}),emoji,cor}; }
+    catch(e){ console.warn('[npc] não gravou emoji/cor no cadastro de locais:', e); }
   }
   fb('modal-cidade-fb');
   renderNpcCidadesLista();
@@ -19123,15 +19386,23 @@ async function iniciarPaginaTrama(slug){
   finally{ loading(false); }
 }
 
+// Opções de Local para eventos ("Usar locais do cadastro"): locais do cadastro único com rolador ativo.
+// Um evento antigo salvo com um bioma (tabela `biomas`) continua aparecendo, marcado como antigo, até ser trocado.
+function eventoLocalOptions(selecionado){
+  const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const nomes=locaisEncontroNomes(Object.keys(ENC_LOCAL_TAB||{}).filter(n=>n&&Object.keys(ENC_LOCAL_TAB[n]||{}).length));
+  const canon=selecionado?localCanon(selecionado):'';
+  let html=nomes.map(n=>`<option value="${esc(n)}"${n===canon?' selected':''}>${esc(n)}</option>`).join('');
+  if(selecionado && !nomes.includes(canon))
+    html=`<option value="${esc(selecionado)}" selected>${esc(selecionado)} (bioma antigo)</option>`+html;
+  return html;
+}
 function syncEventoBiomaSelect(){
   const sel = document.getElementById('ev-bioma');
   if(!sel) return;
-  if(!biomas.length){
-    // se biomas ainda não carregados, tenta carregar
-    dbGet('biomas').then(r=>{ biomas=(r||[]).sort((a,b)=>a.name?.localeCompare(b.name,'pt-BR')); if(sel) sel.innerHTML=biomas.map(b=>`<option>${b.nome}</option>`).join(''); });
-    return;
-  }
-  sel.innerHTML = biomas.map(b=>`<option>${b.nome}</option>`).join('');
+  const atual=sel.value;
+  sel.innerHTML = eventoLocalOptions('');
+  if(atual && [...sel.options].some(o=>o.value===atual)) sel.value=atual;
 }
 
 // Auto-gera slug a partir do nome
@@ -19513,7 +19784,7 @@ function abrirEditarEvento(id){
   // campos encontro (encontro ou ambos)
   if(tipo==='encontro' || tipo==='ambos'){
     const sel = document.getElementById('edit-ev-bioma');
-    sel.innerHTML = biomas.map(b=>`<option${b.nome===ev.bioma?' selected':''}>${b.nome}</option>`).join('');
+    sel.innerHTML = eventoLocalOptions(ev.bioma||'');
     document.getElementById('edit-ev-adicionais').value        = ev.adicionais||0;
     document.getElementById('edit-ev-lock-bioma').checked      = !!ev.lock_bioma;
     document.getElementById('edit-ev-lock-adicionais').checked = !!ev.lock_adicionais;
@@ -19859,11 +20130,12 @@ async function iniciarPaginaEvento(slug){
       }
     } else {
       if(btnPool) btnPool.style.display = 'none';
+      if(biomaLbl) biomaLbl.innerHTML = 'Local';
       if(biomaSel){
-        biomaSel.innerHTML = biomas.map(b=>`<option${b.nome===ev.bioma?' selected':''}>${b.nome}</option>`).join('');
+        biomaSel.innerHTML = eventoLocalOptions(ev.bioma||'');
         if(ev.lock_bioma && biomaWrap){
           biomaWrap.style.opacity='.6'; biomaWrap.style.pointerEvents='none';
-          if(biomaLbl) biomaLbl.innerHTML='Bioma <span style="font-size:10px;color:var(--muted)">🔒 travado</span>';
+          if(biomaLbl) biomaLbl.innerHTML='Local <span style="font-size:10px;color:var(--muted)">🔒 travado</span>';
         }
       }
     }
