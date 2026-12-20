@@ -14110,7 +14110,8 @@ function pkPesoSazonal(comp){ return comp==='mais_ativo'?2:(comp==='menos_ativo'
 // a raridade do momento sai de período (escolhido pelo jogador), clima (Weather Cast do local),
 // camada/área e eventos. Vence a variação mais específica; empate: Evento > Clima > Período > Estação.
 const ENC_WC={pronto:false,carregando:null,locais:[]};
-const ENC_EVENTOS_ADM=['eclipse','chuva_meteoros','seca','evento_especial'];   // só ADM marca; lua cheia/nova vêm da data
+const ENC_EVENTOS_ADM=['eclipse','chuva_meteoros','seca','evento_especial'];   // ADM pode marcar à mão os que não estão acontecendo sozinhos
+// Sozinhos: lua cheia/nova (data), eclipse e chuva de meteoros (data, se der para ver no local), seca (evento natural da área do local)
 function encAtivo(){ return typeof EncontrosCalc!=='undefined'; }
 // Clima do Weather Cast NOVO: mesmos dados e mesmo cálculo da página /weathercast
 // (cadastro único de locais + rede do mapa com zonas/microclimas desenhados + eventos forçados pela staff).
@@ -14134,7 +14135,7 @@ async function encCarregarWeatherCast(){
       const lugares=Object.assign({},rede.lugares_clima||{});
       ENC_WC.locais.forEach(l=>{ const c=l.clima||{}; if(c.camada==='subterraneo'||c.altitude!=null) lugares[l.id]=Object.assign({},lugares[l.id],{camada:c.camada||'superficie',altitude:c.altitude}); });
       const pins=ENC_WC.locais.filter(temPin).map(l=>({id:l.id,nome:l.nome,x:l.x,y:l.y}));
-      try{ ClimaMapa.ligar(W,Object.assign({},rede,{lugares_clima:lugares}),pins,{overridesReais:ov,estacao:estacaoAtiva||undefined}); }
+      try{ ENC_WC.ligado=ClimaMapa.ligar(W,Object.assign({},rede,{lugares_clima:lugares}),pins,{overridesReais:ov,estacao:estacaoAtiva||undefined}); }
       catch(e){ console.warn('[encontros] mapa do clima:',e); }
     }
     ENC_WC.pronto=true;
@@ -14152,6 +14153,29 @@ function encClimaDoLocal(local){
     const chave=(ic in EncontrosCalc.CLIMA_DO_WEATHERCAST)?EncontrosCalc.CLIMA_DO_WEATHERCAST[ic]:ic;
     return {chave,nome:d.condicao.nome,temp:d.temp};
   }catch(e){ console.warn('[encontros] clima do local:',e); return null; }
+}
+// Eventos que estão acontecendo sozinhos hoje no Local: [{id, titulo}]
+function encEventosAuto(local){
+  const out=[], hoje=new Date();
+  const W=typeof WeathercastCalc!=='undefined'?WeathercastCalc:null;
+  if(!W||!W.eventosDoCeu){ const lua=EncontrosCalc.faseDaLua(hoje).id; if(lua) out.push({id:lua,titulo:'Pela data de hoje'}); return out; }
+  const c=local?localDoCadastro(local):null;
+  const l=!local?null:c?ENC_WC.locais.find(x=>x.id===c.id):ENC_WC.locais.find(x=>String(x.nome||'').trim().toLowerCase()===String(local).trim().toLowerCase());
+  const pt=l&&ENC_WC.ligado&&ENC_WC.ligado.pontoDe?ENC_WC.ligado.pontoDe(l):null;
+  let dia=null; if(l&&ENC_WC.pronto){ try{ dia=W.climaDoLocal(ENC_WC.obj(l),hoje); }catch(e){} }
+  W.eventosDoCeu(hoje).forEach(ev=>{
+    if(ev.id==='lua_nova'||ev.id==='lua_cheia'){ out.push({id:ev.id,titulo:'Pela data de hoje'}); return; }
+    if(!l||!dia){ out.push({id:ev.id,titulo:ev.nome+' hoje'}); return; }
+    const cl=l.clima||{}, vis=W.visibilidadeCeu(ev,{condicao:dia.condicao.icon,subterraneo:!!(dia.subterraneo||cl.camada==='subterraneo'||(pt&&pt.camada==='subterraneo')),
+      altitude:cl.altitude!=null&&cl.altitude!==''?cl.altitude:(pt?pt.altitude:null),micro:dia.micro||[],cidade:/cidade/i.test(String(l.tipo||'')),data:hoje});
+    if(vis.nivel>0) out.push({id:ev.id,titulo:ev.nome+' · visibilidade '+vis.rotulo.toLowerCase()+' aqui'});
+  });
+  if(pt&&pt.camada!=='subterraneo'&&typeof ClimaMapa!=='undefined'){
+    const h=ClimaMapa.hojeStr?ClimaMapa.hojeStr():hoje.toISOString().slice(0,10);
+    const seca=(pt.eventosArea||[]).find(e=>e.tipo==='seca'&&!e.cancelado&&e.ativo!==false&&(!e.data_inicio||e.data_inicio<=h)&&(!e.data_fim||h<=e.data_fim));
+    if(seca) out.push({id:'seca',titulo:'Seca natural'+(seca.area_nome?' em '+seca.area_nome:'')+(seca.data_fim?' até '+seca.data_fim.split('-').reverse().join('/'):'')});
+  }
+  return out;
 }
 function encHoraBrasilia(){ return parseInt(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'numeric',hour12:false}).format(new Date()),10); }
 // Entrada do Local no formato novo (convertida das regras gravadas; cache pelo array de regras)
@@ -14217,10 +14241,9 @@ function encMontarCampos(){
   const ev=document.getElementById('enc-eventos');
   if(ev){
     const marcados=new Set([...ev.querySelectorAll('input:checked')].filter(i=>!i.dataset.auto).map(i=>i.value));
-    const lua=C.faseDaLua(new Date()).id;
-    let h='';
-    if(lua) h+=`<label class="auto" title="Pela data de hoje"><input type="checkbox" value="${lua}" data-auto="1" checked disabled>${C.labelDe('evento',lua)}</label>`;
-    if(admLogado) h+=ENC_EVENTOS_ADM.map(k=>`<label title="Só ADM"><input type="checkbox" value="${k}"${marcados.has(k)?' checked':''} onchange="encAtualizarInfo()">${C.labelDe('evento',k)}</label>`).join('');
+    const autos=encEventosAuto(document.getElementById('bioma')?.value||''), ids=new Set(autos.map(a=>a.id));
+    let h=autos.map(a=>`<label class="auto" title="${String(a.titulo).replace(/"/g,'&quot;')}"><input type="checkbox" value="${a.id}" data-auto="1" checked disabled>${C.labelDe('evento',a.id)} (automático)</label>`).join('');
+    if(admLogado) h+=ENC_EVENTOS_ADM.filter(k=>!ids.has(k)).map(k=>`<label title="Só ADM"><input type="checkbox" value="${k}"${marcados.has(k)?' checked':''} onchange="encAtualizarInfo()">${C.labelDe('evento',k)}</label>`).join('');
     ev.innerHTML=h||'<span style="font-size:12px;color:var(--muted)">Nenhum hoje</span>';
   }
 }

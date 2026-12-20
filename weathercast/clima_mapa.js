@@ -27,6 +27,9 @@
       zonas: ['Temperada', 'Fria'], efeito: { terra: 0.85, fly: 0.85, taxi: 1, surf: 0.9, balsa: 1 } },
     { tipo: 'nevasca', nome: 'Nevasca', ico: '🌨️', condicao: 'neve', chance: 0.12, dur: [1, 3], est: ['inverno', 'outono'],
       zonas: ['Polar', 'Fria'], efeito: { terra: 0.35, fly: null, taxi: null, surf: 0.5, balsa: 0.6 } },
+    // Seca: dias seguidos sem chuva (céu limpo, mais quente). Não atrapalha viagens; no rolador liga o evento "Seca" dos locais da área.
+    { tipo: 'seca', nome: 'Seca', ico: '🌵', condicao: 'sol', dT: 4, chance: 0.06, dur: [5, 9], est: ['verao', 'outono'],
+      zonas: ['Tropical', 'Temperada', 'Desértica'], efeito: { terra: 1, fly: 1, taxi: 1, surf: 1, balsa: 1 } },
     { tipo: 'erupcao', nome: 'Erupção', ico: '🌋', condicao: 'cinzas', chance: 0.05, dur: [1, 3], est: ['primavera', 'verao', 'outono', 'inverno'],
       zonas: ['Vulcânica'], efeito: { terra: 0.6, fly: null, taxi: null, surf: 0.8, balsa: 0.8 } },
   ];
