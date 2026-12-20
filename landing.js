@@ -102,6 +102,9 @@
     ".kplp .msg.err{background:rgba(255,80,80,.2);color:#ffd5d5;border:1px solid rgba(255,100,100,.4)}" +
     ".kplp .msg.ok{background:rgba(90,200,120,.18);color:#c9f5d4;border:1px solid rgba(110,220,150,.4)}" +
     /* botões de entrada (só no celular) e voltar */
+    ".kplp:not(.kp-home)::before{content:'';position:fixed;inset:0;background:rgba(2,3,16,.32);pointer-events:none;z-index:0}" +
+    ".kplp:not(.kp-home) .card{background:linear-gradient(160deg,rgba(14,10,40,.62),rgba(8,6,26,.46));border-color:rgba(255,255,255,.16)}" +
+    ".kplp:not(.kp-home) .kp-cta .kp-go2{background:rgba(8,6,28,.42)}" +
     ".kplp .kp-cta,.kplp .kp-back{display:none}" +
     "@media(max-width:860px){" +
       ".kplp .kp-land{grid-template-columns:1fr;align-items:start;align-content:start;gap:22px;padding-top:max(26px,env(safe-area-inset-top));padding-bottom:max(40px,env(safe-area-inset-bottom))}" +
