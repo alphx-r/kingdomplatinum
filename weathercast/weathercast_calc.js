@@ -30,7 +30,7 @@ let ESTACAO_ATIVA = null;
 // (zonas, microclimas, altitude, camada, eventos por área) — o mesmo que o /mapa mostra.
 let MAPA = null;
 
-const GRADIENTE_ZONAS_EXCLUIDAS = new Set(['Vulcânica', 'Subterrânea']);
+const GRADIENTE_ZONAS_EXCLUIDAS = new Set(['Vulcânica', 'Subterrânea', 'Caverna Gelada', 'Caverna Quente', 'Caverna Úmida']);
 const TETO_AJUSTE_SUPERFICIE = 10;
 const RAIO_INFLUENCIA_VIZINHOS = 22;
 
@@ -182,7 +182,37 @@ const ZONA_PERFIL_EXTRA = {
     outono:   { tempMin:-8, tempMax:4,  umid:62, vento:32, condPesos:{ neve:30, vento:35, neblina:25, sol:10 } },
     inverno:  { tempMin:-20,tempMax:-8, umid:60, vento:38, condPesos:{ neve:45, vento:40, neblina:15 } } }},
 };
-const perfilZona = z => ZONA_PERFIL[z] || ZONA_PERFIL_EXTRA[z];
+/* ── PERFIS DE CAVERNA ────────────────────────────────────────
+   Locais na camada subterrânea usam 'Subterrânea' (caverna comum) ou um destes,
+   escolhido no PokéNav (Clima → Camada e altitude). Não são zonas desenháveis.   */
+const CAVERNA_PERFIL = {
+  'Caverna Gelada': { rotulo:'Gelada', bg:['#2c4660','#0f1b2b'], estacoes:{
+    primavera:{ tempMin:-10, tempMax:-3, umid:70, vento:6, condPesos:{ escuro:30, neblina:30, neve:20, nublado:20 } },
+    verao:    { tempMin:-7,  tempMax:-1, umid:68, vento:6, condPesos:{ escuro:30, neblina:32, neve:13, nublado:25 } },
+    outono:   { tempMin:-11, tempMax:-4, umid:72, vento:7, condPesos:{ escuro:30, neblina:28, neve:22, nublado:20 } },
+    inverno:  { tempMin:-16, tempMax:-8, umid:70, vento:8, condPesos:{ escuro:30, neve:30, neblina:25, nublado:15 } }
+  }},
+  'Caverna Quente': { rotulo:'Quente / magmática', bg:['#6b2a14','#2a0e06'], estacoes:{
+    primavera:{ tempMin:34, tempMax:44, umid:25, vento:5, condPesos:{ escuro:30, cinzas:30, neblina:25, nublado:15 } },
+    verao:    { tempMin:37, tempMax:48, umid:22, vento:5, condPesos:{ escuro:28, cinzas:35, neblina:22, nublado:15 } },
+    outono:   { tempMin:33, tempMax:43, umid:26, vento:5, condPesos:{ escuro:30, cinzas:30, neblina:25, nublado:15 } },
+    inverno:  { tempMin:30, tempMax:40, umid:28, vento:5, condPesos:{ escuro:30, cinzas:28, neblina:27, nublado:15 } }
+  }},
+  'Caverna Úmida': { rotulo:'Úmida / alagada', bg:['#22434a','#0c1b1f'], estacoes:{
+    primavera:{ tempMin:14, tempMax:18, umid:92, vento:3, condPesos:{ escuro:30, neblina:35, garoa:20, nublado:15 } },
+    verao:    { tempMin:15, tempMax:19, umid:90, vento:3, condPesos:{ escuro:30, neblina:33, garoa:20, nublado:17 } },
+    outono:   { tempMin:14, tempMax:18, umid:93, vento:3, condPesos:{ escuro:30, neblina:35, garoa:20, nublado:15 } },
+    inverno:  { tempMin:12, tempMax:16, umid:94, vento:4, condPesos:{ escuro:32, neblina:35, garoa:18, nublado:15 } }
+  }}
+};
+const perfilZona = z => ZONA_PERFIL[z] || ZONA_PERFIL_EXTRA[z] || CAVERNA_PERFIL[z];
+const zonaCaverna = p => (p && CAVERNA_PERFIL[p]) ? p : 'Subterrânea';
+// ajuste fixo de temperatura de um local (°C, campo "Ajuste de temperatura" do PokéNav)
+function comAjusteTemp(f, aj){
+  const n = Number(aj);
+  if (aj === '' || aj == null || !Number.isFinite(n) || !n) return f;
+  return Object.assign({}, f, { tempMin: f.tempMin + n, tempMax: f.tempMax + n });
+}
 
 /* ── SENSAÇÃO TÉRMICA (protótipo) ───────────────────────────────
    Mesmas fórmulas dos serviços meteorológicos: no frio com vento, o índice de
@@ -244,7 +274,7 @@ function pontoNoMapa(local){
 function zonaNoMapa(local){
   const p = pontoNoMapa(local);
   if (!p) return null;
-  if (p.camada === 'subterraneo') return 'Subterrânea';
+  if (p.camada === 'subterraneo') return zonaCaverna(p.perfil_sub);
   const o = MAPA.opts(ESTACAO_ATIVA || estacaoPorMesFallback());
   const m = misturaDeZonas({ x: p.x, y: p.y }, o.zonas, o.escala, o.faixaKm);
   return m.length ? m[0].zona : null;
@@ -300,7 +330,7 @@ function ajusteSuperficieMapa(local, zona){
 /* ── PERFIL DO LOCAL (zona × estação + ajustes) ─────────────── */
 function perfilDoLocal(local, estacao){
   const zona = zonaDoLocal(local);
-  const porZona = ZONA_PERFIL[zona] || ZONA_PERFIL_EXTRA[zona] || ZONA_PERFIL['Temperada'];
+  const porZona = perfilZona(zona) || ZONA_PERFIL['Temperada'];
   const porEstacao = porZona.estacoes[estacao] || porZona.estacoes.primavera;
   const superficie = ajusteSuperficieMapa(local, zona);
   return {
@@ -406,7 +436,7 @@ function climaDoLocal(local, data, estacaoOverride){
     try {
       r = climaNoPonto({ x: pm.x, y: pm.y }, data, Object.assign(MAPA.opts(estacao), {
         estacao, camada: pm.camada || 'superficie', altitude: pm.altitude != null && pm.altitude !== '' ? Number(pm.altitude) : null,
-        eventosArea: pm.eventosArea || null, nomeLocal: local.nome
+        eventosArea: pm.eventosArea || null, nomeLocal: local.nome, perfilSub: pm.perfil_sub || null, ajusteTemp: pm.ajuste_temp
       }));
     } finally { PINS_CLIMATICOS = salvo; }
     if (r){ r.viaMapa = { x: pm.x, y: pm.y, id: pm.id }; return r; }
@@ -641,8 +671,9 @@ function aplicarMicro(faixa, micros, altitudeLocal){
 function climaNoPonto(ponto, data, opts){
   opts = opts || {};
   if (opts.camada === 'subterraneo'){
-    const mistura = [{ zona: 'Subterrânea', nome: 'Subterrâneo', peso: 1 }];
-    const local = { nome: 'ponto-sub', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: 'Subterrânea', _faixaFn: est => faixaPorMistura(ponto, mistura, est) };
+    const zs = zonaCaverna(opts.perfilSub);
+    const mistura = [{ zona: zs, nome: zs === 'Subterrânea' ? 'Subterrâneo' : zs, peso: 1 }];
+    const local = { nome: opts.nomeLocal || 'ponto-sub', pos_x: ponto.x, pos_y: ponto.y, zona_climatica: zs, _faixaFn: est => comAjusteTemp(faixaPorMistura(ponto, mistura, est), opts.ajusteTemp) };
     const dia = climaDoLocal(local, data, opts.estacao);
     return Object.assign(dia, { mistura, faixa: dia._debug.faixa, micro: [], subterraneo: true, _local: local });
   }
@@ -658,7 +689,7 @@ function climaNoPonto(ponto, data, opts){
       // trava de latitude com zonas: 'zona' (padrão) = só a faixa própria da zona a dispensa;
       // 'fora' / 'nunca' = dentro de zona desenhada ela não vale
       if (opts.trava === 'fora' || opts.trava === 'nunca') f = Object.assign({}, f, { _semTrava: true });
-      return f;
+      return comAjusteTemp(f, opts.ajusteTemp);
     }
   };
   const dia = climaDoLocal(local, data, opts.estacao);
@@ -755,7 +786,7 @@ global.WeathercastCalc = {
     if (['chuva','tempestade','neve','garoa','granizo'].includes(condicaoIcon)) return 45 + (h % 45);
     return Math.max(4, h % 35);
   },
-  ZONA_PERFIL_EXTRA, perfilZona, sensacaoTermica,
+  ZONA_PERFIL_EXTRA, CAVERNA_PERFIL, perfilZona, sensacaoTermica,
   misturaDeZonas, faixaPorMistura, climaNoPonto, faixaNoPonto, microNoPonto, aplicarMicro, MICROCLIMAS,
   BIOMA_TO_ZONA, CONDICOES, ZONA_PERFIL, LIMITE_LATITUDE, RAIO_INFLUENCIA_VIZINHOS,
   get LOCAIS(){ return LOCAIS; },
