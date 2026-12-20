@@ -774,8 +774,103 @@ function explicarLocal(local, data, hora){
 }
 
 /* ── EXPORT ──────────────────────────────────────────────────── */
+/* ── EVENTOS DO CÉU (acontecem sozinhos, só pela data; iguais para Nendo inteira) ──────────
+   Lua nova / Lua cheia: ciclo sinódico de 29,53 dias (lua nova de 06/01/2000 18:14 UTC).
+   Eclipse (bem raro): numa lua nova (solar) ou cheia (lunar), sorteio fixo por lunação: ~1 por ano.
+   Chuva de meteoros (pouco comum): cada chuva anual tem ~35% de chance de ser forte no ano (~2 a 3 por ano), 2 noites.
+   Onde dá para VER depende do local: visibilidadeCeu() (clima do dia, caverna, altitude, cidade, floresta, luar).
+   Usado pelo rolador (eventos automáticos da raridade por condição) e pela página do Weather Cast. */
+const CICLO_LUA = 29.530588853, REF_LUA = Date.UTC(2000, 0, 6, 18, 14);
+const CHANCE_ECLIPSE = 4, CHANCE_METEOROS = 35;   // em %, por lua nova/cheia e por chuva/ano
+const CHUVAS_METEOROS = [
+  ['01-03', 'Quadrântidas'], ['04-21', 'Líridas'], ['05-05', 'Eta Aquáridas'], ['08-12', 'Perseidas'],
+  ['10-21', 'Oriônidas'], ['11-17', 'Leônidas'], ['12-13', 'Gemínidas'],
+];
+const fnvCeu = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15; return h >>> 0; };
+function luaDoDia(data){
+  const t = (data.getTime() - REF_LUA) / 86400000;
+  const dias = ((t % CICLO_LUA) + CICLO_LUA) % CICLO_LUA;
+  const lunacao = Math.floor(t / CICLO_LUA + 0.5);   // muda na lua cheia, então a nova e a cheia seguintes têm o mesmo número
+  if (dias < 1 || dias > CICLO_LUA - 1) return { id:'lua_nova', dias, lunacao: Math.round(t / CICLO_LUA) };
+  if (Math.abs(dias - CICLO_LUA / 2) < 1) return { id:'lua_cheia', dias, lunacao };
+  return { id:null, dias, lunacao };
+}
+const mdDe = d => String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function eventosDoCeu(data){
+  data = data || new Date();
+  const out = [], lua = luaDoDia(data);
+  if (lua.id === 'lua_nova') out.push({ id:'lua_nova', nome:'Lua nova', ico:'🌑' });
+  if (lua.id === 'lua_cheia') out.push({ id:'lua_cheia', nome:'Lua cheia', ico:'🌕' });
+  // eclipse só no dia mais perto da lua exata (meio dia de cada lado)
+  const pertoExato = lua.id === 'lua_nova' ? (lua.dias < 0.5 || lua.dias > CICLO_LUA - 0.5) : lua.id === 'lua_cheia' ? Math.abs(lua.dias - CICLO_LUA / 2) < 0.5 : false;
+  if (pertoExato && fnvCeu('eclipse|' + lua.id + '|' + lua.lunacao) % 100 < CHANCE_ECLIPSE) {
+    const solar = lua.id === 'lua_nova';
+    out.push({ id:'eclipse', tipo: solar ? 'solar' : 'lunar', nome: solar ? 'Eclipse solar' : 'Eclipse lunar', ico: solar ? '🌘' : '🌒', icone: solar ? 'eclipse_solar' : 'eclipse_lunar',
+      quando: solar ? 'de dia' : 'à noite' });
+  }
+  const md = mdDe(data), ontem = new Date(data.getTime() - 86400000), mdOntem = mdDe(ontem);
+  const ch = CHUVAS_METEOROS.find(c => (c[0] === md && fnvCeu('meteoros|' + c[1] + '|' + data.getFullYear()) % 100 < CHANCE_METEOROS) ||
+                                      (c[0] === mdOntem && fnvCeu('meteoros|' + c[1] + '|' + ontem.getFullYear()) % 100 < CHANCE_METEOROS));
+  if (ch) out.push({ id:'chuva_meteoros', nome:'Chuva de meteoros (' + ch[1] + ')', ico:'☄️', icone:'meteoros', quando:'à noite' });
+  return out;
+}
+// Próximos eclipses e chuvas de meteoros a partir de hoje (luas ficam de fora; dias seguidos contam uma vez)
+function proximosEventosDoCeu(dias, desde){
+  const out = [], base = desde || new Date();
+  let antes = new Set();
+  for (let i = 0; i <= (dias || 60); i++) {
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i, 12), agora = new Set();
+    eventosDoCeu(d).forEach(e => {
+      if (e.id === 'lua_nova' || e.id === 'lua_cheia') return;
+      agora.add(e.nome);
+      if (!antes.has(e.nome)) out.push(Object.assign({ data: d, dias: 1 }, e));
+      else { const u = out.filter(x => x.nome === e.nome).pop(); if (u) u.dias++; }
+    });
+    antes = agora;
+  }
+  return out;
+}
+/* Visibilidade de um evento do céu num local.
+   ctx: { condicao (ícone do clima do dia), subterraneo, altitude (m), micro: [tipos], cidade (bool), data }
+   Devolve { nivel 0..3, rotulo, motivos:[texto] }  (3 Ótima · 2 Boa · 1 Parcial · 0 Não dá para ver) */
+const VIS_ROTULO = ['Não dá para ver', 'Parcial', 'Boa', 'Ótima'];
+function visibilidadeCeu(ev, ctx){
+  ctx = ctx || {};
+  const id = typeof ev === 'string' ? ev : ev.id, mot = [];
+  const fim = n => ({ nivel: n, rotulo: VIS_ROTULO[n], motivos: mot });
+  if (ctx.subterraneo) { mot.push('Debaixo da terra o céu não aparece'); return fim(0); }
+  const alt = ctx.altitude != null && ctx.altitude !== '' ? Number(ctx.altitude) : null;
+  const alto = alt != null && alt >= 1500;
+  const micro = (ctx.micro || []).map(m => typeof m === 'string' ? m : m.tipo);
+  let n = 3;
+  const c = ctx.condicao || 'sol';
+  if (['chuva', 'tempestade', 'neve', 'granizo'].includes(c)) {
+    if (alt != null && alt >= 3000) { n = 1; mot.push('Acima da tempestade, mas com nuvens em volta'); }
+    else { n = 0; mot.push('Céu fechado pela ' + ({ chuva:'chuva', tempestade:'tempestade', neve:'neve', granizo:'chuva de granizo' })[c]); }
+  } else if (c === 'areia') { n = 0; mot.push('Tempestade de areia tapa o céu'); }
+  else if (c === 'cinzas') { n = 0; mot.push('Cinzas no ar tapam o céu'); }
+  else if (['nublado', 'neblina', 'garoa', 'escuro'].includes(c)) {
+    if (alto) { n = 2; mot.push('Acima das nuvens baixas pela altitude'); }
+    else { n = 1; mot.push(c === 'neblina' ? 'Neblina atrapalha' : 'Nuvens cobrem boa parte do céu'); }
+  } else if (c === 'parcial') { n = 2; mot.push('Algumas nuvens no caminho'); }
+  else mot.push('Céu limpo');
+  if (n > 0) {
+    if (alto && !mot.some(m => /altitude/.test(m))) { if (n < 3) n++; mot.push('Altitude ajuda (ar mais limpo)'); }
+    const noturno = id === 'chuva_meteoros' || (ev && ev.tipo === 'lunar');
+    if (noturno && (ctx.cidade || micro.includes('cidade'))) { n--; mot.push('Luzes da cidade apagam o céu noturno'); }
+    if (id === 'chuva_meteoros' && (micro.includes('floresta') || micro.includes('taiga') || micro.includes('pantano'))) { n--; mot.push('Copas das árvores tapam parte do céu'); }
+    if (id === 'chuva_meteoros' && ctx.data) {
+      const l = luaDoDia(ctx.data);
+      if (Math.abs(l.dias - CICLO_LUA / 2) < 3) { n--; mot.push('Luar forte esconde os meteoros mais fracos'); }
+    }
+    if (n > 0 && n < 3 && (micro.includes('montanha') || micro.includes('tundra') || micro.includes('campo'))) { n++; mot.push('Horizonte aberto ajuda'); }
+  }
+  return fim(Math.max(0, Math.min(3, n)));
+}
+
 global.WeathercastCalc = {
   configurar,
+  eventosDoCeu, proximosEventosDoCeu, luaDoDia, visibilidadeCeu, CHUVAS_METEOROS,
   hashStr, fmtData, zonaDoLocal, estacaoPorMesFallback,
   climaDoLocal, climaNaHora, explicarLocal,
   overrideParaLocalData, chanceChuvaDia: function(local, data, condicaoIcon){

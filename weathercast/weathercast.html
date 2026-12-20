@@ -98,6 +98,18 @@ select.chip{cursor:pointer;appearance:none;padding-right:26px;background-image:l
 .hours b{display:block;color:var(--text);font-size:13px}
 .days .d{display:grid;grid-template-columns:48px 28px 1fr 70px;align-items:center;gap:8px;padding:3px 18px;font-size:13px}
 .days .d.hoje{font-weight:800}.days .d.passado{opacity:.55}
+.days .d .ceu-mini{width:16px;height:16px;vertical-align:-3px;margin-left:3px;background:#14202e;border-radius:4px}
+.ceu{display:flex;gap:12px;align-items:center;padding:10px 16px;border-top:1px solid #f0f3f8;font-size:13px}
+.ceu > svg{width:44px;height:44px;background:#14202e;border-radius:10px;flex:none}
+.ceu b{display:block}.ceu small{color:var(--muted);display:block}
+.ceu .vis{display:inline-block;font-size:10px;font-weight:800;padding:1px 6px;border-radius:5px;margin-top:3px}
+.vis-3{background:#dff5e6;color:#1d7a3d}.vis-2{background:#e8f1ff;color:#2a5ea8}.vis-1{background:#fff3d6;color:#9a6a00}.vis-0{background:#f1f3f6;color:#6b7686}
+.ceu-det{margin:0 18px 6px;border:1px solid #e3eaf3;border-radius:12px;overflow:hidden}
+.ceu-det .ceu{border-top:none}
+.ceu-det ul{margin:0;padding:0 16px 10px 72px;font-size:12px;color:var(--muted)}
+.tag.ceu-tag{display:inline-flex;align-items:center;gap:3px;background:#14202e;color:#fff}
+.tag.ceu-tag svg{width:14px;height:14px}
+.wc-pin.ceu-vis{box-shadow:0 0 0 2px #ffd166,0 0 12px 2px rgba(255,209,102,.85)}
 .days svg{width:28px;height:28px;background:var(--ico-bg);border-radius:8px}
 .bar-w{position:relative;height:6px;border-radius:3px;background:#eef2f8}
 .bar{position:absolute;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,#7cc4ff,#ffb547)}
@@ -284,6 +296,15 @@ function alertaDe(l, info){
   const ev = ((pt && pt.eventosArea) || []).filter(e => e.ativo !== false && (!e.data_inicio || e.data_inicio <= hoje) && (!e.data_fim || hoje <= e.data_fim));
   return ev.length ? (ev[0].nota || ev[0].nome || 'Evento natural') : '';
 }
+/* ── eventos do céu (eclipse, chuva de meteoros): acontecem sozinhos pela data; ?ceu=AAAA-MM-DD simula outra data ── */
+function dataCeu(){ const q = new URLSearchParams(location.search).get('ceu'); if (q && /^\d{4}-\d{2}-\d{2}$/.test(q)) { const [a, m, d] = q.split('-').map(Number); return new Date(a, m - 1, d, 12); } return new Date(); }
+function ceuDoDia(d){ return (WeathercastCalc.eventosDoCeu ? WeathercastCalc.eventosDoCeu(d) : []).filter(e => e.icone); }
+function visNoLocal(l, ev, d){
+  const info = clima(l, new Date()), pt = S.ligado && S.ligado.pontoDe ? S.ligado.pontoDe(l) : null, c = l.clima || {};   // clima de hoje (com ?ceu= só o evento é simulado)
+  const alt = c.altitude != null && c.altitude !== '' ? c.altitude : (pt ? pt.altitude : null);
+  return WeathercastCalc.visibilidadeCeu(ev, { condicao: info.condicao.icon, subterraneo: !!(info.subterraneo || c.camada === 'subterraneo' || (pt && pt.camada === 'subterraneo')),
+    altitude: alt, micro: info.micro || [], cidade: /^cidade/i.test(tipoLabel(l.tipo)), data: d });
+}
 function avisosStaff(l, info){
   const a = [];
   if (!KPLocais.temPin(l)) a.push('Pin não colocado no mapa');
@@ -326,7 +347,12 @@ function desenharTopo(){
 }
 function pinHtml(l){
   const info = clima(l, new Date()), rota = /^Rota \d+$/i.test(l.nome) || /^rotas?$/i.test(tipoLabel(l.tipo));   // pelo rótulo do tipo: os ids de map_tipos não batem com o nome (cavernas têm id 'rota')
-  return `<button class="wc-pin${rota ? ' rota' : ''}${S.sel === l.id ? ' sel' : ''}" data-id="${esc(l.id)}" style="left:${l.x}%;top:${l.y}%" title="${esc(l.nome)} · ${esc(info.condicao.nome)}">${iconAgora(l)}<span><small>${esc(l.sigla || '')}</small> ${tempAgora(l)}°</span></button>`;
+  const ceu = pinCeu(l);
+  return `<button class="wc-pin${rota ? ' rota' : ''}${S.sel === l.id ? ' sel' : ''}${ceu ? ' ceu-vis' : ''}" data-id="${esc(l.id)}" style="left:${l.x}%;top:${l.y}%" title="${esc(l.nome)} · ${esc(info.condicao.nome)}${ceu ? ' · ' + esc(ceu) + ' visível' : ''}">${iconAgora(l)}<span><small>${esc(l.sigla || '')}</small> ${tempAgora(l)}°</span></button>`;
+}
+function pinCeu(l){   // contorno dourado no pin onde o eclipse/chuva de meteoros de hoje dá para ver bem
+  const d = dataCeu(), ev = ceuDoDia(d).find(e => visNoLocal(l, e, d).nivel >= 2);
+  return ev ? ev.nome : '';
 }
 function desenharMapa(){
   const box = document.getElementById('wc-map'); if (!box) return;
@@ -344,7 +370,7 @@ function desenharMapa(){
   box.innerHTML = `<div class="wc-mv"><div class="wc-mz" style="width:${S.zoom * 100}%;height:${S.zoom * 100}%"><img src="/mapa_nendo.png" alt="Mapa de Nendo" draggable="false"><svg class="areas" viewBox="0 0 1400 819" preserveAspectRatio="none">${areas}</svg>${tags}` +
     S.locais.filter(l => KPLocais.temPin(l) && vis.has(l.id) && !(l.clima && l.clima.camada === 'subterraneo' && l.pai)).map(pinHtml).join('') +
     `</div></div><div class="wc-zoom"><button type="button" data-z="1" title="Aproximar">+</button><button type="button" data-z="-1" title="Afastar">−</button></div>` +
-    `<div class="wc-legend">Toque num local para ver a previsão${areas ? ' · tracejado = evento natural' : ''}</div>`;
+    `<div class="wc-legend">Toque num local para ver a previsão${areas ? ' · tracejado = evento natural' : ''}${ceuDoDia(dataCeu()).length ? ' · contorno dourado = ' + esc(ceuDoDia(dataCeu()).map(e => e.nome.replace(/ \(.*/, '').toLowerCase()).join(' e ')) + ' visível' : ''}</div>`;
   const mv = box.querySelector('.wc-mv');
   if (rol) { mv.scrollLeft = rol[0]; mv.scrollTop = rol[1]; }
   box.querySelectorAll('.wc-pin').forEach(b => b.onclick = () => { if (!S.arrastou) selecionar(b.dataset.id); });
@@ -390,14 +416,34 @@ function desenharAlertas(){
   const el = document.getElementById('wc-alertas'); if (!el) return;
   const hoje = new Date();
   const L = S.locais.map(l => ({ l, a: alertaDe(l, clima(l, hoje)) })).filter(x => x.a);
-  el.innerHTML = `<div class="sec-t">ALERTAS DE HOJE</div>` + (L.length ? L.slice(0, 12).map(({ l, a }) =>
+  el.innerHTML = ceuHtml() + `<div class="sec-t">ALERTAS DE HOJE</div>` + (L.length ? L.slice(0, 12).map(({ l, a }) =>
     `<div class="al" data-id="${esc(l.id)}" style="cursor:pointer">${iconAgora(l)}<div><b>${esc(l.nome)}</b><small>${esc(a)}</small></div></div>`).join('') : '<div class="vazio">Nenhum evento climático hoje.</div>');
   el.querySelectorAll('.al').forEach(d => d.onclick = () => selecionar(d.dataset.id));
+}
+function tagCeu(l){
+  const d = dataCeu();
+  return ceuDoDia(d).map(ev => { const v = visNoLocal(l, ev, d); return v.nivel >= 2 ? `<span class="tag ceu-tag" title="${esc(ev.nome)}: visibilidade ${esc(v.rotulo.toLowerCase())}">${svgIcon(ev.icone)}${esc(v.rotulo)}</span>` : ''; }).join('');
+}
+function ceuHtml(){
+  const d = dataCeu(), hoje = ceuDoDia(d);
+  let h = '';
+  hoje.forEach(ev => {
+    const vs = S.locais.map(l => ({ l, v: visNoLocal(l, ev, d) })), bons = vs.filter(x => x.v.nivel >= 2), parc = vs.filter(x => x.v.nivel === 1);
+    const melhores = bons.sort((a, b) => b.v.nivel - a.v.nivel).slice(0, 4).map(x => x.l.nome);
+    h += `<div class="ceu">${svgIcon(ev.icone)}<div><b>${esc(ev.nome)} hoje</b><small>Acontece ${esc(ev.quando)}. Dá para ver bem em ${bons.length} de ${vs.length} locais${parc.length ? `, com dificuldade em ${parc.length}` : ''}.</small>${melhores.length ? `<small>Melhores: ${esc(melhores.join(', '))}${bons.length > 4 ? '…' : ''}</small>` : ''}</div></div>`;
+  });
+  const prox = (WeathercastCalc.proximosEventosDoCeu ? WeathercastCalc.proximosEventosDoCeu(800, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) : []);
+  const hojeNomes = new Set(hoje.map(e => e.nome)), seguem = prox.filter(e => !(hojeNomes.has(e.nome) && (e.data - d) < 2 * 86400000));
+  const pm = seguem.find(e => e.id === 'chuva_meteoros'), pe = seguem.find(e => e.id === 'eclipse');
+  const lin = e => `<div class="ceu" style="padding:6px 16px">${svgIcon(e.icone)}<div><b style="font-size:12px">${esc(e.nome)}</b><small>${e.data.toLocaleDateString('pt-BR', { day:'2-digit', month:'short', year:'numeric' })}${e.dias > 1 ? ' (' + e.dias + ' noites)' : ''}</small></div></div>`;
+  const futuros = [pm, pe].filter(Boolean).sort((a, b) => a.data - b.data);
+  return `<div class="sec-t">CÉU</div>` + (h || '<div class="vazio" style="padding:4px 16px 8px">Nenhum eclipse ou chuva de meteoros hoje.</div>') +
+    (futuros.length ? `<div style="font-size:11px;font-weight:800;color:var(--muted);padding:6px 16px 0">PRÓXIMOS</div>${futuros.map(lin).join('')}` : '');
 }
 function linha(l){
   const info = clima(l, new Date()), al = alertaDe(l, info), favOn = S.fav.some(f => f.local_nome === l.nome);
   const av = staff() ? avisosStaff(l, info) : [];
-  return `<div class="row${S.sel === l.id ? ' sel' : ''}" data-id="${esc(l.id)}">${iconAgora(l)}<div><div class="n">${esc(l.nome)}${al ? `<span class="tag">${esc(al.length > 22 ? al.slice(0, 21) + '…' : al)}</span>` : ''}${av.map(a => `<span class="tag w">${esc(a)}</span>`).join('')}</div><div class="c">${esc(l.sigla || '')} · ${esc(info.condicao.nome)}</div></div>` +
+  return `<div class="row${S.sel === l.id ? ' sel' : ''}" data-id="${esc(l.id)}">${iconAgora(l)}<div><div class="n">${esc(l.nome)}${tagCeu(l)}${al ? `<span class="tag">${esc(al.length > 22 ? al.slice(0, 21) + '…' : al)}</span>` : ''}${av.map(a => `<span class="tag w">${esc(a)}</span>`).join('')}</div><div class="c">${esc(l.sigla || '')} · ${esc(info.condicao.nome)}</div></div>` +
     `<div><div class="t">${tempAgora(l)}°</div><div class="r">${IC.gota} ${info.chuva}%</div></div></div>`;
 }
 function desenharLista(){
@@ -455,11 +501,18 @@ function desenharDetalhe(){
       <div class="big"><div><div class="temp">${tAg}°</div><div class="cond">${esc(info.condicao.nome)}</div><div class="flavor">${esc(info.condicao.flavor || '')}</div></div>${iconAgora(l)}</div>
       ${al ? `<span class="badge">Alerta: ${esc(al)}</span>` : ''}<span class="badge" style="background:rgba(255,255,255,.12);color:#dbe9ff;border-color:rgba(255,255,255,.25)">Chuva hoje: ${info.chuva}%</span></div>
     <div class="air"><div>Sensação<b>${sens}°</b></div><div>Umidade<b>${info.umidade}%</b></div><div>Vento<b>${info.vento} km/h</b></div><div>Sol<b>${nasce}–${poe}</b></div></div>
-    <div class="det-sec">PRÓXIMAS HORAS</div><div class="hours">${horas}</div>
-    <div class="det-sec">11 DIAS</div><div class="days">${dias.map(x => `<div class="d${x.i === 0 ? ' hoje' : ''}${x.i < 0 ? ' passado' : ''}"><span>${x.i === 0 ? 'Hoje' : DIAS[x.d.getDay()] + ' ' + x.d.getDate()}</span>${svgIcon(x.c.condicao.icon)}<div class="bar-w"><div class="bar" style="left:${(x.lo - min) / sp * 100}%;right:${(max - x.hi) / sp * 100}%"></div></div><span class="rg">${x.hi}° <span>${x.lo}°</span></span></div>`).join('')}</div>
+    ${ceuDetalhe(l)}<div class="det-sec">PRÓXIMAS HORAS</div><div class="hours">${horas}</div>
+    <div class="det-sec">11 DIAS</div><div class="days">${dias.map(x => `<div class="d${x.i === 0 ? ' hoje' : ''}${x.i < 0 ? ' passado' : ''}"><span>${x.i === 0 ? 'Hoje' : DIAS[x.d.getDay()] + ' ' + x.d.getDate()}${ceuDoDia(x.d).map(e => `<span title="${esc(e.nome)}">${svgIcon(e.icone).replace('<svg ', '<svg class="ceu-mini" ')}</span>`).join('')}</span>${svgIcon(x.c.condicao.icon)}<div class="bar-w"><div class="bar" style="left:${(x.lo - min) / sp * 100}%;right:${(max - x.hi) / sp * 100}%"></div></div><span class="rg">${x.hi}° <span>${x.lo}°</span></span></div>`).join('')}</div>
     ${staff() ? editHtml(l, info) : ''}`;
   document.getElementById('wc-fav').onclick = () => alternarFav(l);
   if (staff()) ligarEdicao(l, info);
+}
+
+function ceuDetalhe(l){
+  const d = dataCeu(), evs = ceuDoDia(d);
+  if (!evs.length) return '';
+  return `<div class="det-sec">CÉU HOJE</div>` + evs.map(ev => { const v = visNoLocal(l, ev, d);
+    return `<div class="ceu-det"><div class="ceu">${svgIcon(ev.icone)}<div><b>${esc(ev.nome)}</b><small>Acontece ${esc(ev.quando)} em Nendo inteira.</small><span class="vis vis-${v.nivel}">Aqui: ${esc(v.rotulo)}</span></div></div>${v.motivos.length ? `<ul>${v.motivos.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}</div>`; }).join('');
 }
 
 /* ── favoritos ── */
