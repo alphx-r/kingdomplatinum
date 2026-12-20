@@ -1917,6 +1917,7 @@ Caterpie"></textarea>
 </div>
 
 <!-- NOVA ABILITY MODAL -->
+<script src="/locais.js"></script>
 <script>
 /* ══════════════════════════════════════════
    SLUG — geração unificada nome→slug, com sufixo de região
@@ -2857,11 +2858,25 @@ async function enclCarregarContagem() {
   enclTodos((pid, obj) => (obj.encontros_local || []).forEach(e => { cont[e.local] = (cont[e.local] || 0) + 1; }));
   ENCL.contagem = cont;
 }
+// Cadastro único de locais (data/locais.json, o mesmo do PokéNav e do Weather Cast): todo local de lá
+// aparece nas listas, mesmo sem linha em locais_encontro (ex.: Rota 19 e 20). Os nomes já usados nas
+// listas de Pokémon ficam como estão; um local do cadastro só entra se nenhum nome existente apontar pra ele.
+async function locaisComCadastro(lista) {
+  const out = (lista || []).filter(l => l && l.nome).slice();
+  try {
+    if (!window.KPLocais) return out;
+    const cad = await KPLocais.carregar();
+    const cobertos = new Set(out.map(l => { const c = KPLocais.achar(l.nome); return c ? c.id : null; }).filter(Boolean));
+    (cad || []).forEach(c => { if (c && c.nome && !cobertos.has(c.id)) out.push({ nome: c.nome, ordem: 9999, cadastro: true }); });
+  } catch (e) { console.warn('[locais] cadastro indisponível', e); }
+  return out.sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR', { numeric: true, sensitivity: 'base' }));
+}
 async function enclInit() {
   if (!ENCL.loaded) {
     try {
       enclMsg('Carregando Locais…');
-      ENCL.locais = await enclReq('locais_encontro?select=*&order=ordem.asc') || [];
+      let enc = []; try { enc = await enclReq('locais_encontro?select=*&order=ordem.asc') || []; } catch (e) { console.warn(e); }
+      ENCL.locais = await locaisComCadastro(enc);
       if (!ENCL.locais.length) { enclMsg('A tabela locais_encontro está vazia. Rode o encontros_local.sql no Supabase (projeto ucbkod).'); return; }
       if (!PKJ.loaded) { enclMsg('Carregando pokemon.json…'); await pkjLoad(); }
       await enclCarregarContagem();
@@ -4480,6 +4495,7 @@ function ensureLocaisLoaded() {
   const doEnc = () => (ENCL.loaded && ENCL.locais.length) ? Promise.resolve(ENCL.locais) : enclReq('locais_encontro?select=*&order=ordem.asc');
   _locaisFetchPromise = doEnc().then(l => (l && l.length) ? l : sbSelect('locais'))
     .catch(() => sbSelect('locais'))
+    .then(l => (ENCL.loaded && ENCL.locais.length) ? ENCL.locais : locaisComCadastro(l))
     .then(l => { S.locais.all = l || []; S.locais.loaded = true; return S.locais.all; })
     .catch(() => { S.locais.all = []; S.locais.loaded = true; return []; });
   return _locaisFetchPromise;

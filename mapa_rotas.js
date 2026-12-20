@@ -120,10 +120,13 @@
   const RT_REQUISITOS = ['Flash', 'Surf', 'Strength', 'Rock Smash', 'Escalada', 'Mergulho'];
   // Requisitos de um TRECHO são alternativas: basta o grupo ter um ("Surf ou Mergulho ou Balsa").
   // "Balsa" = o trecho aceita a balsa (paga a passagem); antes era um texto só, ainda aceito.
-  const RT_REQ_TRECHO = RT_REQUISITOS.concat(['Balsa']);
+  // "Trem" = o trecho inteiro é feito de trem (paga a passagem), qualquer que seja o terreno por baixo
+  const RT_REQ_TRECHO = RT_REQUISITOS.concat(['Balsa', 'Trem']);
+  const REQ_PASSAGEM = { Balsa: 'Balsa (passagem)', Trem: 'Trem (passagem)' };
+  const baseTrecho = t => (t.caminho !== 'agua' && reqsT(t).includes('Trem')) ? 'trem' : t.caminho;
   const reqsT = t => !t ? [] : Array.isArray(t.requisito) ? t.requisito.filter(Boolean) : t.requisito ? [t.requisito] : [];
   const reqTxt = t => reqsT(t).join(' ou ');
-  const reqOk = (t, reqs) => { const l = reqsT(t); return !l.length || l.some(q => q === 'Balsa' || reqs.has(q)); };
+  const reqOk = (t, reqs) => { const l = reqsT(t); return !l.length || l.some(q => q === 'Balsa' || q === 'Trem' || reqs.has(q)); };
   // como o grupo atravessa um pedaço de mar deste trecho: o mais rápido que ele pode usar
   function modoAgua(t) {
     const L = reqsT(t), livre = !L.length, op = [];
@@ -575,7 +578,7 @@
     const G = geo();
     if (G.pecas.has(t.id)) return G.pecas.get(t.id);
     const l = linhaDo(t);
-    const ps = l ? pecasDe(l, t.caminho, t.caminho === 'agua', fatorTrecho(t)) : [];
+    const ps = l ? pecasDe(l, baseTrecho(t), t.caminho === 'agua', fatorTrecho(t)) : [];
     G.pecas.set(t.id, ps);
     return ps;
   }
@@ -637,12 +640,12 @@
         const X = pct(c.Q), t = c.t, ag = t.caminho === 'agua', f = fatorTrecho(t);
         if (ehOrigem) {
           const lig = pecasDe([pt, X], 'trilha', false, 1);
-          out.push({ de: '__o', para: t.b, chave: '__o>' + t.id + c.tag + 'b', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(c.i)), t.caminho, ag, f)) });
-          if (!t.mao_unica) out.push({ de: '__o', para: t.a, chave: '__o>' + t.id + c.tag + 'a', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(0, c.i).reverse()), t.caminho, ag, f)) });
+          out.push({ de: '__o', para: t.b, chave: '__o>' + t.id + c.tag + 'b', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(c.i)), baseTrecho(t), ag, f)) });
+          if (!t.mao_unica) out.push({ de: '__o', para: t.a, chave: '__o>' + t.id + c.tag + 'a', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(0, c.i).reverse()), baseTrecho(t), ag, f)) });
         } else {
           const lig = pecasDe([X, pt], 'trilha', false, 1);
-          out.push({ de: t.a, para: '__d', chave: t.id + c.tag + 'a>__d', trecho: t, pecas: pecasDe(c.L.slice(0, c.i).concat([X]), t.caminho, ag, f).concat(lig) });
-          if (!t.mao_unica) out.push({ de: t.b, para: '__d', chave: t.id + c.tag + 'b>__d', trecho: t, pecas: pecasDe(c.L.slice(c.i).reverse().concat([X]), t.caminho, ag, f).concat(lig) });
+          out.push({ de: t.a, para: '__d', chave: t.id + c.tag + 'a>__d', trecho: t, pecas: pecasDe(c.L.slice(0, c.i).concat([X]), baseTrecho(t), ag, f).concat(lig) });
+          if (!t.mao_unica) out.push({ de: t.b, para: '__d', chave: t.id + c.tag + 'b>__d', trecho: t, pecas: pecasDe(c.L.slice(c.i).reverse().concat([X]), baseTrecho(t), ag, f).concat(lig) });
         }
       });
       // sem saídas desenhadas: também liga ao pin do território
@@ -812,7 +815,7 @@
       const t = p.trecho; if (!t) return;
       if (t.status === 'fechada') { const m = nomeTrecho(t) + ' está fechado'; if (!bloq.includes(m)) bloq.push(m); }
       const rl = reqsT(t);
-      if (rl.length) { const ok = reqOk(t, reqs); rl.filter(q => q !== 'Balsa' && (!ok || reqs.has(q))).forEach(q => reqUsados.add(q)); if (!ok) { const m = nomeTrecho(t) + ' requer ' + reqTxt(t); if (!bloq.includes(m)) bloq.push(m); } }
+      if (rl.length) { const ok = reqOk(t, reqs); rl.filter(q => q !== 'Balsa' && q !== 'Trem' && (!ok || reqs.has(q))).forEach(q => reqUsados.add(q)); if (!ok) { const m = nomeTrecho(t) + ' requer ' + reqTxt(t); if (!bloq.includes(m)) bloq.push(m); } }
     });
     inter.forEach(id => { const g = RT.locais[id]; if (g && g.requisito) { reqUsados.add(g.requisito); const m = reqLocal(id, reqs); if (m && !bloq.includes(m)) bloq.push(m); } });
     const temMar = cont.some(x => x.caminho === 'agua'), temTerra = cont.some(x => !x.voo && x.caminho !== 'agua');
@@ -1123,7 +1126,7 @@
       for (const t of RT.trechos) {
         const l2 = linhaDo(t); if (!l2) continue;
         const cam = camDe(t.caminho), pts = ptsPct(l2), fechada = t.status === 'fechada';
-        const dash = fechada ? 'rt-d-fechada' : (t.caminho === 'agua' ? 'rt-d-agua' : t.caminho === 'trem' ? 'rt-d-trem' : (t.rascunho ? 'rt-d-rasc' : ''));
+        const dash = fechada ? 'rt-d-fechada' : (t.caminho === 'agua' ? 'rt-d-agua' : baseTrecho(t) === 'trem' ? 'rt-d-trem' : (t.rascunho ? 'rt-d-rasc' : ''));
         const edit = !rtDraw && !rtVert;
         h += `<g class="rt-trecho${edit ? ' rt-clicavel' : ''}" data-id="${esc(t.id)}">` +
           `<title>${t.nome ? esc(t.nome) + ' · ' : ''}${esc(nomeDe(t.a))} ${t.mao_unica ? '→' : '↔'} ${esc(nomeDe(t.b))} · ${fmtKm(kmTrecho(t))} · ${esc(cam.label)}${reqsT(t).length ? ' · requer ' + esc(reqTxt(t)) : ''}${fechada ? ' · FECHADA' : ''}</title>` +
@@ -3498,8 +3501,8 @@
             <select id="rtMdStatus"><option value="aberta"${t.status !== 'fechada' ? ' selected' : ''}>Aberta</option><option value="fechada"${t.status === 'fechada' ? ' selected' : ''}>Fechada (evento)</option></select></div>
         </div>
         <label class="rt-lbl">Requisitos <small>(basta o grupo ter um; nenhum marcado = livre)</small></label>
-        <div class="rt-reqs-ed" id="rtMdReq">${RT_REQ_TRECHO.map(q => `<label class="rt-ev-at${reqsT(t).includes(q) ? ' on' : ''}"><input type="checkbox" value="${esc(q)}" ${reqsT(t).includes(q) ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on',this.checked)"><span>${esc(q === 'Balsa' ? 'Balsa (passagem)' : q)}</span></label>`).join('')}</div>
-        <div class="rt-dica">Trecho do tipo Água: com nenhum marcado, vale Surf, Dive ou balsa (o mais rápido que o grupo tiver); marcando, só valem os marcados. Em trechos de terra, a parte que passa por água pintada no mapa (mar, lago) vira travessia automaticamente, com Surf, Dive ou balsa.</div>
+        <div class="rt-reqs-ed" id="rtMdReq">${RT_REQ_TRECHO.map(q => `<label class="rt-ev-at${reqsT(t).includes(q) ? ' on' : ''}"><input type="checkbox" value="${esc(q)}" ${reqsT(t).includes(q) ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on',this.checked)"><span>${esc(REQ_PASSAGEM[q] || q)}</span></label>`).join('')}</div>
+        <div class="rt-dica">Trecho do tipo Água: com nenhum marcado, vale Surf, Dive ou balsa (o mais rápido que o grupo tiver); marcando, só valem os marcados. Em trechos de terra, a parte que passa por água pintada no mapa (mar, lago) vira travessia automaticamente, com Surf, Dive ou balsa. Marcando Trem, o trecho inteiro é feito de trem (com a passagem), seja qual for o terreno.
         <label class="rt-check"><input type="checkbox" id="rtMdMao" ${t.mao_unica ? 'checked' : ''} onchange="document.getElementById('rtMdSeta').textContent=this.checked?'→':'↔'"> Mão única (só de ${esc(nomeDe(t.a))} para ${esc(nomeDe(t.b))})</label>
         <label class="rt-lbl">Km manual <small>(vazio ou 0 = usar o traçado)</small></label>
         <input id="rtMdKm" type="number" step="0.1" min="0" value="${t.km_manual > 0 ? t.km_manual : ''}" placeholder="${fmtKm(kmMedido(t))}">

@@ -27,5 +27,10 @@ const ICON_FILE_NIGHT = {
 };
 function svgIcon(type, noite){
   const file = (noite && ICON_FILE_NIGHT[type]) || ICON_FILE[type] || ICON_FILE.parcial;
-  return ICON_SVG[file] || ICON_SVG['partly-cloudy-day'];
+  const f = ICON_SVG[file] ? file : 'partly-cloudy-day';
+  // ids únicos por cópia: os degradês (fill="url(#...)") apontam para o PRIMEIRO id igual da página;
+  // se essa primeira cópia estiver escondida (aba Mapa fechada no celular), todos os ícones perdem o preenchimento
+  const uid = f + '-' + (++svgIcon._n) + '__';
+  return ICON_SVG[f].split(f + '__').join(uid);
 }
+svgIcon._n = 0;
