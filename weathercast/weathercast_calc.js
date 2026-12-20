@@ -2,7 +2,7 @@
    WEATHERCAST — MOTOR DE CÁLCULO CLIMÁTICO (compartilhado)
 
    Única fonte da lógica de clima da Região Nendo. Tanto o
-   weathercast.html (exibição pro jogador) quanto o weathercast_adm.html
+   weathercast.html (exibição e edição direta pela staff) quanto o mapa
    (configuração + aba de explicação) carregam este mesmo arquivo — a
    fórmula mora aqui, e só aqui. Nenhum dos dois HTMLs deve reimplementar
    nada disso; eles só alimentam este motor com dados (locais, config,

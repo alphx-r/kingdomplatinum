@@ -17,6 +17,7 @@ const BR = require('./_berries');    // berries do RPG em JSON (data/berries.jso
 const BK = require('./_bank');       // Chrysos Bank e Banco de Nendo em JSON (data/bank/<banco>/<id>.json)
 const PV = require('./_provas');     // Provas de Valor (página editável) em JSON (data/provasdevalor.json)
 const MP = require('./_mapa');       // Mapa de Nendo: rede de rotas e viagens em JSON (data/mapa/...)
+const LC = require('./_locais');     // Cadastro único de locais (data/locais.json)
 // Uma função só (plano Hobby da Vercel: máx. 12 funções):
 //   GET  /api/ficha-salvar?lista=1      -> data/index.json
 //   GET  /api/ficha-salvar?slug=zach    -> data/fichas/zach.json
@@ -482,6 +483,7 @@ module.exports = async (req, res) => {
       if (q.berries) return await BR.obter(res);
       if (q.provas) return await PV.obter(res);
       if (q.mapa) return await MP.obter(res);
+      if (q.locais) return await LC.obter(res);
       if (q.npcs) return await NP.lista(res);
       if (q.npc) return await NP.obter(q.npc, res);
       if (q.npchist) return await NP.historico(q.npchist, res);
@@ -512,6 +514,7 @@ module.exports = async (req, res) => {
     if (/^provas_/.test(action)) return await PV.acao(action, b, res);   // ADM edita as Provas de Valor com nome+senha do player
     if (/^ambrosia_galeria_/.test(action)) return await GA.acao(action, b, res);   // ADM/MOD com nome+senha do player
     if (/^ambrosia_/.test(action)) return await AM.acao(action, b, res, donoOk);   // aluno usa o token da ficha; ADM/MOD usam nome+senha
+    if (/^locais_/.test(action)) return await LC.acao(action, b, res);   // ADM/MOD com nome+senha do player
     if (/^mapa_/.test(action)) return await MP.acao(action, b, res, { donoOk, sbRpc });   // ADM com nome+senha; player com o token da ficha
     if (/^npc_/.test(action)) return await NP.acao(action, b, res);   // ADM edita NPC com nome+senha do player
     if (/^torneio_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
