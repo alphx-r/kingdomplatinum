@@ -177,7 +177,13 @@
     ".kplp.kp-home .kh-left{justify-self:center;max-width:none;display:flex;justify-content:center}" +
     ".kh-art{display:block;height:min(92vh,980px);width:auto;max-width:100%;object-fit:contain;mix-blend-mode:screen;pointer-events:none;user-select:none}" +
     ".kh-col{width:100%;max-width:560px}.kh-col .kp-brand{margin:0 0 14px}.kh-col .kp-brand img{height:clamp(46px,6.5vw,70px)}" +
-    "@media(max-width:860px){.kplp.kp-home .kh-left{position:fixed;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;max-width:none;width:auto;justify-self:auto;pointer-events:none}.kplp.kp-home .kh-art{height:min(82vh,720px);width:auto;max-width:96vw;opacity:.38;-webkit-mask-image:radial-gradient(ellipse 62% 58% at 50% 50%,#000 38%,transparent 100%);mask-image:radial-gradient(ellipse 62% 58% at 50% 50%,#000 38%,transparent 100%)}.kplp.kp-home .kp-side{position:relative;z-index:1}.kh-col{margin:0 auto}}" +
+    "@media(max-width:860px){" +
+    ".kplp#kp-home{background:radial-gradient(700px 520px at 12% 30%,rgba(139,92,246,.26),transparent 62%),radial-gradient(640px 480px at 90% 6%,rgba(37,99,235,.24),transparent 60%),radial-gradient(600px 420px at 70% 100%,rgba(168,85,247,.14),transparent 60%),linear-gradient(180deg,#03051a,#070920 55%,#0b0620)}" +
+    ".kplp.kp-home .kh-left{position:fixed;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;max-width:none;width:auto;justify-self:auto;pointer-events:none;mix-blend-mode:screen;opacity:.3;-webkit-mask-image:radial-gradient(ellipse 62% 58% at 50% 50%,#000 38%,transparent 100%);mask-image:radial-gradient(ellipse 62% 58% at 50% 50%,#000 38%,transparent 100%)}" +
+    ".kplp.kp-home .kh-art{height:min(82vh,720px);width:auto;max-width:96vw;mix-blend-mode:normal;filter:brightness(.85) contrast(1.15)}" +
+    ".kplp.kp-home .kp-side{position:relative;z-index:1}" +
+    ".kplp .kh-t{background:rgba(8,6,28,.42);border-color:rgba(255,255,255,.13)}" +
+    ".kh-col{margin:0 auto}}" +
     ".kplp.kp-home .kp-back{display:none!important}" +
     ".kplp .card.kh{width:100%;max-width:560px;padding:0 6px 8px;border-radius:0;background:none;border:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;animation:none}" +
     ".kplp .card.kh::before,.kplp .card.kh::after{display:none}" +
