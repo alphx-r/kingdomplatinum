@@ -58,8 +58,6 @@ function limpa(l) {
     npc: { emoji: txt(n.emoji, 8), cor: /^#[0-9a-f]{6}$/i.test(n.cor || '') ? n.cor : '' },
     origem: txt(l.origem, 30),
   };
-  // habitat (National Dex adm → aba Habitat): chaves do vocabulário de lib/encontros_calc.js (HABITAT); ausente = mantém o gravado
-  if (Array.isArray(l.habitat)) out.habitat = [...new Set(l.habitat.map(h => txt(h, 30)).filter(h => /^[a-z_]{2,30}$/.test(h)))].slice(0, 40);
   if (out.pai === out.id) out.pai = '';
   return out;
 }
@@ -89,7 +87,6 @@ async function salvar(b, res) {
         const antigo = lista[i];
         // renomear guarda o nome antigo como apelido: o que já foi gravado com ele continua achando o local
         if (ST.nrm(antigo.nome) !== nm && !l.apelidos.some(a => ST.nrm(a) === ST.nrm(antigo.nome))) l.apelidos.push(antigo.nome);
-        if (!l.habitat && Array.isArray(antigo.habitat)) l.habitat = antigo.habitat;   // quem não manda o habitat não apaga o gravado
         lista[i] = { ...l, origem: antigo.origem || l.origem, criado_em: antigo.criado_em || null, atualizado_em: new Date().toISOString() };
       } else lista.push({ ...l, criado_em: new Date().toISOString() });
     }
