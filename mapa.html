@@ -172,7 +172,7 @@ body{padding-left:var(--sidenav-w);transition:padding-left .25s ease}
 .mapa-lightbox-dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.35);cursor:pointer;transition:background .2s}
 .mapa-lightbox-dot.ativo{background:#fff}
 #page-mapa{padding:0;max-width:100%;overflow:hidden}
-.mapa-wrap{position:relative;width:100%;height:100vh;height:100dvh;background:#0a84bc;overflow:hidden;user-select:none;cursor:grab;touch-action:none}
+.mapa-wrap{position:relative;width:100%;height:100vh;height:100dvh;background:#69c0c9;overflow:hidden;user-select:none;cursor:grab;touch-action:none}
 .mapa-wrap.grabbing{cursor:grabbing}
 .mapa-canvas{position:absolute;top:0;left:0;transform-origin:0 0}
 .mapa-canvas.mexendo{will-change:transform}   /* só durante o gesto: com will-change fixo o navegador congela a camada e traçados/pins ficam borrados no zoom */
@@ -1441,7 +1441,7 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
   <!-- Container do mapa com pan/zoom -->
   <div class="mapa-wrap" id="mapaWrap">
     <!-- Loading overlay -->
-    <div id="mapaLoading" style="position:absolute;inset:0;z-index:100;background:#0a84bc;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px">
+    <div id="mapaLoading" style="position:absolute;inset:0;z-index:100;background:#69c0c9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px">
       <div style="font-family:var(--font-title);font-size:15px;color:#fff;letter-spacing:1px;opacity:.9">Pokétch</div>
       <div style="font-size:12px;color:rgba(255,255,255,.75);font-family:var(--font-body);font-weight:600;letter-spacing:.5px">Carregando o mapa…</div>
       <div style="width:120px;height:4px;border-radius:4px;background:rgba(255,255,255,.25);overflow:hidden"><div id="mapaLoadingBar" style="height:100%;width:0%;background:#fff;border-radius:4px;transition:width .3s ease"></div></div>
@@ -2233,11 +2233,11 @@ async function mapaTipoExcluir(id) {
 let _mapaLocalAtual = null;
 let _mapaEventos = {};   // {local_id: [{id,titulo,tipo,descricao},...]}
 let _mapaScale = 1;
-// Escala mínima do mapa: no computador mostra o mapa INTEIRO (zoom out, "contain"; as sobras viram mar);
-// no celular (≤768px, mesmo breakpoint do CSS) continua cobrindo a tela (cover), senão o mapa vira uma faixa fina.
+// Escala mínima do mapa: no desktop mostra o mapa INTEIRO (zoom out, "contain"); no mobile (≤768px, mesmo
+// breakpoint do CSS) dá zoom in para ocupar a tela toda (cover), sem sobrar vão vazio.
 function mapaMinScale(wW, wH, iW, iH) {
   const mobile = window.matchMedia('(max-width:768px)').matches;
-  return mobile ? Math.max(wW / iW, wH / iH) : Math.min(wW / iW, wH / iH);
+  return Math.max(wW / iW, wH / iH); // cover: o mapa sempre ocupa a área toda, sem faixas vazias (celular e computador)
 }
 let _mapaPanX = 0, _mapaPanY = 0;
 let _mapaDragging = false;
@@ -3185,6 +3185,17 @@ function initMapaPanZoom() {
   function applyTransform() {
     clampPan(_mapaScale);
     canvas.style.transform = `translate(${_mapaPanX}px,${_mapaPanY}px) scale(${_mapaScale})`; _mapaMexendo(canvas);
+    try {
+      // Guarda também o tamanho da tela em que essa câmera foi salva — sem
+      // isso, um enquadramento salvo no computador (tela larga) era
+      // reaproveitado à força no celular (tela estreita) e vice-versa,
+      // fazendo a "câmera" mostrar um pedaço torto do mapa (os pins não se
+      // moviam, só pareciam fora do lugar porque o enquadramento tava errado).
+      localStorage.setItem('mapa_view_v3', JSON.stringify({
+        scale: _mapaScale, panX: _mapaPanX, panY: _mapaPanY,
+        wW: wrap.clientWidth, wH: wrap.clientHeight
+      }));
+    } catch(e) {}
   }
 
   function setScale(newScale, pivotX, pivotY) {
@@ -3211,11 +3222,33 @@ function initMapaPanZoom() {
     canvas.style.height = img.naturalHeight + 'px';
     void wrap.offsetWidth;
     const minScale = getMinScale();
-    // Sempre abre mostrando o mapa inteiro (Lucas, 21/12): a câmera salva não é mais restaurada ao abrir.
-    _mapaScale = minScale;
-    // centraliza a imagem (no mobile o cover corta as bordas por igual)
-    _mapaPanX = (wrap.clientWidth  - img.naturalWidth  * minScale) / 2;
-    _mapaPanY = (wrap.clientHeight - img.naturalHeight * minScale) / 2;
+    // Tenta restaurar posição salva — mas só se foi salva numa tela de
+    // tamanho parecido com a atual (± 20%). Câmera salva no computador não
+    // faz sentido pro celular (e vice-versa): o enquadramento fica torto e
+    // dá a impressão de que os pins "pularam de lugar".
+    let restored = false;
+    try {
+      // v2: chave renomeada para descartar câmeras salvas antes do fix do
+      // padding de .page (que media clientWidth/Height do container errado).
+      const saved = JSON.parse(localStorage.getItem('mapa_view_v3') || 'null');
+      const tolX = wrap.clientWidth  * 0.2;
+      const tolY = wrap.clientHeight * 0.2;
+      const telaCompativel = saved && typeof saved.wW === 'number' && typeof saved.wH === 'number'
+        && Math.abs(saved.wW - wrap.clientWidth)  <= tolX
+        && Math.abs(saved.wH - wrap.clientHeight) <= tolY;
+      if (saved && telaCompativel && saved.scale >= minScale && saved.scale <= 4) {
+        _mapaScale = saved.scale;
+        _mapaPanX  = saved.panX;
+        _mapaPanY  = saved.panY;
+        restored = true;
+      }
+    } catch(e) {}
+    if (!restored) {
+      _mapaScale = minScale;
+      // centraliza a imagem (no mobile o cover corta as bordas por igual)
+      _mapaPanX = (wrap.clientWidth  - img.naturalWidth  * minScale) / 2;
+      _mapaPanY = (wrap.clientHeight - img.naturalHeight * minScale) / 2;
+    }
     canvas.style.transition = 'none';
     canvas.style.transform = `translate(${_mapaPanX}px,${_mapaPanY}px) scale(${_mapaScale})`; _mapaMexendo(canvas);
     requestAnimationFrame(() => {
