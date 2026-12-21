@@ -1716,6 +1716,17 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
 html.kp-novato .nav-link:not([href="/fichas"]),
 html.kp-novato .nav-drop-item:not([onclick*="'sistemas'"]){display:none!important}
 </style>
+<style id="kp-fundo-css">
+/* mesmo visual de Torneios: menu e faixa de título no degradê, fundo claro. Fica fora dos blocos gerados pelo build_nav.py */
+:root{--kp-grad:radial-gradient(900px 650px at 12% 35%,rgba(139,92,246,.42),transparent 62%),radial-gradient(800px 600px at 88% 8%,rgba(37,99,235,.38),transparent 60%),radial-gradient(700px 500px at 70% 100%,rgba(168,85,247,.22),transparent 60%),linear-gradient(180deg,#060a1e,#0c0f33 55%,#130a2b)}
+html:not(.kp-landing),html:not(.kp-landing) body,html:not(.kp-landing) .loading-overlay{background:#e9ebf5}
+.loading-overlay .loading-spinner{border-color:#c8d0e0;border-top-color:#e53e3e}
+.loading-overlay .loading-text{color:#4a5578}
+html:not(.kp-landing) body #main-nav,html:not(.kp-landing) body .kp-pagebar{background:var(--kp-grad);background-attachment:fixed;background-color:#0c0f33}
+@media(min-width:769px){html body #main-nav{border-right:1px solid rgba(255,255,255,.1)}}
+@media(max-width:768px){html body #main-nav .nav-links{background:var(--kp-grad);background-attachment:fixed;background-color:#0c0f33}}
+html body #main-nav .nav-login,html body #main-nav .nav-login:visited{background:rgba(255,255,255,.08)!important;border-color:rgba(255,255,255,.35)!important;color:#fff!important}html body #main-nav .nav-login:hover,html body #main-nav .nav-login:focus-visible,html body #main-nav .nav-login:active,html body #main-nav .nav-login.active{background:linear-gradient(180deg,rgba(168,130,255,.30),rgba(99,102,241,.18))!important;border-color:rgba(196,170,255,.75)!important}
+</style>
 </head>
 <body>
 
@@ -7805,25 +7816,9 @@ async function init(){
     const estilo = await carregarEstiloSalvo();
     aplicarVars(estilo);
 
-    // Aplica tema sazonal automaticamente se a estação tiver um tema salvo
+    // A estação vale só para o jogo (encontros, calendário): o visual da página não muda com ela
     const _cfgEstacaoInit = await dbGet('config','chave=eq.estacao_ativa').catch(()=>[]);
-    if(_cfgEstacaoInit&&_cfgEstacaoInit[0]){
-      estacaoAtiva = _cfgEstacaoInit[0].valor;
-      // Só aplica tema sazonal se não houver estilo customizado salvo pelo ADM
-      const temaSazonal = TEMAS_SAZONAIS[estacaoAtiva];
-      if(temaSazonal){
-        // Mescla: usa o estilo salvo como base, mas aplica as cores da estação
-        const estiloFinal = Object.assign({}, estilo, {
-          brand: temaSazonal.brand,
-          brandMid: temaSazonal.brandMid,
-          accent: temaSazonal.accent,
-          bg: temaSazonal.bg,
-          surface: temaSazonal.surface,
-          text: temaSazonal.text,
-        });
-        aplicarVars(estiloFinal);
-      }
-    }
+    if(_cfgEstacaoInit&&_cfgEstacaoInit[0]) estacaoAtiva = _cfgEstacaoInit[0].valor;
 
     // Agenda verificação automática de troca de estação à meia-noite BR
     agendarVerificacaoEstacao();
@@ -13726,16 +13721,6 @@ async function verificarEAtualizarEstacao() {
   estacaoAtiva = nova;
   // Atualiza no banco
   await dbPatch('config', 'chave=eq.estacao_ativa', {valor: nova}).catch(()=>{});
-  // Aplica tema
-  const temaSazonal = TEMAS_SAZONAIS[nova];
-  if (temaSazonal) {
-    const estilo = await carregarEstiloSalvo().catch(()=>({}));
-    aplicarVars(Object.assign({}, estilo, {
-      brand: temaSazonal.brand, brandMid: temaSazonal.brandMid,
-      accent: temaSazonal.accent, bg: temaSazonal.bg,
-      surface: temaSazonal.surface, text: temaSazonal.text,
-    }));
-  }
   renderEstacaoFab();
   console.log(`[estação] Trocou para ${nova} à meia-noite BR`);
 }
@@ -16391,9 +16376,21 @@ let IMG_T=null;
 function imgHexRgb(h){h=String(h||'').trim();let m=/^#([0-9a-f]{3})$/i.exec(h);if(m)h='#'+m[1].split('').map(x=>x+x).join('');m=/^#([0-9a-f]{6})$/i.exec(h);if(!m)return null;const n=parseInt(m[1],16);return[(n>>16)&255,(n>>8)&255,n&255];}
 function imgMix(a,b,t){const A=imgHexRgb(a),B=imgHexRgb(b);if(!A||!B)return a;return'#'+[0,1,2].map(i=>Math.round(A[i]+(B[i]-A[i])*t).toString(16).padStart(2,'0')).join('');}
 function imgLum(h){const A=imgHexRgb(h);if(!A)return 0;return(0.2126*A[0]+0.7152*A[1]+0.0722*A[2])/255;}
-// Cores da estação ativa (mesmas do site); sem estação, cai nas variáveis CSS atuais.
+// Cores do site (variáveis CSS atuais).
+// Mesmo degradê do menu e da faixa de título (--kp-grad), desenhado no canvas
+function imgDegrade(c,w,h){
+  c.save(); c.beginPath(); c.rect(0,0,w,h); c.clip();
+  const l=c.createLinearGradient(0,0,0,h); l.addColorStop(0,'#060a1e'); l.addColorStop(.55,'#0c0f33'); l.addColorStop(1,'#130a2b');
+  c.fillStyle=l; c.fillRect(0,0,w,h);
+  [[.7,1,700,500,'168,85,247',.22],[.88,.08,800,600,'37,99,235',.38],[.12,.35,900,650,'139,92,246',.42]].forEach(([x,y,rx,ry,cor,a])=>{
+    c.save(); c.translate(w*x,h*y); c.scale(1,ry/rx);
+    const r=c.createRadialGradient(0,0,0,0,0,rx); r.addColorStop(0,'rgba('+cor+','+a+')'); r.addColorStop(.62,'rgba('+cor+',0)');
+    c.fillStyle=r; c.fillRect(-rx,-rx,rx*2,rx*2); c.restore();
+  });
+  c.restore();
+}
 function imgTema(){
-  let t=null; try{ if(typeof TEMAS_SAZONAIS!=='undefined'&&typeof estacaoAtiva!=='undefined'&&estacaoAtiva) t=TEMAS_SAZONAIS[estacaoAtiva]; }catch(_){}
+  const t=null;
   const cs=getComputedStyle(document.documentElement), v=n=>cs.getPropertyValue(n).trim();
   const g=(k,css,fb)=>(t&&t[k])||v(css)||fb;
   const T={brand:g('brand','--brand','#1a3a5c'),mid:g('brandMid','--brand-mid','#2563a8'),accent:g('accent','--accent','#e8a020'),
@@ -16410,11 +16407,11 @@ function imgDesenharRolagem(e,pokes,imgs,foto){
   const rows=[]; for(let i=0;i<pokes.length;i+=COLS) rows.push(Math.max(...hs.slice(i,i+COLS)));
   const HEAD=224, BAND=HEAD-24, H=HEAD+rows.reduce((a,b)=>a+b+GAP,0)+50;
   cv.width=W; cv.height=H;
-  c.fillStyle=T.bg; c.fillRect(0,0,W,H);
-  const g=c.createLinearGradient(0,0,W,BAND); g.addColorStop(0,T.brand); g.addColorStop(1,imgMix(T.brand,'#000000',.35));
-  c.fillStyle=g; c.fillRect(0,0,W,BAND);
+  c.fillStyle='#e9ebf5'; c.fillRect(0,0,W,H);
+  imgDegrade(c,W,BAND);
+  
   c.fillStyle=T.accent; c.fillRect(0,BAND,W,6);
-  const onB=imgLum(T.brand)>0.6?'#1a1f2e':'#ffffff';
+  const onB='#ffffff';
   // foto do personagem (círculo com aro na cor de destaque)
   const AV=136, ax=PAD+16+AV/2, ay=BAND/2;
   c.beginPath(); c.arc(ax,ay,AV/2+6,0,Math.PI*2); c.fillStyle=T.accent; c.fill();
@@ -16502,10 +16499,10 @@ function imgDesenharDado(e,foto,sprites){
   else { const CWD=104,CG=14; cols=Math.floor((W-PAD*2-40+CG)/(CWD+CG)); rH=Math.ceil(lote.length/cols)*(78+CG)+40; }
   const H=HEAD+26+mH+22+rH+80;
   cv.width=W; cv.height=H;
-  c.fillStyle=T.bg; c.fillRect(0,0,W,H);
-  const g=c.createLinearGradient(0,0,W,BAND); g.addColorStop(0,T.brand); g.addColorStop(1,imgMix(T.brand,'#000000',.35));
-  c.fillStyle=g; c.fillRect(0,0,W,BAND); c.fillStyle=T.accent; c.fillRect(0,BAND,W,6);
-  const onB=imgLum(T.brand)>0.6?'#1a1f2e':'#ffffff';
+  c.fillStyle='#e9ebf5'; c.fillRect(0,0,W,H);
+  imgDegrade(c,W,BAND);
+   c.fillStyle=T.accent; c.fillRect(0,BAND,W,6);
+  const onB='#ffffff';
   const AV=136, ax=PAD+16+AV/2, ay=BAND/2;
   c.beginPath(); c.arc(ax,ay,AV/2+6,0,Math.PI*2); c.fillStyle=T.accent; c.fill();
   c.save(); c.beginPath(); c.arc(ax,ay,AV/2,0,Math.PI*2); c.fillStyle=T.surface2; c.fill(); c.clip();
@@ -20631,11 +20628,9 @@ function _itemObjDoResultado(ev, resultado, uso){
 // HTML do bloco "item sorteado" (com sprite), pra colar embaixo do número do dado
 // Cartão de resultado de UMA rolagem de dado (número grande + frase + barra + item ganho).
 // Usado no resultado ao vivo e no histórico, para os dois ficarem idênticos.
-// Cor do cartão = cor da estação ativa (ESTACAO_CFG[...].cor); sem estação, cai no tema.
-function _dadoCor(){
-  const e = (typeof ESTACAO_CFG !== 'undefined' && ESTACAO_CFG[estacaoAtiva]) || null;
-  return (e && e.cor) || 'var(--brand-mid)';
-}
+// Cor do cartão: cor fixa do tema.
+function _dadoCor(){ return '#4b3fb5'; }   // tom do degradê, para textos
+const DADO_GRAD='radial-gradient(120% 200% at 100% 0%,rgba(37,99,235,.78),transparent 64%),radial-gradient(85% 170% at 0% 0%,rgba(139,92,246,.6),transparent 58%),linear-gradient(135deg,#0c1444,#0c0f33)';
 function _dadoCardBodyHtml(o){
   const cor = _dadoCor();
   const max = o.lados || '?';
@@ -20660,10 +20655,10 @@ function _dadoCardBodyHtml(o){
     itemHtml = `<div style="padding:0 14px 10px;font-size:11px;color:var(--muted);font-style:italic">Nenhum item para o resultado ${res}.</div>`;
   }
   const _corpo = `<div style="display:flex;align-items:center;gap:16px;padding:8px 14px">
-    <div style="font-family:var(--font-title);font-size:36px;font-weight:700;color:${cor};line-height:1;min-width:48px;text-align:center">${res}</div>
+    <div style="font-family:var(--font-title);font-size:36px;font-weight:700;color:#fff;line-height:1;min-width:60px;padding:12px 8px;border-radius:10px;background:${DADO_GRAD};text-align:center">${res}</div>
     <div style="flex:1;min-width:0">
       <div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px">${o.personagem} rolou <strong>1d${max}${modTxt}</strong> para <strong>${_pickupMotivoDisplay(o.motivo)||'—'}</strong> e obteve: <strong style="color:${cor}">${res}</strong></div>
-      <div style="background:var(--border);border-radius:4px;height:6px;overflow:hidden;margin-bottom:4px"><div style="height:6px;border-radius:4px;background:${pctReal>100?"linear-gradient(90deg,transparent ${Math.round(10000/pctReal)}%,rgba(0,0,0,.45) ${Math.round(10000/pctReal)}%),":''}${cor};width:${pct}%;transition:width .4s"></div></div>
+      <div style="background:var(--border);border-radius:4px;height:6px;overflow:hidden;margin-bottom:4px"><div style="height:6px;border-radius:4px;background:${pctReal>100?"linear-gradient(90deg,transparent ${Math.round(10000/pctReal)}%,rgba(0,0,0,.45) ${Math.round(10000/pctReal)}%),":''}${DADO_GRAD};width:${pct}%;transition:width .4s"></div></div>
       <div style="font-size:11px;color:var(--muted)">${o.mod ? res+' ('+o.base+modTxt+') · '+pctReal+'%' : res+' de '+max+' ('+pct+'%)'}</div>
     </div>
   </div>` + itemHtml;
