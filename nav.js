@@ -5,6 +5,7 @@
    Opções no próprio <script>:  data-nav="index"   → no index, itens do app viram goTo(...) em vez de link
                                 data-entrar="off"  → sem o botão Entrar (o index tem tela de login própria)
    Para mudar o menu em TODAS as páginas, edite só ITEMS / MAIS / o CSS abaixo.
+   O botão Home e o "Mais" (modal com todos os links) também são montados aqui — o landing.js NÃO mexe no menu.
                                 data-sub="datadex" → barra de abas do Datadex (Home, NationalDex, MoveDex...) logo abaixo do menu
                                 data-adm="/rota"   → atalho "Editar · ADM/MOD" no menu; só aparece com o switch ADM/MOD ligado
                                 data-dex="on"      → botão extra do Dex no topo (fichas: chama dxAbrir())
@@ -40,19 +41,69 @@
 
   // t: go = goTo() no index / link nas demais · fichas = abrirFichas() no index · link = sempre link · pokegram = abrirPokegram()
   var ITEMS = [
-  {k:"roller",l:"Rolador",h:"/",m:["/", "/dados"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"3\"/><circle cx=\"8\" cy=\"8\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"16\" cy=\"8\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"8\" cy=\"16\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"16\" cy=\"16\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"12\" cy=\"12\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg></span>"},
-  {k:"bioma",l:"Local",h:"/porlocal",m:["/bioma", "/porlocal"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><polygon points=\"16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76\"/></svg></span>"},
+  {k:"roller",l:"Rolador",h:"/encontro",m:["/", "/encontro", "/dados"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"3\"/><circle cx=\"8\" cy=\"8\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"16\" cy=\"8\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"8\" cy=\"16\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"16\" cy=\"16\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"12\" cy=\"12\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg></span>"},
+  {k:"bioma",l:"Por Local",h:"/porlocal",m:["/bioma", "/porlocal"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><polygon points=\"16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76\"/></svg></span>"},
   {k:"fichas",l:"Fichário",h:"/fichas",m:["/fichas"],t:"fichas",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/></svg></span>"},
   {k:"stores",l:"Stores",h:"/stores",m:["/stores", "/pokemart"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 9l1.5-5h15L21 9\"/><path d=\"M4 9v11h16V9\"/><path d=\"M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0\"/><path d=\"M10 20v-5h4v5\"/></svg></span>"},
   {k:"missoes",l:"Quests Guild",h:"/missoes",m:["/missoes"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4\"/><path d=\"M19 17V5a2 2 0 0 0-2-2H4\"/><path d=\"M15 8h-5\"/><path d=\"M15 12h-5\"/></svg></span>"},
   {k:"datadex",l:"Datadex",h:"/datadex",m:["/datadex", "/nationaldex", "/movedex", "/abilitydex", "/itemdex", "/npcdex"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><path d=\"M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z\"/></svg></span>"},
-  {k:"torneios",l:"Torneios",h:"/torneios",m:["/torneios"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 21h8\"></path><path d=\"M12 17v4\"></path><path d=\"M7 4h10v5a5 5 0 0 1-10 0z\"></path><path d=\"M17 5h3v2a3 3 0 0 1-3 3\"></path><path d=\"M7 5H4v2a3 3 0 0 0 3 3\"></path></svg></span>"},
   {k:"eventos-hub",l:"Calendário",h:"/calendario",m:["/calendario"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><line x1=\"3\" y1=\"10\" x2=\"21\" y2=\"10\"/><line x1=\"8\" y1=\"2\" x2=\"8\" y2=\"6\"/><line x1=\"16\" y1=\"2\" x2=\"16\" y2=\"6\"/></svg></span>"},
+  {k:"torneios",l:"Torneios",h:"/torneios",m:["/torneios"],t:"link",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 21h8\"></path><path d=\"M12 17v4\"></path><path d=\"M7 4h10v5a5 5 0 0 1-10 0z\"></path><path d=\"M17 5h3v2a3 3 0 0 1-3 3\"></path><path d=\"M7 5H4v2a3 3 0 0 0 3 3\"></path></svg></span>"},
   {k:"tramas",l:"Tramas",h:"/tramas",m:["/tramas"],t:"go",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 6.5C10.5 5.2 8.2 4.5 6 4.5c-1 0-2 .1-3 .4v13c1-.3 2-.4 3-.4 2.2 0 4.5.7 6 2 1.5-1.3 3.8-2 6-2 1 0 2 .1 3 .4v-13c-1-.3-2-.4-3-.4-2.2 0-4.5.7-6 2z\"/><path d=\"M12 6.5v13\"/></svg></span>"},
   {k:"pokegram",l:"Pokégram",h:null,m:[],t:"pokegram",i:"<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z\"/><circle cx=\"12\" cy=\"13\" r=\"4\"/></svg></span>"}
   ];
-  var MAIS = [['sistemas', 'Sistemas', '/sistemas'], ['ganhos', 'Ganhos', '/ganhos'], ['nature', 'Natures', '/nature'], ['batalhas', 'Batalhas', '/batalhas'], ['berries', 'Berries', '/berries'], ['bancos', 'Bancos', '/bancos'], ['ambrosia', 'Ambrosia Academy', '/ambrosiaacademy', 'link']];   // 4º campo 'link' = página fora do index (link também no index)
+  var MAIS = [['sistemas', 'Sistemas', '/sistemas'], ['ganhos', 'Ganhos', '/ganhos'], ['nature', 'Natures', '/nature'], ['batalhas', 'Batalhas', '/batalhas'], ['berries', 'Berries', '/berries'], ['bancos', 'Bancos', '/bancos'], ['ambrosia', 'Ambrosia Academy', '/ambrosiaacademy', 'link'], ['instrucoes', 'Instruções', '/sistemas?instrucoes=1', 'link']];   // 4º campo 'link' = página fora do index (link também no index)
   var MAIS_ICO = "<span class=\"nav-ico\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"5\" cy=\"12\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"12\" cy=\"12\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"19\" cy=\"12\" r=\"1.5\" fill=\"currentColor\" stroke=\"none\"/></svg></span>";
+
+
+  /* ── Home + "Mais" (modal): fazem parte do menu, então moram AQUI (não no landing.js).
+        Fora de iframe e do /adm e /api. Nesses casos o menu fica como era (sem Home, com o dropdown "Mais"). ── */
+  var emIframe = false; try { emIframe = window.top !== window.self; } catch (e) { emIframe = true; }
+  var EXTRAS = !emIframe && !/^\/(adm|api)(\/|$)/.test(path);
+  var MAIS_SVG = {"sistemas": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"4\" y1=\"21\" x2=\"4\" y2=\"14\"></line><line x1=\"4\" y1=\"10\" x2=\"4\" y2=\"3\"></line><line x1=\"12\" y1=\"21\" x2=\"12\" y2=\"12\"></line><line x1=\"12\" y1=\"8\" x2=\"12\" y2=\"3\"></line><line x1=\"20\" y1=\"21\" x2=\"20\" y2=\"16\"></line><line x1=\"20\" y1=\"12\" x2=\"20\" y2=\"3\"></line><line x1=\"1\" y1=\"14\" x2=\"7\" y2=\"14\"></line><line x1=\"9\" y1=\"8\" x2=\"15\" y2=\"8\"></line><line x1=\"17\" y1=\"16\" x2=\"23\" y2=\"16\"></line></svg>", "ganhos": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"23 6 13.5 15.5 8.5 10.5 1 18\"></polyline><polyline points=\"17 6 23 6 23 12\"></polyline></svg>", "nature": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z\"></path><path d=\"M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12\"></path></svg>", "batalhas": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"14.5 17.5 3 6 3 3 6 3 17.5 14.5\"></polyline><line x1=\"13\" y1=\"19\" x2=\"19\" y2=\"13\"></line><line x1=\"16\" y1=\"16\" x2=\"20\" y2=\"20\"></line><line x1=\"19\" y1=\"21\" x2=\"21\" y2=\"19\"></line><polyline points=\"14.5 6.5 18 3 21 3 21 6 17.5 9.5\"></polyline><line x1=\"5\" y1=\"14\" x2=\"9\" y2=\"18\"></line><line x1=\"7\" y1=\"17\" x2=\"4\" y2=\"20\"></line><line x1=\"3\" y1=\"19\" x2=\"5\" y2=\"21\"></line></svg>", "berries": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"8\" cy=\"16\" r=\"4\"></circle><circle cx=\"16\" cy=\"16\" r=\"4\"></circle><path d=\"M8 12c0-4 3-7 6-9M16 12c0-5-2-8-4-9\"></path></svg>", "bancos": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"3\" y1=\"22\" x2=\"21\" y2=\"22\"></line><line x1=\"6\" y1=\"18\" x2=\"6\" y2=\"11\"></line><line x1=\"10\" y1=\"18\" x2=\"10\" y2=\"11\"></line><line x1=\"14\" y1=\"18\" x2=\"14\" y2=\"11\"></line><line x1=\"18\" y1=\"18\" x2=\"18\" y2=\"11\"></line><polygon points=\"12 2 20 7 4 7\"></polygon></svg>", "ambrosia": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M22 10 12 5 2 10l10 5 10-5z\"></path><path d=\"M6 12v5c3 3 9 3 12 0v-5\"></path></svg>", "instrucoes": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z\"></path><path d=\"M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z\"></path></svg>"};
+  var HOME_ICO = '<span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span>';
+  var MAIS_BTN_ICO = '<span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></span>';
+  var MAISCSS = 'html.kp-novato #kp-nav-home,html.kp-novato #kp-nav-mais{display:flex!important}' +
+    '#kp-mais{border:1px solid rgba(196,170,255,.45);border-radius:18px;padding:18px;width:min(560px,92vw);max-height:86vh;overflow:auto;margin:auto;color:#fff;background:linear-gradient(180deg,#060a1e,#0c0f33 55%,#130a2b)}' +
+    '#kp-mais::backdrop{background:rgba(2,3,16,.6)}' +
+    '#kp-mais header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;font:700 18px Cinzel,serif}' +
+    '#kp-mais header button{background:none;border:0;color:#fff;font-size:18px;cursor:pointer}' +
+    '#kp-mais nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:9px}' +
+    '#kp-mais nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-height:76px;padding:10px 5px;border-radius:13px;border:1px solid rgba(255,255,255,.16);text-align:center;text-decoration:none;color:#fff;font:700 12px/1.2 Nunito,sans-serif}' +
+    '#kp-mais nav a:hover,#kp-mais nav a:focus-visible{background:linear-gradient(90deg,#4f3fa7,#4541a8)}' +
+    '#kp-mais nav svg{width:20px;height:20px}';
+
+  function ehNovato() {   /* recém-cadastrado: só Fichário e Sistemas (mesma regra do html.kp-novato) */
+    try { var s = JSON.parse(localStorage.getItem('player_session')), n = localStorage.getItem('kp_novato'); return !!(s && s.nome && n != null && String(s.id) === n); } catch (e) { return false; }
+  }
+  function escH(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  /* mesma fonte do menu: ITEMS + MAIS (nada de lista paralela) */
+  function maisLista() {
+    var l = ITEMS.map(function (it) { return { t: it.l, h: it.t === 'pokegram' ? '#pokegram' : it.h, s: it.i.replace(/^<span class="nav-ico">|<\/span>$/g, '') }; })
+      .concat(MAIS.map(function (m) { return { t: m[1], h: m[2], s: MAIS_SVG[m[0]] || '' }; }));
+    return ehNovato() ? l.filter(function (x) { return x.h === '/fichas' || x.h === '/sistemas'; }) : l;
+  }
+  function abrirMais() {
+    var dlg = g('kp-mais');
+    if (!dlg) {
+      dlg = document.createElement('dialog'); dlg.id = 'kp-mais'; document.body.appendChild(dlg);
+      dlg.addEventListener('click', function (e) {
+        if (e.target === dlg || (e.target.closest && e.target.closest('header button'))) return dlg.close();
+        var a = e.target.closest && e.target.closest('a'); if (!a) return;
+        var h = a.getAttribute('href');
+        if (h === '#pokegram') { e.preventDefault(); if (typeof window.abrirPokegram === 'function') window.abrirPokegram(); else window.open('https://pokegramrpg.vercel.app/', '_blank', 'noopener'); }
+        else if (h === '/fichas' && typeof window.abrirFichas === 'function') window.abrirFichas(e);
+        dlg.close();
+      });
+    }
+    dlg.innerHTML = '<header>Mais<button type="button" aria-label="Fechar">✕</button></header><nav>' +
+      maisLista().map(function (x) { return '<a href="' + escH(x.h) + '">' + x.s + '<span>' + escH(x.t) + '</span></a>'; }).join('') + '</nav>';
+    if (dlg.showModal) dlg.showModal();
+    try { if (typeof window.closeSidenav === 'function') window.closeSidenav(); } catch (e) {}
+  }
+  document.addEventListener('click', function (e) {   /* delegado: vale para o menu completo e para páginas antigas (#nav-links) */
+    if (e.target.closest && e.target.closest('#kp-nav-mais')) abrirMais();
+  });
 
   function at(list) {
     return list.some(function (p) { return p === '/' ? path === '/' : (path === p || path.indexOf(p + '/') === 0); });
@@ -60,7 +111,7 @@
   function lab(l) { return '<span class="nav-label">' + l + '</span>'; }
 
   function linksHtml() {
-    var h = ITEMS.map(function (it) {
+    var h = (EXTRAS ? '<a class="nav-link" id="kp-nav-home" href="/home">' + HOME_ICO + lab('Home') + '</a>\n' : '') + ITEMS.map(function (it) {
       var act = IDX ? it.k === 'roller' : at(it.m);
       var cls = 'nav-link' + (act ? ' active' : '');
       var inner = it.i + lab(it.l);
@@ -72,7 +123,9 @@
       return '<a class="' + cls + '" href="' + it.h + '"' + (it.k === 'fichas' ? ' data-r' : '') + '>' + inner + '</a>';
     }).join('\n');
     if (ADMURL) h += '\n<a class="nav-link kp-adm-link" id="kp-adm-link" href="' + ADMURL + '" style="display:none">' + ICO_EDIT + lab('<span id="kp-adm-lab">Editar</span>') + '</a>';
-    var maisAtivo = !IDX && MAIS.some(function (m) { return at([m[2]]); });
+    var maisAtivo = !IDX && MAIS.some(function (m) { return at([m[2].split('?')[0]]); });
+    if (EXTRAS) return h + '\n<button type="button" class="nav-link' + (maisAtivo ? ' active' : '') + '" id="kp-nav-mais">' + MAIS_BTN_ICO + lab('Mais') + '</button>';
+    /* iframe, /adm e /api: segue o dropdown "Mais" de antes */
     h += '\n<div class="nav-drop-wrap" id="nav-drop-wrap"><button class="nav-drop-btn' + (maisAtivo ? ' active' : '') + '" id="nav-drop-btn" onclick="toggleNavDrop(event)">' +
       MAIS_ICO + lab('Mais') + '<span class="nav-drop-arrow">▾</span></button><div class="nav-drop-menu" id="nav-drop-menu">' +
       MAIS.map(function (m) {
@@ -87,7 +140,7 @@
   st.id = 'kp-nav-css';
   /* faixa do título (.pmh): mesma altura da divisória sob o hambúrguer (58px) no desktop */
   var BAND = "/* faixa do título (.pmh): no desktop tem a mesma altura (58px) da divisória sob o hambúrguer do menu */@media(min-width:769px){ .pmh,.pmh.sm{height:58px!important;padding:0 12px!important;display:flex!important;align-items:center!important;transition:none!important} .pmh .pmw{width:100%}.pmh .pmht{flex-wrap:nowrap!important} .pmh .pmb b,.pmh.sm .pmb b{font-size:24px!important;line-height:1!important} .pmh .pmb span{line-height:1.1} .pmh .pmq,.pmh.sm .pmq{padding:9px 18px!important} .pmh .pmcart,.pmh.sm .pmcart{height:38px!important} .pmh .pmlg,.pmh.sm .pmlg{width:40px!important;height:40px!important}}";
-  st.textContent = 'a.nav-drop-item,a.nav-drop-item:hover{text-decoration:none}' + BAND + 'html.kp-novato .nav-link:not([href="/fichas"]),html.kp-novato .nav-drop-item:not([href="/sistemas"]){display:none!important}';
+  st.textContent = 'a.nav-drop-item,a.nav-drop-item:hover{text-decoration:none}' + BAND + 'html.kp-novato .nav-link:not([href="/fichas"]),html.kp-novato .nav-drop-item:not([href="/sistemas"]){display:none!important}' + MAISCSS;
 
   if (legacyBox) {
     /* página antiga: só a lista de links (o resto do menu é da própria página) */
@@ -122,13 +175,14 @@
       nav.parentNode.insertBefore(ov, nav.nextSibling);
     }
     document.head.appendChild(st);
-    /* clique no badge do player (ADM/MOD) abre o /adm; o switch e o ✕ têm o próprio clique */
-    var bdg = g('nav-player-badge');
-    if (bdg) bdg.addEventListener('click', function (e) {
-      if (e.target.closest('.kp-sw, .player-logout-btn')) return;
-      if (window.KPAdm && KPAdm.isStaff()) location.href = '/adm';
-    });
   }
+
+  /* clique no badge do player (ADM/MOD) abre o /adm; o switch e o ✕ têm o próprio clique */
+  var bdg = g('nav-player-badge');
+  if (bdg) bdg.addEventListener('click', function (e) {
+    if (e.target.closest('.kp-sw, .player-logout-btn')) return;
+    if (window.KPAdm && KPAdm.isStaff()) location.href = '/adm';
+  });
 
   /* ── barra de abas do Datadex (as páginas dex trocam entre si por aqui) ── */
   if (SUB === 'datadex' && !legacyBox && !g('kp-sub')) {
