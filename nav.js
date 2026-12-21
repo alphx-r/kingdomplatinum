@@ -96,7 +96,7 @@
         dlg.close();
       });
     }
-    dlg.innerHTML = '<header>Mais<button type="button" aria-label="Fechar">✕</button></header><nav>' +
+    dlg.innerHTML = '<header>Menu<button type="button" aria-label="Fechar">✕</button></header><nav>' +
       maisLista().map(function (x) { return '<a href="' + escH(x.h) + '">' + x.s + '<span>' + escH(x.t) + '</span></a>'; }).join('') + '</nav>';
     if (dlg.showModal) dlg.showModal();
     try { if (typeof window.closeSidenav === 'function') window.closeSidenav(); } catch (e) {}
@@ -159,7 +159,6 @@
       '<div class="nav-top">' +
         '<button class="nav-hamburger" id="nav-hamburger" onclick="toggleSidenav()" aria-label="Menu">' + ICO_MENU + '</button>' +
         (DEX ? '<button type="button" class="nav-dex" id="nav-dex" onclick="dxAbrir()" aria-label="Ver todos os Pokémon"></button>' : '') +
-        '<div class="nav-logo"><img src="' + LOGO + '" style="height:26px;object-fit:contain;" alt="Kingdom Platinum"></div>' +
       '</div>' +
       '<div class="nav-links" id="nav-links">' + linksHtml() + '</div>' +
       '<div class="nav-bottom">' +
