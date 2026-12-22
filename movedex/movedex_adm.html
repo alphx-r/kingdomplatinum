@@ -1052,6 +1052,7 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
   </div>
 </div>
 
+<script src="/adm-timer.js"></script>
 <script>
 /* ══════════════════════════════════════════
    DADOS — os moves vivem no movedex/moves.json do repo kpfichas_db (GitHub), NÃO no Supabase.
@@ -1075,17 +1076,19 @@ function mvStable(v) {
 }
 function mvStrip(o) { return Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => !k.startsWith('_') && v !== undefined)); }
 
-async function mvFetchRemote() {
+async function mvFetchRemote({ paraAbrir = false } = {}) {
   const comTimeout = (url, opts, ms) => {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
     return fetch(url, { ...opts, signal: ctl.signal }).finally(() => clearTimeout(t));
   };
   const lista = j => { if (j && !Array.isArray(j) && Array.isArray(j.moves)) j = j.moves; return Array.isArray(j) ? j.filter(r => r && r.name) : null; };
-  // API primeiro: o raw.githubusercontent passa por CDN e pode devolver uma versão velha logo após um commit.
+  // 1º o servidor (sem cache e sem o limite de 60 consultas/h), 2º a API do GitHub. O raw.githubusercontent pode devolver a versão
+  // de até 5 min atrás: numa mesclagem isso apagaria o que acabou de ser commitado, então ele só serve para abrir a página (paraAbrir).
   const tentativas = [
+    () => comTimeout('/api/commit-moves', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: '{"acao":"ler"}' }, 30000),
     () => comTimeout(`https://api.github.com/repos/${MV_REPO}/contents/${MV_PATH}?ref=main&_=${Date.now()}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github.raw+json' } }, 30000),
-    () => comTimeout(`https://raw.githubusercontent.com/${MV_REPO}/main/${MV_PATH}?v=${Date.now()}`, { cache: 'no-store' }, 30000),
   ];
+  if (paraAbrir) tentativas.push(() => comTimeout(`https://raw.githubusercontent.com/${MV_REPO}/main/${MV_PATH}?v=${Date.now()}`, { cache: 'no-store' }, 30000));
   let erro = '';
   for (const t of tentativas) {
     try {
@@ -1103,7 +1106,7 @@ async function mvEnsureLoaded() {
   if (MVJ.loaded) return;
   if (!_mvjLoadP) {
     _mvjLoadP = (async () => {
-      const rows = await mvFetchRemote();
+      const rows = await mvFetchRemote({ paraAbrir: true });
       S.mv.dbMap = {};
       rows.forEach(r => { S.mv.dbMap[r.name] = r; });
       mvSetBase(JSON.parse(JSON.stringify(rows)));   // BASE da mesclagem: exatamente o que está no GitHub agora
@@ -1837,6 +1840,7 @@ async function importMovesFromPokeapi() {
 // (o token do GitHub fica só na Vercel). Antes de enviar, baixa o moves.json atual e mescla com o que
 // outros admins já commitaram. Este é o ÚNICO ponto que grava — nada mais é salvo em lugar nenhum.
 async function backupMovesNow() {
+  if (window.KPTimer && !KPTimer.confirmar('moves')) return;
   const btn = document.getElementById('mv-backup-btn');
   const origLabel = btn?.innerHTML;
   if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Commitando…'; }
@@ -1863,6 +1867,7 @@ async function backupMovesNow() {
     try { result = await r.json(); } catch (e) {}
     if (!r.ok) { kpCommitAuthFail(r); if (puxou) mvRebuildList(); throw new Error(result.error || `Erro ${r.status} ao commitar`); }
     kpCtSave(result);   // guarda o crachá (não pede a senha de novo por 30 dias)
+    if (window.KPTimer) KPTimer.marcar('moves');
     // 4) CONFERE no GitHub: relê o moves.json e confirma que todos os moves enviados estão lá
     let faltam = null, marcFalta = 0;
     try {
@@ -1914,11 +1919,14 @@ function tmItemParaMove(row) {
   };
 }
 async function tmFetchItemsRemoto() {
-  const urls = [`https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/itemdex/items.json?v=${Date.now()}`,
-                'https://api.github.com/repos/alphx-r/kpfichas_db/contents/itemdex/items.json?ref=main'];
-  for (const [i, u] of urls.entries()) {
+  // a lista inteira é regravada em seguida: nunca ler do raw.githubusercontent, que pode estar até 5 min atrasado
+  const fontes = [
+    [TM_ITEMS_ROUTE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"acao":"ler"}' }],
+    [`https://api.github.com/repos/alphx-r/kpfichas_db/contents/itemdex/items.json?ref=main&_=${Date.now()}`, { headers: { Accept: 'application/vnd.github.raw+json' } }],
+  ];
+  for (const [u, opts] of fontes) {
     try {
-      const r = await fetch(u, { cache: 'no-store', headers: i ? { Accept: 'application/vnd.github.raw+json' } : {} });
+      const r = await fetch(u, { cache: 'no-store', ...opts });
       if (!r.ok) continue;
       const j = await r.json();
       if (Array.isArray(j) && j.length) return j;
@@ -2036,6 +2044,7 @@ async function saveNewMove(approve = true) {
 ══════════════════════════════════════════ */
 cbBuildStaticLists();
 loadMoves();
+if (window.KPTimer) KPTimer.ligar('moves', 'mv-backup-btn');
 </script>
 <script>
 /* ═══ Edições: barra lateral + pílula de pendências ═══
