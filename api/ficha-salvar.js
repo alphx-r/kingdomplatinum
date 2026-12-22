@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { REPO, BRANCH, readFile, listDir, commit } = require('./_gh');
 const { aplicar } = require('./_itens');
 const { carregaEvo, diffFicha, entradas, eventosItens, mudancaHist } = require('./_historico');
-const T = require('./_torneios');   // torneios (arquivo com "_" não conta como função na Vercel)
+const T = require('./_eventos');   // eventos (arquivo com "_" não conta como função na Vercel)
 const ST = require('./_staff');     // lista de acesso (chefe/ADM/MOD) — config.kp_staff
 const NP = require('./_npcs');       // NPCs do npcdex em JSON (data/npcs/...)
 const AM = require('./_ambrosia');   // Ambrosia Academy: aulas, avisos, matrículas e inscrições em JSON (data/ambrosia/...)
@@ -21,14 +21,14 @@ const LC = require('./_locais');     // Cadastro único de locais (data/locais.j
 // Uma função só (plano Hobby da Vercel: máx. 12 funções):
 //   GET  /api/ficha-salvar?lista=1      -> data/index.json
 //   GET  /api/ficha-salvar?slug=zach    -> data/fichas/zach.json
-//   GET  /api/ficha-salvar?torneios=1   -> data/torneios/index.json
-//   GET  /api/ficha-salvar?torneio=id   -> data/torneios/<id>.json
+//   GET  /api/ficha-salvar?eventos=1   -> data/eventos/index.json
+//   GET  /api/ficha-salvar?evento=id   -> data/eventos/<id>.json
 //   POST /api/ficha-salvar              -> salvar / excluir
 //   POST {action:'consumir',  token, slug, itens:[{nome,qtd}], op}          -> desconta itens do inventário (index: captura)
 //   POST {action:'adicionar', token, slug, itens:[{nome,qtd}], custo?, op}  -> soma itens (e debita `custo` do dinheiro) (loja)
 //   POST {action:'capturar', token, slug, pokemon:{nome,nivel,gender,nature,habilidade,shiny,moves}, op, por} -> põe o Pokémon capturado no 1º slot vazio do time (ou da box)
 //   POST {action:'desfazer_captura', token, slug, op:'rol:<id>:<pos>', por} -> remove da ficha o Pokémon capturado por aquela `op` (desfaz o toque na pokébola do index). Não mexe na Bag.
-//   POST {action:'torneio_*', ...}      -> torneios (ver api/_torneios.js)
+//   POST {action:'evento_*', ...}      -> eventos (ver api/_eventos.js)
 //   POST {action:'imagem_evento', adm_nome, adm_senha, slug, base64, por} -> grava img/eventos/<slug>-<hash>.jpg e devolve { url }
 
 const SB_URL = process.env.SUPABASE_URL || 'https://whomhpxzkhsdhsxlccvl.supabase.co';
@@ -378,7 +378,7 @@ async function donoOk(token, slug) {
 // BANCOS (Chrysos / Nendo): o token confere que o player é dono da ficha; o banco usa o slug como id da conta.
 // d.dinheiro da ficha passa a ser o TOTAL dos dois bancos: depois de cada operação o servidor regrava esse total.
 // MARCADOR (data/bank/_espelho/<slug>.json): o último total que o banco gravou na ficha = quanto da ficha o banco já absorveu.
-// Se a ficha mostra outro valor, alguém mexeu nela por fora (ADM, loja, torneio...) e a diferença entra no banco (reconciliarFicha),
+// Se a ficha mostra outro valor, alguém mexeu nela por fora (ADM, loja, evento...) e a diferença entra no banco (reconciliarFicha),
 // em vez de o banco desfazer a alteração. O marcador é gravado no MESMO commit que o dinheiro da ficha.
 const nDin = v => parseInt(String(v ?? '').replace(/\D/g, ''), 10) || 0;
 const fmtDin = n => String(Math.max(0, Math.trunc(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -487,8 +487,8 @@ module.exports = async (req, res) => {
       if (q.npcs) return await NP.lista(res);
       if (q.npc) return await NP.obter(q.npc, res);
       if (q.npchist) return await NP.historico(q.npchist, res);
-      if (q.torneios) { res.setHeader('Cache-Control', 'no-store'); return await T.lista(res); }
-      if (q.torneio) { res.setHeader('Cache-Control', 'no-store'); return await T.obter(q.torneio, res); }
+      if (q.eventos) { res.setHeader('Cache-Control', 'no-store'); return await T.lista(res); }
+      if (q.evento) { res.setHeader('Cache-Control', 'no-store'); return await T.obter(q.evento, res); }
       if (q.lista) {
         const t = await readFile('data/index.json');
         res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15');
@@ -517,7 +517,7 @@ module.exports = async (req, res) => {
     if (/^locais_/.test(action)) return await LC.acao(action, b, res);   // ADM/MOD com nome+senha do player
     if (/^mapa_/.test(action)) return await MP.acao(action, b, res, { donoOk, sbRpc });   // ADM com nome+senha; player com o token da ficha
     if (/^npc_/.test(action)) return await NP.acao(action, b, res);   // ADM edita NPC com nome+senha do player
-    if (/^torneio_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
+    if (/^evento_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
     if (/^banco_admin_/.test(action)) return await BK.admin(action, b, res, async es => {   // painel banco.html (chave BANCO_ADM_KEY); es = fichas cujo dinheiro mudou
       for (const e of es || []) { try { await espelharDinheiro(e.id, e.total, { por: 'Banco Central', motivo: 'Prêmio revertido pela administração' }); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); } }
     });   // painel banco.html (chave BANCO_ADM_KEY)

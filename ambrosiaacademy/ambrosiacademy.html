@@ -802,9 +802,9 @@ dialog#gal-zoom .gz-cap h3:empty,dialog#gal-zoom .gz-cap p:empty{display:none}
 <!-- KP-ADMIN:BEGIN site=ambrosiacademy (gerado por build_nav.py — não edite à mão) --><script data-site="ambrosiacademy">
 /* admin-player.js — acesso por PLAYER (Chefe / ADM / MOD por site) + switch ao lado do nome do player.
    Uso (em TODO html, no <head>):  <script src="/admin-player.js"><\/script>
-   Opcional: data-site="torneios" para forçar o nome do site (senão sai do caminho da URL).
+   Opcional: data-site="eventos" para forçar o nome do site (senão sai do caminho da URL).
    A lista vem de config.kp_staff (projeto do index):
-     { "chefe":"ricky", "admins":["jef","lucas"], "mods":{ "torneios":[], "stores":[] } }
+     { "chefe":"ricky", "admins":["jef","lucas"], "mods":{ "eventos":[], "stores":[] } }
    IMPORTANTE: isto só controla a INTERFACE. Quem protege os dados é o servidor (token do player). */
 (function () {
   if (window.KPAdm) return;
@@ -827,7 +827,7 @@ dialog#gal-zoom .gz-cap h3:empty,dialog#gal-zoom .gz-cap p:empty{display:none}
   function lista(a) { return Array.isArray(a) ? a.map(function (x) { return nrm(x && typeof x === 'object' ? x.nome : x); }).filter(Boolean) : []; }
   function norm(v) {
     if (!v || typeof v !== 'object') return null;
-    var mods = {}; Object.keys(v.mods || {}).forEach(function (k) { mods[String(k).toLowerCase()] = lista(v.mods[k]); });
+    var mods = {}; Object.keys(v.mods || {}).forEach(function (k) { mods[String(k).toLowerCase()] = lista(v.mods[k]); }); if (mods.torneios) { if (!mods.eventos) mods.eventos = mods.torneios; delete mods.torneios; }
     return { chefe: nrm(v.chefe) || PADRAO.chefe, admins: lista(v.admins), mods: mods };
   }
   var staff = norm(js(KC)) || PADRAO;
@@ -878,7 +878,7 @@ dialog#gal-zoom .gz-cap h3:empty,dialog#gal-zoom .gz-cap p:empty{display:none}
   }
   function toggle() {
     if (!papel()) return;
-    /* torneios/stores já têm togPreview(): ela grava kp_preview e repinta a página */
+    /* eventos/stores já têm togPreview(): ela grava kp_preview e repinta a página */
     if (typeof window.togPreview === 'function') { window.togPreview(); setTimeout(function () { try { var sv = sessionStorage.getItem(KP); if (sv != null) localStorage.setItem(KP, sv); } catch (e) {} pintar(); emit(); }, 260); return; }
     wr(KP, modoOn() ? '1' : '');
     pintar(); emit();
@@ -910,7 +910,7 @@ dialog#gal-zoom .gz-cap h3:empty,dialog#gal-zoom .gz-cap p:empty{display:none}
   }
 
   /* ── editor da lista de acesso (Chefe e ADMs) — com host (elemento) desenha dentro da página; sem host abre um diálogo ── */
-  var SITES = ['ambrosiacademy', 'index', 'torneios', 'stores', 'mapa', 'npcdex', 'fichas', 'missoes', 'weathercast', 'datadex'];
+  var SITES = ['ambrosiacademy', 'index', 'eventos', 'stores', 'mapa', 'npcdex', 'fichas', 'missoes', 'weathercast', 'datadex'];
   var INP_I = 'width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1.5px solid var(--border,#dde3ee);background:var(--surface,#fff);color:var(--text,#1a1f2e);font:inherit;margin:6px 0';
   var BTN_I = 'padding:9px 16px;border-radius:8px;border:1.5px solid var(--border,#dde3ee);background:var(--surface,#fff);color:var(--text,#1a1f2e);font:inherit;font-weight:700;cursor:pointer';
   function editor(host) {
@@ -2468,7 +2468,8 @@ window.AMB_DOC=(function(){
     if(v==='eventos')eventos();
     Array.prototype.forEach.call(document.querySelectorAll('.pt-nb[data-v]'),function(b){if(b.getAttribute('data-v')===v)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   }
-  /* ---------- Eventos: amigo secreto. O sorteio é feito e guardado no servidor (torneios.html); aqui só se pede o par do personagem ---------- */
+  /* ---------- Eventos: amigo secreto + eventos vinculados à Ambrosia (estes só aparecem para quem está inscrito).
+     Tudo é criado em eventos.html; o sorteio do amigo secreto fica no servidor e aqui só se pede o par do personagem ---------- */
   var evPed=0;
   function ilustraEv(){
     var d=h('div',{c:'pt-ill'});
@@ -2476,23 +2477,26 @@ window.AMB_DOC=(function(){
     return d;
   }
   function eventos(){
-    var box=$('pt-l-eventos'),n=++evPed;
+    var box=$('pt-l-eventos'),n=++evPed,slug=cur&&cur.slug;
     box.classList.add('pt-grid');box.textContent='';
     if(!cur)return;
     vazio(box,'Carregando eventos…');
-    fetch('/api/ficha-salvar?torneios=1&_='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+    fetch('/api/ficha-salvar?eventos=1&_='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
       .then(function(l){
-        l=(Array.isArray(l)?l:[]).filter(function(t){return t&&t.formato==='amigo'&&t.status!=='rascunho';});
+        l=(Array.isArray(l)?l:[]).filter(function(t){return t&&(t.formato==='amigo'||t.ambrosia)&&t.status!=='rascunho';});
         return Promise.all(l.map(function(t){
-          return fetch('/api/ficha-salvar?torneio='+encodeURIComponent(t.id)+'&_='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});
+          return fetch('/api/ficha-salvar?evento='+encodeURIComponent(t.id)+'&_='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});
         }));
       })
       .then(function(ts){
         if(n!==evPed)return;
-        ts=ts.filter(function(t){return t&&t.formato==='amigo'&&t.status!=='rascunho';});
+        ts=ts.filter(function(t){
+          if(!t||t.status==='rascunho')return false;
+          return t.formato==='amigo'||(t.ambrosia&&(t.part||[]).some(function(p){return p.id===slug;}));
+        });
         box.textContent='';
         if(!ts.length){vazio(box,'Nenhum evento por enquanto.');return;}
-        ts.forEach(function(t){box.appendChild(cartaoEv(t));});
+        ts.forEach(function(t){box.appendChild(t.formato==='amigo'?cartaoEv(t):cartaoEvento(t));});
       })
       .catch(function(e){if(n!==evPed)return;box.textContent='';vazio(box,'Não foi possível carregar os eventos agora. Tente de novo em instantes.');});
   }
@@ -2522,7 +2526,7 @@ window.AMB_DOC=(function(){
     if(!eu){msg('Este personagem não está inscrito neste amigo secreto.');return;}
     if(!t.amigoSorteio){msg('O sorteio ainda não foi feito. Volte aqui depois que a organização sortear.');return;}
     msg('Abrindo o seu amigo secreto…');
-    aluno('torneio_amigo_ver',{slug:slug,torneio:t.id}).then(function(j){
+    aluno('evento_amigo_ver',{slug:slug,evento:t.id}).then(function(j){
       var p=j&&j.amigo;if(!p)throw new Error('Resposta inválida do servidor.');
       var av=h('div',{c:'pt-av lg'});foto(av,p.foto,p.nome);
       corpo.textContent='';
@@ -2531,6 +2535,51 @@ window.AMB_DOC=(function(){
         h('b',{t:p.nome,style:"font:700 18px 'Cinzel',serif;color:var(--acc-t)"}),
         p.player?h('span',{c:'meta',t:'Player: '+p.player}):null]));
     }).catch(function(e){var er=h('p',{style:'color:var(--muted)'});falha(er,e);corpo.textContent='';corpo.appendChild(er);});
+  }
+  var EV_FMT={single:'Eliminatória simples',rr:'Todos contra todos',pontos:'Acúmulo de pontos',sorteio:'Sorteio de equipes',liga:'Liga + playoffs',gincana:'Gincana'};
+  function evData(d){var x=d?new Date(d):null;return x&&!isNaN(x)?x.toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'';}
+  function evEquipe(t){return (t.eq||[]).filter(function(e){return (e.membros||[]).indexOf(cur.slug)>=0;})[0]||null;}
+  function evSit(t){
+    var eq=evEquipe(t);
+    if(t.champ&&(t.champ===cur.slug||(eq&&t.champ===eq.id)))return 'Campeão';
+    if(t.status==='fim')return 'Finalizado';
+    return t.status==='andamento'?'Em andamento':'Inscrito';
+  }
+  function cartaoEvento(t){
+    var sit=evSit(t);
+    var dt=h('div',{c:'pt-ac-d'},[svg('gift'),h('span',{t:'Evento'}),badge(sit,sit==='Finalizado'?'':'ok')]);
+    var quando=h('div',{c:'pt-ac-d',t:evData(t.data)||EV_FMT[t.formato]||''});
+    var ver=h('button',{c:'pt-ver',type:'button',t:'Ver ›','aria-label':'Ver evento: '+t.nome});
+    var card=h('article',{c:'pt-ac on'+(t.status==='fim'?' passada':''),role:'button',tabindex:'0',style:'cursor:pointer'},[h('div',{c:'pt-ac-t'},[dt,h('h5',{t:t.nome}),quando]),ilustraEvento(),ver]);
+    var abrir=function(){detalheEvento(t);};
+    card.addEventListener('click',abrir);
+    card.addEventListener('keydown',function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();abrir();}});
+    return card;
+  }
+  function ilustraEvento(){
+    var d=h('div',{c:'pt-ill'});
+    d.innerHTML='<svg viewBox="0 0 96 80" aria-hidden="true"><path class="sg" d="M32 18H18c0 14 7 20 17 20M64 18h14c0 14-7 20-17 20"/><path class="g" d="M30 10h36v20a18 18 0 0 1-36 0z"/><rect class="gl" x="43" y="46" width="10" height="16"/><rect class="w" x="30" y="62" width="36" height="10" rx="3"/></svg>';
+    return d;
+  }
+  function detalheEvento(t){
+    var dlg=h('dialog',{c:'pt-dlg'}),eq=evEquipe(t);
+    var eu=(t.part||[]).filter(function(p){return p.id===cur.slug;})[0]||{};
+    var camp=(t.part||[]).concat(t.eq||[]).filter(function(p){return p.id===t.champ;})[0];
+    dlg.appendChild(h('div',{c:'pt-dlg-h'},[ilustraEvento(),h('h3',{t:t.nome})]));
+    var ul=h('ul',{});
+    [['Formato',(t.nEquipes&&t.formato!=='sorteio'?'Equipes + ':'')+(EV_FMT[t.formato]||'')],
+     ['Início',evData(t.data)],['Término',evData(t.fim)],['Situação',evSit(t)],
+     ['Sua equipe',eq&&eq.nome],['Seu Pokémon',eu.pk&&eu.pk.nome],['Campeão',camp&&camp.nome]].forEach(function(l){
+      if(l[1])ul.appendChild(h('li',{},[h('span',{t:l[0]+': '}),h('b',{t:l[1]})]));
+    });
+    dlg.appendChild(ul);
+    if(t.desc)dlg.appendChild(h('p',{t:t.desc}));
+    var fb=h('button',{c:'btn sm out',type:'button',t:'Fechar'});
+    fb.addEventListener('click',function(){dlg.close();});
+    dlg.appendChild(h('div',{c:'pt-dlg-a'},[h('button',{c:'btn sm out',type:'button',t:'Abrir evento',onclick:function(){location.href='/eventos#'+encodeURIComponent(t.id);}}),fb]));
+    dlg.addEventListener('click',function(ev){if(ev.target===dlg)dlg.close();});
+    dlg.addEventListener('close',function(){dlg.remove();},{once:true});
+    $('portal').appendChild(dlg);dlg.showModal();
   }
   function iniciar(){
     if(ligado)return;ligado=true;

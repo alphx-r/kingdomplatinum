@@ -1,6 +1,6 @@
 // api/_staff.js — lista de acesso (config.kp_staff no projeto do index) e checagem por PLAYER.
 // Arquivo com "_" não conta como função na Vercel (limite de 12 no plano Hobby).
-// Formato:  { chefe:'ricky', admins:['jef','lucas'], mods:{ torneios:[], stores:[] } }   (nomes sem acento/espaço, minúsculos)
+// Formato:  { chefe:'ricky', admins:['jef','lucas'], mods:{ eventos:[], stores:[] } }   (nomes sem acento/espaço, minúsculos)
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').toLowerCase();
 const H = k => String(k).startsWith('sb_')
   ? { apikey: k, 'Content-Type': 'application/json' }   // chaves novas (sb_publishable_/sb_secret_) só vão no header apikey
@@ -12,6 +12,7 @@ function normaliza(v) {
   if (!v || typeof v !== 'object') return null;
   const mods = {};
   for (const [k, a] of Object.entries(v.mods || {})) mods[String(k).toLowerCase()] = lista(a);
+  if (mods.torneios) { if (!mods.eventos) mods.eventos = mods.torneios; delete mods.torneios; }   // nome antigo do site
   return { chefe: nrm(v.chefe) || PADRAO.chefe, admins: lista(v.admins), mods };
 }
 
@@ -43,6 +44,19 @@ async function verificarPlayer(nome, senha) {
   return j && j.id != null ? { id: String(j.id), nome: j.nome || nome } : null;
 }
 
+// config.evento_organizadores = [{id,nome}] dos MODs de eventos (é o que o api/_eventos.js confere)
+async function gravaOrganizadores(SK, nomes) {
+  const base = process.env.INDEX_SUPA_URL + '/rest/v1/';
+  const rp = await fetch(base + 'players?select=id,nome', { headers: H(SK) });
+  if (!rp.ok) return false;
+  const valor = (await rp.json()).filter(p => nomes.includes(nrm(p.nome))).map(p => ({ id: p.id, nome: p.nome }));
+  const r = await fetch(base + 'config?on_conflict=chave', {
+    method: 'POST', headers: { ...H(SK), Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ chave: 'evento_organizadores', valor }),
+  });
+  return r.ok;
+}
+
 // POST /api/ficha-salvar { action:'staff_salvar', nome, senha, staff:{ admins:[], mods:{site:[]} } }
 // Chefe e ADM editam a lista; ninguém troca o chefe por aqui (isso é feito direto no banco).
 async function salvar(b, res) {
@@ -62,6 +76,7 @@ async function salvar(b, res) {
     body: JSON.stringify({ chave: 'kp_staff', valor: novo })
   });
   if (!r.ok) return res.status(500).json({ error: 'Falha ao salvar a lista.' });
+  if (!(await gravaOrganizadores(SK, novo.mods.eventos || []))) return res.status(500).json({ error: 'Lista salva, mas os moderadores de eventos não foram atualizados. Salve de novo.' });
   return res.status(200).json({ ok: true, staff: novo });
 }
 

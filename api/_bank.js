@@ -289,7 +289,7 @@ async function totalBancos(id) {
 }
 
 // ---- sincronia com a ficha ----
-// O dinheiro da ficha é espelho do banco. Quando ALGUÉM mexe no dinheiro da ficha (ADM, loja, torneio...), a diferença entra no banco
+// O dinheiro da ficha é espelho do banco. Quando ALGUÉM mexe no dinheiro da ficha (ADM, loja, evento...), a diferença entra no banco
 // em vez de ser desfeita na próxima abertura. `contasDe` = contas abertas do personagem (a principal primeiro).
 async function contasDe(id) {
   const cs = (await Promise.all(Object.keys(BANCOS).map(async b => { const c = await lerConta(b, id); return c && { b, c }; }))).filter(Boolean);
