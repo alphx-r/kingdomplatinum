@@ -5,7 +5,7 @@ const { readFile, commit } = require('./_gh');
 const { randomInt } = require('crypto');
 
 const INDICE = 'data/khionepost/index.json';
-const PRAZO = Date.parse('2026-12-24T23:59:59-03:00');
+const PRAZO = Date.parse('2026-12-24T18:00:00-03:00');
 const codigo = id => 'KP-' + String(id).padStart(4, '0');
 
 // Só devolve campos conhecidos: a carta é escrita por qualquer visitante e vira HTML no mural
@@ -41,13 +41,15 @@ const mural = async res => {
   return res.json(cartas);
 };
 
-// GET ?khione=<número>  -> só a data de postagem
+// GET ?khione=<número>  -> data de postagem e remetente
 exports.obter = async (id, res) => {
   if (id === 'mural') return mural(res);
   res.setHeader('Cache-Control', 'no-store');
   const lista = JSON.parse(await readFile(INDICE) || '[]');
   const c = lista.find(x => x.id === Number(id));
-  return c ? res.json({ criada: c.criada }) : res.status(404).json({ error: 'Código não encontrado.' });
+  if (!c) return res.status(404).json({ error: 'Código não encontrado.' });
+  const arq = JSON.parse(await readFile(`data/khionepost/cartas/${c.id}.json`) || '{}');
+  return res.json({ criada: c.criada, remetente: txt(arq.carta && arq.carta.from, 80) });
 };
 
 // POST { action:'khione_postar', carta }
