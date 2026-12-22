@@ -447,6 +447,18 @@ html{
 .mega-badge svg{width:13px;height:13px;fill:#fff}
 .evo-node{position:relative}
 
+/* Transformações (mesmo visual da cadeia evolutiva, com seta de ida e volta) */
+.transf-chain .evo-node{cursor:zoom-in;padding:8px 10px}
+.transf-chain .evo-node img.transf-sprite{width:84px;height:84px}
+.transf-art{position:relative;display:inline-flex}
+.transf-art .shiny-thumb{position:absolute;bottom:-4px;right:-8px;width:26px;height:26px;z-index:2}
+.transf-chain .evo-method{order:0;max-width:150px}
+.transf-types{display:flex;gap:3px;justify-content:center}
+.transf-stats{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;max-width:220px;margin-top:2px}
+.transf-stat{font-family:var(--font-title);font-size:9px;font-weight:700;color:var(--muted);background:var(--surface2);border:1px solid var(--border);border-radius:5px;padding:2px 6px;white-space:nowrap}
+.transf-stat b.up{color:#2a7a2a}.transf-stat b.down{color:#c03030}
+@media(max-width:520px){.transf-chain .evo-node img.transf-sprite{width:68px;height:68px}.transf-chain .evo-method{max-width:84px}.transf-chain .evo-tree{gap:0}.transf-chain .evo-node{padding:8px 4px}.transf-chain{padding:14px 6px}.transf-stats{max-width:120px}}
+
 /* Alpha Forces label */
 .alpha-forces-lbl{font-family:var(--font-title);font-size:9px;color:#00d4c8;letter-spacing:.6px;margin-right:8px;text-transform:uppercase;font-weight:700;text-shadow:0 0 8px rgba(0,212,200,.4)}
 
@@ -1130,6 +1142,61 @@ function _evoFindRpgById(rawId){
     evPk=_rpgPokemon.find(x=>/^\d+$/.test(String(x.id))&&parseInt(x.id,10)===numVal);
   }
   return evPk||null;
+}
+// ── Transformações (campo `transformacoes` do pokemon.json: na forma base ou dentro de formas_alt[i]) ──
+// Mesmo Pokémon alternando de forma (ex.: Cherrim no sol, Aegislash ao atacar). Diferente de formas_alt, que
+// tem kit completo próprio: aqui só entram nome, sprite, condição de ida/volta e, se mudarem, tipos e base stats.
+// `base` é um item de rpgForms/officialForms. Devolve '' quando não há nada cadastrado (a seção fica escondida).
+const TRANSF_STATS=[['hp','HP','hp'],['atk','ATK','attack'],['def','DEF','defense'],['spa','SP.ATK','special-attack'],['spd','SP.DEF','special-defense'],['spe','SPD','speed']];
+function transfEsc(t){return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function buildTransfHtml(lista,base,keyBase){
+  const itens=(Array.isArray(lista)?lista:[]).filter(t=>t&&t.nome);
+  if(!itens.length) return '';
+  function node(sprite,shiny,nome,extra,i){
+    const key=`transf-${kpSlugify(keyBase)}-${i}`;
+    window._formSpriteReg=window._formSpriteReg||{};
+    window._formSpriteReg[key]={normal:sprite||'',shiny:shiny||'',on:false};
+    const lbl=transfEsc(nome);
+    return `<div class="evo-node">
+      <div class="transf-art">
+        ${sprite?`<img class="transf-sprite" id="fspr-${key}" src="${transfEsc(sprite)}" alt="${lbl}" title="Ver imagem ampliada" onclick="openSpriteModal(this.src,this.alt,event)" onerror="this.style.opacity='.2'">`:`<div style="width:68px;height:68px;display:flex;align-items:center;justify-content:center;font-size:28px">❓</div>`}
+        ${sprite&&shiny?`<img class="shiny-thumb" id="fthumb-${key}" src="${transfEsc(shiny)}" alt="shiny" title="✦ Ver Shiny" onclick="event.stopPropagation();toggleFormShiny('${key}')" onerror="this.style.display='none'">`:''}
+      </div>
+      <span class="evo-node-name">${lbl}</span>
+      ${extra||''}
+    </div>`;
+  }
+  const ramos=itens.map((t,i)=>{
+    const tipos=[t.tipo1,t.tipo2].filter(Boolean);
+    const mudaTipo=tipos.length&&tipos.join()!==[base.tipo1,base.tipo2].filter(Boolean).join();
+    const stats=TRANSF_STATS.map(([k,lbl,kb])=>{
+      const novo=parseInt(t[k],10),antes=parseInt(base[kb],10);
+      if(!novo||novo===antes) return '';
+      return `<span class="transf-stat">${lbl} ${antes?`${antes} → `:''}<b class="${antes&&novo<antes?'down':'up'}">${novo}</b></span>`;
+    }).join('');
+    const extra=(mudaTipo?`<div class="transf-types">${tipos.map(x=>pill(x)).join('')}</div>`:'')+(stats?`<div class="transf-stats">${stats}</div>`:'');
+    const seta=`<div class="evo-arrow">
+      ${t.condicao?`<span class="evo-method" title="Como se transforma">${transfEsc(t.condicao)}</span>`:''}
+      <span class="evo-arrow-icon">⇄</span>
+      ${t.volta?`<span class="evo-method" title="Como volta à forma anterior">↩ ${transfEsc(t.volta)}</span>`:''}
+    </div>`;
+    return `<div class="evo-branch-row">${seta}${node(t.sprite,t.sprite_shiny,t.nome,extra,i+1)}</div>`;
+  }).join('');
+  return `<div class="evo-tree">${node(base.sprite,base.sprite_shiny,formDisplayName(base.nome),'',0)}<div class="evo-branch-col" style="align-items:flex-start">${ramos}</div></div>`;
+}
+// Seção inteira (cabeçalho + corpo). pfx = 'rpg' | 'official'.
+function transfSectionHtml(pfx,html,TT){
+  return `<div class="section" style="border-color:${TT.mid}40;${html?'':'display:none'}" id="${pfx}-transf-section">
+    <div class="sec-header" style="background:${TT.dark}" id="${pfx}-transf-header"><div class="sec-title">Transformações</div></div>
+    <div class="sec-body"><div class="evo-chain transf-chain" id="${pfx}-transf-wrap">${html}</div></div>
+  </div>`;
+}
+// Ao trocar de forma: cada forma mostra só as próprias transformações.
+function transfAtualizar(pfx,html,TT){
+  const sec=document.getElementById(`${pfx}-transf-section`),head=document.getElementById(`${pfx}-transf-header`),wrap=document.getElementById(`${pfx}-transf-wrap`);
+  if(sec){ sec.style.borderColor=TT.mid+'40'; sec.style.display=html?'':'none'; }
+  if(head) head.style.background=TT.dark;
+  if(wrap) wrap.innerHTML=html;
 }
 const _EVO_REGION_SLUG={'A':'alola','G':'galar','P':'paldea','H':'hisui','N':'nendo'};
 async function buildFormEvoChainHtml(evos,activeId,pref){
@@ -3075,7 +3142,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
     'special-attack':statFields['special-attack'], 'special-defense':statFields['special-defense'], speed:statFields.speed,
     moves:{level:levelMoves, tm:tmMoves, egg:eggMoves},
     bio:bioText, biomas:p.biomas||null, sazonal:p.sazonal||null, evolucoes:p.evolucoes||null,
-    locomocao:p.locomocao||null
+    locomocao:p.locomocao||null, transformacoes:p.transformacoes||null
   }];
   if(p.formas_alt&&p.formas_alt.length){
     for(const f of p.formas_alt){
@@ -3106,7 +3173,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
         moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
         height:f.height||null, weight:f.weight||null,
         genero:f.genero||null, classification:f.classification||null, egg_group:f.egg_group||null,
-        evolucoes:f.evolucoes||null, locomocao:f.locomocao||null
+        evolucoes:f.evolucoes||null, locomocao:f.locomocao||null, transformacoes:f.transformacoes||null
       });
     }
   }
@@ -3188,6 +3255,8 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
     <div class="sec-body"><div class="evo-chain" id="rpg-evo-chain-wrap">${evoChainHtml}</div></div>
   </div>
 
+  ${transfSectionHtml('rpg',buildTransfHtml(rpgForms[0].transformacoes,rpgForms[0],`${p.id}-0`),TT)}
+
   ${alfaFormsHtml}
 
   <div class="ficha-moves-wrap">
@@ -3255,6 +3324,8 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
       if(evoChainWrapEl) evoChainWrapEl.innerHTML=evoChainHtml;
       if(evoSectionEl) evoSectionEl.style.display=evoChainHtml?'':'none';
     }
+
+    transfAtualizar('rpg',buildTransfHtml(f.transformacoes,f,`${p.id}-${idx}`),fTT);
 
     const artEl=document.getElementById('rpg-main-art');
     setHeroSpritePair('rpg-main-art','rpg-main-art-shiny',f.sprite||'',f.sprite_shiny||'');
@@ -3721,7 +3792,7 @@ async function renderDetail(p,s,container,navToken){
     speed:p.stats.find(st=>st.stat.name==='speed')?.base_stat,
     moves:{level:levelMoves, tm:tmMoves, egg:eggMoves},
     bio:flavorText, biomas:dbBiomasOfficial||null, sazonal:dbSazonalOfficial||null, evolucoes:dbRec?.evolucoes||null,
-    classification:dbRec?.classification||null
+    classification:dbRec?.classification||null, transformacoes:dbRec?.transformacoes||null
   }];
   if(dbRec?.formas_alt&&dbRec.formas_alt.length){
     for(const f of dbRec.formas_alt){
@@ -3739,7 +3810,7 @@ async function renderDetail(p,s,container,navToken){
         hp:f.hp, attack:f.atk, defense:f.def,
         'special-attack':f.spa, 'special-defense':f.spd, speed:f.spe,
         moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
-        evolucoes:f.evolucoes||null, classification:f.classification||null
+        evolucoes:f.evolucoes||null, classification:f.classification||null, transformacoes:f.transformacoes||null
       });
     }
   }
@@ -3848,6 +3919,8 @@ async function renderDetail(p,s,container,navToken){
     <div class="sec-body"><div class="evo-chain" id="evo-chain-wrap">${initialEvoHtml}</div></div>
   </div>
 
+  ${transfSectionHtml('official',buildTransfHtml(officialForms[0].transformacoes,officialForms[0],`${id}-0`),TT)}
+
   ${alfaFormsHtml}
 
   <div class="ficha-moves-wrap">
@@ -3915,6 +3988,8 @@ async function renderDetail(p,s,container,navToken){
       if(evoChainWrapEl) evoChainWrapEl.innerHTML=evoHtml;
       if(evoSectionEl) evoSectionEl.style.display=evoHtml?'':'none';
     }
+
+    transfAtualizar('official',buildTransfHtml(f.transformacoes,f,`${id}-${idx}`),fTT);
 
     const artEl=document.getElementById('main-art');
     setHeroSpritePair('main-art','main-art-shiny',f.sprite||'',f.sprite_shiny||'');
