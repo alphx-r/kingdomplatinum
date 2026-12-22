@@ -443,6 +443,15 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
 .loc-dlg-item em{margin-left:auto;font-size:10.5px;font-style:normal;font-weight:700;color:var(--muted)}
 .loc-dlg-linha{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}
 .loc-dlg-rod{display:flex;gap:8px;justify-content:flex-end}
+.loc-importar{margin-left:auto;flex-shrink:0;background:#fff;border:1.5px solid var(--border2);color:var(--brand-mid);font-family:var(--font-body);font-size:11.5px;font-weight:700;letter-spacing:0;text-transform:none;padding:5px 11px;border-radius:8px;cursor:pointer}
+.loc-importar:hover{border-color:var(--brand-mid);background:var(--brand-light)}
+.kp-title:has(.loc-importar){flex-wrap:wrap}
+.loc-dlg-fonte{width:100%;border:0;background:none;text-align:left;font-family:var(--font-body);color:var(--text)}
+.loc-dlg-fonte:disabled{opacity:.5;cursor:default}
+.loc-dlg-num{min-width:46px;font-size:11px;font-weight:700;color:var(--muted)}
+.loc-dlg-fonte i{font-style:normal;font-size:10.5px;font-weight:700;color:var(--brand-mid);background:var(--brand-light);padding:1px 7px;border-radius:99px}
+.loc-dlg-item em{white-space:nowrap}
+.loc-dlg-saz{align-items:flex-start}.loc-dlg-saz small{color:var(--muted);font-size:11px;line-height:1.5}
 .bioma-regras{display:flex;flex-direction:column;gap:5px;margin-top:0}
 /* Cartão estreito (ex.: forma alternativa em 2 colunas): raridade desce pra uma 2ª linha */
 @container (max-width:470px){
@@ -1381,7 +1390,7 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
       <div class="epk-base-only epk-tab-normal" style="margin-bottom:4px">
         <div class="two-col falt-split">
           <div class="kp-panel">
-            <div class="kp-title"><span class="kp-title-ico">🗺️</span>Local(is), raridade e condição</div>
+            <div class="kp-title"><span class="kp-title-ico">🗺️</span>Local(is), raridade e condição<button type="button" class="loc-importar" onclick="locImportar('epk',this)" title="Copiar locais, condições e comportamento sazonal de outro Pokémon">📥 Importar de outra ficha</button></div>
             <div id="epk-biomas-tags" style="margin-bottom:8px"></div>
             <div class="kp-addbar">
               <select class="mv-meta-input" id="epk-bioma-select" style="width:100%"><option value="">— Carregando —</option></select>
@@ -1735,7 +1744,7 @@ Ember"></textarea><div class="moveset-bulk-actions"><button type="button" class=
       <div class="nrpg-base-only nrpg-tab-normal" style="margin-bottom:4px">
         <div class="two-col falt-split">
           <div class="kp-panel">
-            <div class="kp-title"><span class="kp-title-ico">🗺️</span>Local(is), raridade e condição</div>
+            <div class="kp-title"><span class="kp-title-ico">🗺️</span>Local(is), raridade e condição<button type="button" class="loc-importar" onclick="locImportar('nrpg',this)" title="Copiar locais, condições e comportamento sazonal de outro Pokémon">📥 Importar de outra ficha</button></div>
             <div id="nrpg-biomas-tags" style="margin-bottom:8px"></div>
             <div class="kp-addbar">
               <select class="mv-meta-input" id="nrpg-bioma-select" style="width:100%"><option value="">— Carregando —</option></select>
@@ -4412,6 +4421,136 @@ function locReplicar(prefix, el, nome) {
   if (S.locais.loaded) abrir(); else ensureLocaisLoaded().then(abrir);
 }
 
+// ── Importar locais + condições (e comportamento sazonal) de outra ficha ──
+// Lê as fichas da memória do ADM (S.pk.dbMap): basta a ficha de origem estar salva como Rascunho/Publicada, sem commit.
+// A ficha aberta entra com o que está na tela, para copiar entre a forma principal e as alternativas antes de salvar.
+function locSazCtx(prefix, el) {
+  const sel = prefix === 'falt'
+    ? v => el.closest('.falt-row').querySelector(`.falt-sazonal-${v}`)
+    : v => document.getElementById(`${prefix}-sazonal-${v}`);
+  return {
+    get: () => Object.fromEntries(ESTACOES.map(([v]) => [v, sel(v)?.value || 'normal'])),
+    set: s => ESTACOES.forEach(([v]) => { const e = sel(v); if (e) e.value = s[v] || 'normal'; })
+  };
+}
+const locSazonalDe = obj => obj.sazonal || sazonalDeLegado(obj.estacao, obj.estacao_boost);
+function locSazonalTxt(s) {
+  const partes = ESTACOES.filter(([v]) => s[v] && s[v] !== 'normal')
+    .map(([v, l]) => `${l}: ${(COMPORTAMENTO_SAZONAL_OPTS.find(o => o[0] === s[v]) || [, s[v]])[1]}`);
+  return partes.length ? partes.join(' · ') : 'Normal em todas as estações';
+}
+// Fichas que podem servir de origem: [{ id, nome, tag, ordem, locais, sazonal }]
+function locFontesImportar(prefix, el) {
+  const row = prefix === 'falt' ? el.closest('.falt-row') : null;
+  const form = row ? row.closest('.falt-list').id.split('-')[0] : prefix;   // 'epk' ou 'nrpg'
+  const idAberto = form === 'epk' ? document.getElementById('epk-id').value : null;
+  const chave = (id, nome) => `${String(id || '').trim()}|${kpSemAcento(nome || '')}`;
+  const familia = new Set([...evoReadList(`${form}-evo-list`), ...(row ? evoReadList(`falt-evo-${row.dataset.uid}`) : [])].map(e => chave(e.id, e.name)));
+  const out = [];
+  // esta ficha, como está na tela
+  if (row) {
+    out.push({ id: idAberto || '', nome: document.getElementById(form === 'epk' ? 'epk-nome' : 'nrpg-nome')?.value.trim() || 'Forma principal', tag: 'forma principal desta ficha', ordem: 0, locais: locClone(locCtx(form).get()), sazonal: lerSazonalGrid(form, false) });
+  }
+  document.querySelectorAll(`#${form}-formas-alt .falt-row`).forEach(r => {
+    if (r === row) return;
+    out.push({ id: idAberto || '', nome: r.querySelector('.falt-nome')?.value.trim() || 'Forma sem nome', tag: 'forma desta ficha', ordem: 0, locais: faltGetBiomas(r), sazonal: lerSazonalGrid(r, true) });
+  });
+  // demais fichas salvas (commitadas ou não)
+  Object.values(S.pk.dbMap || {}).forEach(p => {
+    if (!p || p.id == null || (idAberto && String(p.id) === String(idAberto))) return;
+    const pendente = pkjStable(pkjStrip(p)) !== PKJ.base[String(p.id)];
+    const add = (nome, obj) => {
+      const fam = familia.has(chave(p.id, nome));
+      out.push({
+        id: String(p.id), nome: nome || String(p.id), ordem: fam ? 1 : pendente ? 2 : 3,
+        tag: [fam ? 'linha evolutiva' : '', pendente ? 'sem commit' : ''].filter(Boolean).join(' · '),
+        locais: locaisDoRegistro(obj), sazonal: locSazonalDe(obj)
+      });
+    };
+    add(p.name, p);
+    (p.formas_alt || []).forEach(f => { if (f && typeof f === 'object') add(f.nome, f); });
+  });
+  return out.sort((a, b) => a.ordem - b.ordem || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }));
+}
+function locImportar(prefix, el) {
+  if (!PKJ.loaded) { toast('A lista de Pokémon ainda está carregando. Tente de novo em instantes.', 'err'); return; }
+  const fontes = locFontesImportar(prefix, el);
+  const ctx = locCtx(prefix, el), saz = locSazCtx(prefix, el);
+  const atuais = new Set(ctx.get().map(b => b.nome));
+  const sazAtual = saz.get(), sazTem = ESTACOES.some(([v]) => sazAtual[v] !== 'normal');
+  const nLocais = n => `${n} ${n === 1 ? 'local' : 'locais'}`;
+  const ov = document.createElement('div'); ov.className = 'loc-dlg-ov';
+  const fechar = () => { document.removeEventListener('keydown', onKey); ov.remove(); };
+  const onKey = e => { if (e.key === 'Escape') fechar(); };
+  document.addEventListener('keydown', onKey);
+  ov.onclick = e => { if (e.target === ov) fechar(); };
+  const q = c => ov.querySelector(c);
+  document.body.appendChild(ov);
+
+  const MAX = 60;
+  const passoEscolher = () => {
+    ov.innerHTML = `<div class="loc-dlg" role="dialog" aria-label="Importar de outra ficha">
+      <h3>Importar locais e condições</h3>
+      <div class="loc-dlg-sub">Escolha a ficha de origem. Ela só precisa estar salva (Rascunho ou Publicado); <b>não precisa de commit</b>.</div>
+      <input type="text" class="mv-meta-input loc-dlg-filtro" placeholder="🔍 Nome ou número do Pokémon…">
+      <div class="loc-dlg-lista"></div>
+      <div class="loc-dlg-rod"><button type="button" class="btn btn-sm loc-dlg-cancelar">Cancelar</button></div>
+    </div>`;
+    const lista = q('.loc-dlg-lista');
+    const desenhar = () => {
+      const t = kpSemAcento(q('.loc-dlg-filtro').value).replace(/^#/, '');
+      const num = /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/, '') : null;
+      // sem busca, fichas sem locais só aparecem se forem da mesma ficha/linha evolutiva
+      const achados = fontes.map((f, i) => ({ f, i })).filter(({ f }) => t
+        ? kpSemAcento(f.nome).includes(t) || f.id.toLowerCase().startsWith(t) || (num && f.id === num)
+        : f.locais.length || f.ordem < 2);
+      lista.innerHTML = achados.slice(0, MAX).map(({ f, i }) => `<button type="button" class="loc-dlg-item loc-dlg-fonte" data-i="${i}"${f.locais.length ? '' : ' disabled'}><span class="loc-dlg-num">${enclEsc(f.id)}</span><span>${enclEsc(f.nome)}</span>${f.tag ? `<i>${enclEsc(f.tag)}</i>` : ''}<em>${f.locais.length ? nLocais(f.locais.length) : 'sem locais salvos'}</em></button>`).join('')
+        + (achados.length > MAX ? `<div class="loc-dlg-sub" style="padding:5px 7px">Mais ${achados.length - MAX} fichas. Digite o nome ou o número para achar.</div>` : '')
+        || '<div class="loc-dlg-sub" style="padding:5px 7px">Nenhuma ficha encontrada.</div>';
+    };
+    q('.loc-dlg-filtro').addEventListener('input', desenhar);
+    lista.onclick = e => { const b = e.target.closest('.loc-dlg-fonte'); if (b && !b.disabled) passoConferir(fontes[+b.dataset.i]); };
+    q('.loc-dlg-cancelar').onclick = fechar;
+    desenhar(); q('.loc-dlg-filtro').focus();
+  };
+
+  const passoConferir = f => {
+    ov.innerHTML = `<div class="loc-dlg" role="dialog" aria-label="Importar de outra ficha">
+      <h3>Importar de “${enclEsc(f.nome)}”</h3>
+      <div class="loc-dlg-linha"><button type="button" class="loc-acao loc-dlg-voltar">← Trocar ficha</button><button type="button" class="loc-acao loc-dlg-todos">Marcar todos</button><button type="button" class="loc-acao loc-dlg-nenhum">Limpar</button></div>
+      <div class="loc-dlg-lista">${f.locais.map((b, i) => `<label class="loc-dlg-item"><input type="checkbox" value="${i}" checked><span>${enclEsc(b.nome)}</span><em>${atuais.has(b.nome) ? 'já nesta ficha · ' : ''}${locPlural((b.regras || []).length || 1)}</em></label>`).join('')}</div>
+      ${atuais.size ? `<div class="loc-dlg-linha"><span>Esta ficha já tem ${nLocais(atuais.size)}:</span><select class="mv-meta-input loc-dlg-modo"><option value="somar">manter como estão e acrescentar só os que faltam</option><option value="substituir">apagar todos e ficar só com os marcados acima</option></select></div>` : ''}
+      <label class="loc-dlg-item loc-dlg-saz"><input type="checkbox" class="loc-dlg-sazonal"${sazTem ? '' : ' checked'}><span>Importar também o comportamento sazonal<br><small>${enclEsc(locSazonalTxt(f.sazonal))}${sazTem ? `<br>Substitui o desta ficha: ${enclEsc(locSazonalTxt(sazAtual))}` : ''}</small></span></label>
+      <div class="loc-dlg-rod"><button type="button" class="btn btn-sm loc-dlg-cancelar">Cancelar</button><button type="button" class="btn btn-primary btn-sm loc-dlg-ok">Importar</button></div>
+    </div>`;
+    const caixas = () => [...ov.querySelectorAll('.loc-dlg-lista input')];
+    q('.loc-dlg-voltar').onclick = passoEscolher;
+    q('.loc-dlg-todos').onclick = () => caixas().forEach(c => { c.checked = true; });
+    q('.loc-dlg-nenhum').onclick = () => caixas().forEach(c => { c.checked = false; });
+    q('.loc-dlg-cancelar').onclick = fechar;
+    q('.loc-dlg-ok').onclick = () => {
+      const marcados = caixas().filter(c => c.checked).map(c => f.locais[+c.value]);
+      const comSaz = q('.loc-dlg-sazonal').checked;
+      if (!marcados.length && !comSaz) { toast('Marque ao menos um local ou o comportamento sazonal.', 'err'); return; }
+      let novos = 0;
+      if (marcados.length) {
+        const arr = q('.loc-dlg-modo')?.value === 'substituir' ? [] : ctx.get();
+        marcados.forEach(b => {
+          if (arr.some(x => x.nome === b.nome)) return;
+          arr.push({ nome: b.nome, regras: (b.regras && b.regras.length) ? locClone(b.regras) : [regraPadrao()] }); novos++;
+        });
+        ctx.set(arr); ctx.render();
+      }
+      if (comSaz) saz.set(f.sazonal);
+      fechar();
+      const oQue = [novos ? nLocais(novos) : '', comSaz ? 'comportamento sazonal' : ''].filter(Boolean).join(' e ');
+      toast(oQue ? `Importado de “${f.nome}”: ${oQue}. Ajuste o que mudar e salve a ficha.` : 'Nada a importar: esta ficha já tem todos os locais marcados.', oQue ? 'ok' : '');
+    };
+    q('.loc-dlg-ok').focus();
+  };
+  passoEscolher();
+}
+
 // Um card por Local (grade): nome + resumo "condição · raridade". Clique abre as condições (o card ocupa a linha toda).
 // prefix é 'nrpg', 'epk' ou 'falt' — usado para chamar de volta as funções certas (ex.: nrpgSetRegraField).
 function locCardHtml(prefix, item) {
@@ -6014,7 +6153,7 @@ function faltAddRow(listId, data = {}) {
     <!-- Bioma + Estação lado a lado -->
     <div class="two-col falt-split" style="margin-bottom:8px">
       <div class="kp-panel">
-        <div class="kp-title"><span class="kp-title-ico">🗺️</span><span>Local(is), raridade e condição desta forma <span class="epk-acc-hint">(independente da forma principal)</span></span></div>
+        <div class="kp-title"><span class="kp-title-ico">🗺️</span><span>Local(is), raridade e condição desta forma <span class="epk-acc-hint">(independente da forma principal)</span></span><button type="button" class="loc-importar" onclick="locImportar('falt',this)" title="Copiar locais, condições e comportamento sazonal de outro Pokémon">📥 Importar de outra ficha</button></div>
         <div class="falt-biomas-tags" style="margin-bottom:8px"></div>
         <div class="kp-addbar">
           <select class="mv-meta-input falt-bioma-select" style="width:100%"></select>
