@@ -79,7 +79,7 @@
     { id: 'ride', label: 'Ride', dica: 'em terra, no lugar da montaria' },
     { id: 'surf', label: 'Surf', dica: 'no mar, no lugar da balsa; libera trechos que pedem Surf' },
     { id: 'fly', label: 'Fly', dica: 'voo em linha reta entre locais com pouso' },
-    { id: 'escalada', label: 'Escalada', dica: 'em montanha; libera trechos que pedem Escalada' },
+    { id: 'escalada', label: 'Climb', dica: 'em montanha; libera trechos que pedem Climb' },
     { id: 'mergulho', label: 'Dive', dica: 'debaixo d’água; libera trechos que pedem Mergulho e ignora o tempo na superfície' },
   ];
 
@@ -92,7 +92,7 @@
     estrada:  { label: 'Estrada',            cor: '#d9a520', mult: { pe: 1,   acrobike: 1,    machbike: 1,    montaria: 1 } },
     ciclovia: { label: 'Ciclovia',           cor: '#27ae60', mult: { pe: null, acrobike: 1.25, machbike: 1.4, montaria: null } }, // só bicicletas
     trilha:   { label: 'Trilha',             cor: '#a0522d', mult: { pe: 0.9, acrobike: 1,    machbike: 0.55, montaria: 0.9 } },
-    montanha: { label: 'Montanha / escalada', cor: '#6d6d6d', mult: { pe: 0.5, acrobike: 0.45, machbike: 0.2,  montaria: 0.6 } },
+    montanha: { label: 'Montanha / Climb', cor: '#6d6d6d', mult: { pe: 0.5, acrobike: 0.45, machbike: 0.2,  montaria: 0.6 } },
     caverna:  { label: 'Caverna',            cor: '#6a4c93', mult: { pe: 0.8, acrobike: 0.7,  machbike: 0.4,  montaria: 0.7 } },
     neve:     { label: 'Neve',               cor: '#7fb3d5', mult: { pe: 0.6, acrobike: 0.35, machbike: 0.3,  montaria: 0.8 } },
     pantano:  { label: 'Pântano',            cor: '#556b2f', mult: { pe: 0.6, acrobike: 0.3,  machbike: 0.2,  montaria: 0.7 } },
@@ -125,7 +125,8 @@
   const REQ_PASSAGEM = { Balsa: 'Balsa (passagem)', Trem: 'Trem (passagem)' };
   const baseTrecho = t => (t.caminho !== 'agua' && reqsT(t).includes('Trem')) ? 'trem' : t.caminho;
   const reqsT = t => !t ? [] : Array.isArray(t.requisito) ? t.requisito.filter(Boolean) : t.requisito ? [t.requisito] : [];
-  const reqTxt = t => reqsT(t).join(' ou ');
+  const reqRot = q => q === 'Escalada' ? 'Climb' : q;   // 'Escalada' é o valor salvo na rede; na tela aparece "Climb"
+  const reqTxt = t => reqsT(t).map(reqRot).join(' ou ');
   const reqOk = (t, reqs) => { const l = reqsT(t); return !l.length || l.some(q => q === 'Balsa' || q === 'Trem' || reqs.has(q)); };
   // como o grupo atravessa um pedaço de mar deste trecho: o mais rápido que ele pode usar
   function modoAgua(t) {
@@ -669,7 +670,7 @@
     return r;
   }
   const extraMed = id => { const g = RT.locais[id]; return g ? (num(g.extra_min) + num(g.extra_max)) / 2 : 0; };
-  function reqLocal(id, reqs) { const g = RT.locais[id]; return g && g.requisito && !reqs.has(g.requisito) ? nomeDe(id) + ' requer ' + g.requisito : null; }
+  function reqLocal(id, reqs) { const g = RT.locais[id]; return g && g.requisito && !reqs.has(g.requisito) ? nomeDe(id) + ' requer ' + reqRot(g.requisito) : null; }
   function bloqAresta(e, reqs) {
     const r = [], t = e.trecho;
     if (t && t.status === 'fechada') r.push(nomeTrecho(t) + ' está fechado');
@@ -1816,7 +1817,7 @@
     const pecas = o.cont.filter(x => x.horas > 0 && x.pts && x.pts.length > 1).map(x => ({ pts: x.pts.map(q => pct(q)), horas: x.horas * fator, ritmo: ritmoDaPeca(x), cam: x.voo ? 'voo' : x.caminho }));
     const dp = posLocal(o.dest);
     if (!pecas.length || !dp) return toast('Não foi possível montar o trajeto desta viagem.');
-    const pk = [o.cont.some(x => x.modo === 'surf') && rtPk.surf ? 'Surf · ' + rtPk.surf.rotulo : '', o.cont.some(x => x.modo === 'mergulho') && rtPk.mergulho ? 'Dive · ' + rtPk.mergulho.rotulo : '', rtPk.escalada && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'montanha') ? 'Escalada · ' + rtPk.escalada.rotulo : ''].filter(Boolean);
+    const pk = [o.cont.some(x => x.modo === 'surf') && rtPk.surf ? 'Surf · ' + rtPk.surf.rotulo : '', o.cont.some(x => x.modo === 'mergulho') && rtPk.mergulho ? 'Dive · ' + rtPk.mergulho.rotulo : '', rtPk.escalada && rtTransp !== 'fly' && o.cont.some(x => x.caminho === 'montanha') ? 'Climb · ' + rtPk.escalada.rotulo : ''].filter(Boolean);
     const ant = ultimaDe(rtFicha);
     const v = { id: novoId('v'), ficha: rtFicha, nome: nomeFicha(rtFicha), dono: sessaoPlayer(), partida: sai, pecas, img: (ant && ant.img) || ((rtFichas || []).find(e => e.slug === rtFicha) || {}).foto || '',
       origNome: (posAtual(rtFicha) || {}).onde || nomeDe(o.orig), destNome: nomeDe(o.dest), destPt: dp.slice(), destId: loc(o.dest) ? o.dest : null, tid: o.aPe ? 'pe' : rtTransp, transp: trDe(o.aPe ? 'pe' : rtTransp).label + (pk.length ? ' · ' + pk.join(' · ') : '') };
@@ -2286,20 +2287,20 @@
       <div class="rt-chips rt-seg">${RT_TRANSPORTES.map(t => { const on = t.id === 'montaria' ? ehPk(rtTransp) : rtTransp === t.id, semPk = t.id === 'montaria' && !temPkTransporte(); return `<button class="${on ? 'on' : ''}${semPk ? ' off' : ''}" ${semPk ? 'disabled' : `onclick="RTRotas.setTransp('${t.id === 'montaria' ? (pkEf('ride') ? 'ride' : 'fly') : t.id}')"`} title="${esc(semPk ? (rtFicha ? 'Nenhum Pokémon do Time tem Ride ou Fly' : 'Escolha o personagem: só Pokémon do Time com Ride ou Fly levam o grupo') : t.label)}">${ic(TR_ICO[t.id], 15)}<span>${esc(t.label.replace(' (montaria)', ''))}</span></button>`; }).join('')}</div>
       ${ehPk(rtTransp) ? htmlFuncaoPk() : ''}
       <label class="rt-lbl">O grupo possui</label>
-      <div class="rt-chips rt-chips-sm">${RT_REQUISITOS.map(q => { const pk = reqPorPk(q); return pk ? `<button class="on rt-auto" title="Liberado por ${esc(pk.rotulo)} (Time)">${esc(q)} · ${esc(pk.rotulo)}</button>` : `<button class="${rtReqs.has(q) ? 'on' : ''}" onclick="RTRotas.toggleReq('${esc(q)}')">${esc(q)}</button>`; }).join('')}</div>
+      <div class="rt-chips rt-chips-sm">${RT_REQUISITOS.map(q => { const pk = reqPorPk(q); return pk ? `<button class="on rt-auto" title="Liberado por ${esc(pk.rotulo)} (Time)">${esc(reqRot(q))} · ${esc(pk.rotulo)}</button>` : `<button class="${rtReqs.has(q) ? 'on' : ''}" onclick="RTRotas.toggleReq('${esc(q)}')">${esc(reqRot(q))}</button>`; }).join('')}</div>
       <div id="rtRes">${htmlResultado()}</div>`;
   }
   const ehPk = id => id === 'montaria' || id === 'ride' || id === 'fly';
   // Pokémon como transporte só com um Pokémon de verdade no Time (Ride ou Fly); sem isso não há montaria genérica
   const temPkTransporte = () => !!(pkEf('ride') || pkEf('fly'));
   const pkTranspOk = id => !ehPk(id) || (id === 'ride' ? !!pkEf('ride') : id === 'fly' ? !!pkEf('fly') : false);
-  // Pokémon como transporte: escolhe a FUNÇÃO (Ride em terra, Fly em linha reta). Surf e Escalada entram sozinhos no terreno.
+  // Pokémon como transporte: escolhe a FUNÇÃO (Ride em terra, Fly em linha reta). Surf e Climb entram sozinhos no terreno.
   function htmlFuncaoPk() {
     const b = (id, rot, sub, ok) => `<button class="${rtTransp === id ? 'on' : ''}${ok ? '' : ' off'}" ${ok ? `onclick="RTRotas.setTransp('${id}')"` : 'disabled'}>${rot}<small>${esc(sub)}</small></button>`;
-    if (!rtTime) return `<div class="rt-dica">Escolha o personagem para usar os Pokémon do Time (Ride, Fly, Surf e Escalada).</div>`;
+    if (!rtTime) return `<div class="rt-dica">Escolha o personagem para usar os Pokémon do Time (Ride, Fly, Surf e Climb).</div>`;
     const sub = m => { const p = pkEf(m); return p ? p.rotulo + ' · ' + p.vel + ' km/h' + (p.limitado ? ' (grupo)' : '') : rtPk[m] ? faltaNoGrupo(m) + ' não tem' : 'ninguém do Time'; };
     return `<div class="rt-pk-func">${b('ride', 'Ride', sub('ride'), !!pkEf('ride'))}${b('fly', 'Fly', sub('fly'), !!pkEf('fly'))}</div>
-      <div class="rt-dica">${rtTransp === 'fly' ? 'Fly vai em linha reta de onde o grupo está até o destino, sem depender de estrada nem de terreno.' : 'Ride segue os caminhos da rede; a velocidade muda com o terreno.'}${pkEf('surf') ? ' No mar, Surf com ' + esc(rtPk.surf.rotulo) + '.' : ''}${pkEf('escalada') ? ' Na montanha, Escalada com ' + esc(rtPk.escalada.rotulo) + '.' : ''}</div>`;
+      <div class="rt-dica">${rtTransp === 'fly' ? 'Fly vai em linha reta de onde o grupo está até o destino, sem depender de estrada nem de terreno.' : 'Ride segue os caminhos da rede; a velocidade muda com o terreno.'}${pkEf('surf') ? ' No mar, Surf com ' + esc(rtPk.surf.rotulo) + '.' : ''}${pkEf('escalada') ? ' Na montanha, Climb com ' + esc(rtPk.escalada.rotulo) + '.' : ''}</div>`;
   }
   function viaTxt(o) {
     const m = o.nos.slice(1, -1).map(nomeDe);
@@ -2313,7 +2314,7 @@
       <div class="rt-op-num"><b>${fmtFaixa(o)}</b> · ${fmtKmFaixa(o)}${o.aPe ? ' <small>(tempo a pé)</small>' : ''}</div>
       ${o.real ? `<div class="rt-op-real">≈ ${fmtFaixaReal(o)} no total, com descansos</div>` : ''}
       <div class="rt-op-via">${esc(viaTxt(o))}</div>
-      ${o.reqUsados.length ? `<div class="rt-op-reqs">${o.reqUsados.map(q => `<span class="${reqsEf().has(q) ? 'tem' : 'falta'}">${reqsEf().has(q) ? '✓' : '✕'} ${esc(q)}</span>`).join('')}</div>` : ''}
+      ${o.reqUsados.length ? `<div class="rt-op-reqs">${o.reqUsados.map(q => `<span class="${reqsEf().has(q) ? 'tem' : 'falta'}">${reqsEf().has(q) ? '✓' : '✕'} ${esc(reqRot(q))}</span>`).join('')}</div>` : ''}
       ${o.climaAv && o.climaAv.length ? `<div class="rt-op-clima">⛅ ${o.climaAv.length > 1 ? 'O tempo deixa ' + o.climaAv.length + ' trechos mais lentos' : esc(o.climaAv[0])}</div>` : ''}
       ${o.bloq.length ? `<div class="rt-op-bloq">${o.bloq.map(esc).join(' · ')}</div>` : ''}
     </button>`;
@@ -2366,7 +2367,7 @@
         else partes.push({ caminho: x.caminho, modo: x.modo, terr: x.terr, km: x.km, horas: x.horas, vel: x.vel, voo: x.voo, mult: x.voo ? 1 : (camDe(x.caminho).fixo ? null : multDe(x.caminho, (trDe(x.tr).base || x.tr))) });
       });
       const xa = xs.find(x => x.caminho === 'agua' && x.modo), pka = xa && (xa.modo === 'surf' ? pkEf('surf') : xa.modo === 'mergulho' ? pkEf('mergulho') : null);
-      const meioTr = p.voo ? trDe(p.tr || 'voo').label : trDe(p.tr).label + (xa ? ' · ' + MODO_AGUA_TXT[xa.modo] + (pka ? ' · ' + pka.rotulo : '') : '') + (xs.some(x => x.caminho === 'montanha') && rtPk.escalada ? ' · Escalada · ' + rtPk.escalada.rotulo : '');
+      const meioTr = p.voo ? trDe(p.tr || 'voo').label : trDe(p.tr).label + (xa ? ' · ' + MODO_AGUA_TXT[xa.modo] + (pka ? ' · ' + pka.rotulo : '') : '') + (xs.some(x => x.caminho === 'montanha') && rtPk.escalada ? ' · Climb · ' + rtPk.escalada.rotulo : '');
       itens += `<li>
         <div class="rt-p-tit">${esc(nomeDe(p.de))} → ${esc(nomeDe(p.ate))}${p.trecho && p.trecho.nome ? ` <small>· ${esc(p.trecho.nome)}</small>` : ''}</div>
         <div class="rt-p-det">${fmtKm(km)}${p.voo ? ' em linha reta' : ''} · ${esc(meioTr)} · <b>${fmtH(h)}</b>${notaIni || notaFim ? ` <i>(${esc([notaIni, notaFim].filter(Boolean).join(', '))})</i>` : ''}
@@ -2490,7 +2491,7 @@
   function resumoRegra(g) {
     const r = [];
     if (num(g.extra_min) || num(g.extra_max)) r.push('+' + fmtH(num(g.extra_min)) + ' a ' + fmtH(num(g.extra_max)));
-    if (g.requisito) r.push('requer ' + esc(g.requisito));
+    if (g.requisito) r.push('requer ' + esc(reqRot(g.requisito)));
     if (g.sem_pouso) r.push('sem pouso de voo');
     if (g.nota) r.push(esc(g.nota));
     return r.join(' · ') || '—';
@@ -2507,7 +2508,7 @@
         <div><label class="rt-lbl">Tempo extra máx. (h)</label><input id="rtRgMax" type="number" step="0.25" min="0" value="${esc(g.extra_max || 0)}"></div>
       </div>
       <label class="rt-lbl">Requisito para atravessar</label>
-      <select id="rtRgReq"><option value="">Nenhum</option>${RT_REQUISITOS.map(q => `<option${g.requisito === q ? ' selected' : ''}>${esc(q)}</option>`).join('')}</select>
+      <select id="rtRgReq"><option value="">Nenhum</option>${RT_REQUISITOS.map(q => `<option value="${esc(q)}"${g.requisito === q ? ' selected' : ''}>${esc(reqRot(q))}</option>`).join('')}</select>
       <label class="rt-lbl">Nota (aparece no itinerário)</label>
       <input id="rtRgNota" value="${esc(g.nota || '')}" placeholder="Ex.: labirinto, rolar 1d4 para a saída">
       <div class="rt-row"><button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarRegra('${esc(id)}')">Salvar regra</button>
@@ -3498,7 +3499,7 @@
             <select id="rtMdStatus"><option value="aberta"${t.status !== 'fechada' ? ' selected' : ''}>Aberta</option><option value="fechada"${t.status === 'fechada' ? ' selected' : ''}>Fechada (evento)</option></select></div>
         </div>
         <label class="rt-lbl">Requisitos <small>(basta o grupo ter um; nenhum marcado = livre)</small></label>
-        <div class="rt-reqs-ed" id="rtMdReq">${RT_REQ_TRECHO.map(q => `<label class="rt-ev-at${reqsT(t).includes(q) ? ' on' : ''}"><input type="checkbox" value="${esc(q)}" ${reqsT(t).includes(q) ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on',this.checked)"><span>${esc(REQ_PASSAGEM[q] || q)}</span></label>`).join('')}</div>
+        <div class="rt-reqs-ed" id="rtMdReq">${RT_REQ_TRECHO.map(q => `<label class="rt-ev-at${reqsT(t).includes(q) ? ' on' : ''}"><input type="checkbox" value="${esc(q)}" ${reqsT(t).includes(q) ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on',this.checked)"><span>${esc(REQ_PASSAGEM[q] || reqRot(q))}</span></label>`).join('')}</div>
         <div class="rt-dica">Trecho do tipo Água: com nenhum marcado, vale Surf, Dive ou balsa (o mais rápido que o grupo tiver); marcando, só valem os marcados. Em trechos de terra, a parte que passa por água pintada no mapa (mar, lago) vira travessia automaticamente, com Surf, Dive ou balsa. Marcando Trem, o trecho inteiro é feito de trem (com a passagem), seja qual for o terreno.
         <label class="rt-check"><input type="checkbox" id="rtMdMao" ${t.mao_unica ? 'checked' : ''} onchange="document.getElementById('rtMdSeta').textContent=this.checked?'→':'↔'"> Mão única (só de ${esc(nomeDe(t.a))} para ${esc(nomeDe(t.b))})</label>
         <label class="rt-lbl">Km manual <small>(vazio ou 0 = usar o traçado)</small></label>
