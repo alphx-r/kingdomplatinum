@@ -134,7 +134,7 @@ function limpar(t, id, at, cur, podeMods, criadorNovo) {
     id, nome: S(t.nome, 80).trim() || id, formato,
     status: STATUS.includes(t.status) ? t.status : 'inscricao',
     seed: ['ranking', 'aleatorio', 'ordem'].includes(t.seed) ? t.seed : 'ranking',
-    desc: S(t.desc, 2000), data: S(t.data, 32), fim: S(t.fim, 32),
+    desc: S(t.desc, 2000), img: /^https?:\/\//.test(t.img) ? S(t.img, 500) : /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(t.img) && t.img.length <= 300000 ? t.img : '', data: S(t.data, 32), fim: S(t.fim, 32),
     vagas: I(t.vagas, 0, 256, 0), porPlayer: I(t.porPlayer, 1, 10, 1),
     md: [1, 3, 5].includes(+t.md) ? +t.md : 1, aberta: !!t.aberta,
     part: (Array.isArray(t.part) ? t.part : []).slice(0, 256).map(cleanPart).filter(Boolean),
