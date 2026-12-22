@@ -449,6 +449,18 @@ async function hCopiar(token, body) {
   return { ok: true, status: destino != null ? 'sobrescrito' : 'copiado', arquivo, bytes, commitSha: r.commitSha };
 }
 
+/* ───────────── leitura sem cache ───────────── */
+// POST /api/commit-<tipo> com { acao: 'ler' } devolve o JSON que está AGORA no GitHub, para o ADM mesclar antes de commitar.
+// O raw.githubusercontent pode devolver a versão de até 5 min atrás (e ignora ?v=): a mesclagem achava que "outro admin"
+// tinha apagado o que acabou de ser commitado. Os arquivos são públicos, então ler não exige admin.
+const LEGIVEIS = { abilities: 'abilitydex/abilities.json', moves: 'movedex/moves.json', items: 'itemdex/items.json' };
+async function lerAtual(token, tipo) {
+  const T = alvoJson(tipo, token);
+  const texto = await lerBruto(T.token, LEGIVEIS[tipo], { api: T.api, branch: T.branch });
+  if (texto == null) throw new HttpErr(404, `${LEGIVEIS[tipo]} não encontrado no GitHub`);
+  return texto;
+}
+
 /* ───────────── roteamento ───────────── */
 const TIPOS = { abilities: hAbilities, moves: hMoves, rewards: hRewards, items: hItems, image: hImage, stores: hStores, missoes: hMissoes, copiar: hCopiar };
 
@@ -472,6 +484,13 @@ export default async function handler(req, res) {
   if (!body || typeof body !== 'object') return res.status(400).json({ error: 'Corpo da requisição inválido.' });
 
   try {
+    if (body.acao === 'ler') {
+      if (!Object.hasOwn(LEGIVEIS, tipo)) throw new HttpErr(400, 'Este tipo não tem leitura: ' + tipo);
+      const texto = await lerAtual(token, tipo);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(texto);
+    }
     const exige = EXIGIR_ADMIN_EM_TODOS || !SEM_ADMIN_LEGADO.has(tipo) || body.admin != null || body.admin_nome != null;
     if (exige) {
       const viaPlayer = await adminOkPlayer(body, tipo);
