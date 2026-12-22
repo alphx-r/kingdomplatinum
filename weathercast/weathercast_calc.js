@@ -343,9 +343,18 @@ function perfilDoLocal(local, estacao){
   };
 }
 
+// Semente do sorteio do clima de um local. Fica nas coordenadas da imagem de 1400×819 (a atual tem 300 px a mais de
+// cada lado e 8 px a menos em cima), para a previsão de cada local não mudar por causa da troca da imagem.
+function chaveSorteio(local){
+  if (local.pos_x == null || local.pos_y == null) return local.nome;
+  const mil = v => (Math.round(v * 1000) / 1000).toFixed(2);
+  return `${mil((Number(local.pos_x) * 20 - 300) / 14)},${mil((Number(local.pos_y) * 8.19 + 8) / 8.19)}`;
+}
+
 function distanciaEntreLocais(a, b){
   if (a.pos_x == null || a.pos_y == null || b.pos_x == null || b.pos_y == null) return null;
-  const dx = a.pos_x - b.pos_x, dy = a.pos_y - b.pos_y;
+  // RAIO_INFLUENCIA_VIZINHOS foi calibrado em % da imagem de 1400×819; a atual tem 2000 px de largura na mesma escala
+  const dx = (a.pos_x - b.pos_x) * 2000 / 1400, dy = a.pos_y - b.pos_y;
   return Math.sqrt(dx*dx + dy*dy);
 }
 
@@ -441,9 +450,7 @@ function climaDoLocal(local, data, estacaoOverride){
     } finally { PINS_CLIMATICOS = salvo; }
     if (r){ r.viaMapa = { x: pm.x, y: pm.y, id: pm.id }; return r; }
   }
-  const posKey = (local.pos_x != null && local.pos_y != null)
-    ? `${Number(local.pos_x).toFixed(2)},${Number(local.pos_y).toFixed(2)}`
-    : local.nome;
+  const posKey = chaveSorteio(local);
   const seedBase = `${posKey}-${fmtData(data)}`;
   // _faixaFn: usado só pelo protótipo de zonas climáticas desenhadas (climaNoPonto);
   // os locais normais continuam exatamente no cálculo de sempre.
@@ -489,9 +496,7 @@ function climaDoLocal(local, data, estacaoOverride){
 }
 
 function climaNaHora(local, data, hora){
-  const posKey = (local.pos_x != null && local.pos_y != null)
-    ? `${Number(local.pos_x).toFixed(2)},${Number(local.pos_y).toFixed(2)}`
-    : local.nome;
+  const posKey = chaveSorteio(local);
   const seed = `${posKey}-${fmtData(data)}-h${hora}`;
   const base = climaDoLocal(local, data);
   const hVar = hashStr(seed + '-hvar');
@@ -535,7 +540,7 @@ function dentroPoligono(p, poly){
 // Devolve a mistura no ponto: [{ id, zona, nome, ajustes, peso }] (pesos somam 1), ou [] se não há zona
 // perto. .sobrepostas = outras zonas que também cobrem o ponto (vale a desenhada por último).
 function misturaDeZonas(ponto, zonas, escala, faixaKm){
-  const { W = 1400, H = 674, kmPorPx = 0.25 } = escala || {};
+  const { W = 2000, H = 819, kmPorPx = 0.25 } = escala || {};
   const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
   const B = Math.max(1, Number(faixaKm) || 30);
   const polys = (zonas || []).filter(z => z && perfilZona(z.zona) && (z.pts || []).length >= 3)
@@ -624,7 +629,7 @@ const MICROCLIMAS = {
 const GRADIENTE_ALTITUDE = 6.5 / 1000; // °C por metro
 // micro: [{ tipo, alt?, pts }] · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)
 function microNoPonto(ponto, micro, escala, entradaKm){
-  const { W = 1400, H = 674, kmPorPx = 0.25 } = escala || {};
+  const { W = 2000, H = 819, kmPorPx = 0.25 } = escala || {};
   const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
   const F = Math.max(0.1, Number(entradaKm) || 8);
   const out = [];
@@ -871,12 +876,10 @@ function visibilidadeCeu(ev, ctx){
 global.WeathercastCalc = {
   configurar,
   eventosDoCeu, proximosEventosDoCeu, luaDoDia, visibilidadeCeu, CHUVAS_METEOROS,
-  hashStr, fmtData, zonaDoLocal, estacaoPorMesFallback,
+  hashStr, chaveSorteio, fmtData, zonaDoLocal, estacaoPorMesFallback,
   climaDoLocal, climaNaHora, explicarLocal,
   overrideParaLocalData, chanceChuvaDia: function(local, data, condicaoIcon){
-    const posKey = (local.pos_x != null && local.pos_y != null)
-      ? `${Number(local.pos_x).toFixed(2)},${Number(local.pos_y).toFixed(2)}`
-      : local.nome;
+    const posKey = chaveSorteio(local);
     const h = hashStr(posKey + fmtData(data) + 'p');
     if (['chuva','tempestade','neve','garoa','granizo'].includes(condicaoIcon)) return 45 + (h % 45);
     return Math.max(4, h % 35);

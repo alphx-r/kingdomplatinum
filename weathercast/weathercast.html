@@ -190,6 +190,7 @@ select.chip{cursor:pointer;appearance:none;padding-right:26px;background-image:l
 <script src="/weathercast/weathercast_calc.js"></script>
 <script src="/weathercast/clima_mapa.js"></script>
 <script src="/weathercast/wc_icones.js"></script>
+<script src="/lib/mapa_coord.js"></script>
 <script src="/locais.js"></script>
 <script>
 /* menu: com player logado, mostra o nome (e esconde "Entrar") — mesmo ajuste dos Eventos */
@@ -270,7 +271,7 @@ async function locaisAntigos(){
   (mp || []).filter(m => !m.excluido && m.nome && !fora(m.nome)).forEach(m => {
     const k = nrm(ren(m.nome)), w = dx[k] || {}; usados[k] = 1;
     const tem = Number.isFinite(parseFloat(m.x)) && Number.isFinite(parseFloat(m.y));
-    out.push({ id: m.local_id, nome: ren(m.nome), sigla: w.sigla || KPLocais.siglaDe(ren(m.nome)), tipo: m.tipo || '', x: tem ? +m.x : null, y: tem ? ClimaMapa.yNovo(+m.y) : null,
+    out.push({ id: m.local_id, nome: ren(m.nome), sigla: w.sigla || KPLocais.siglaDe(ren(m.nome)), tipo: m.tipo || '', x: tem ? KPMapaCoord.x(+m.x, 1) : null, y: tem ? KPMapaCoord.y(+m.y, 1) : null,
       clima: { weathercast: true, zona: w.zona_climatica || '' }, rolador: {}, npc: {}, apelidos: [] });
   });
   (wc || []).forEach(l => {
@@ -391,27 +392,34 @@ function desenharMapa(){
     if (e.data_inicio && e.data_inicio > hoje) return;
     if (e.data_fim && e.data_fim < hoje) return;
     // área do evento como "radar": mancha colorida de bordas suaves (cor pelo tipo do evento), sem contorno
-    const cor = corEvento(e), pts = poli.map(p => p[0] * 14 + ',' + p[1] * 8.19).join(' ');
+    const cor = corEvento(e), pts = poli.map(p => p[0] * 20 + ',' + p[1] * 8.19).join(' ');
     areas += `<g class="ev-area"><polygon points="${pts}" fill="${cor}" fill-opacity=".62" stroke="${cor}" stroke-width="22" stroke-opacity=".45" stroke-linejoin="round" filter="url(#${fid})"/>` +
       `<polygon points="${pts}" fill="none" stroke="${cor}" stroke-width="3" stroke-opacity=".95" stroke-linejoin="round"/></g>`;
     const c = ClimaMapa.centroide ? ClimaMapa.centroide(poli) : poli[0];
     tags += `<div class="wc-evtag" style="left:${c[0]}%;top:${c[1]}%;--ev:${cor}">${svgIcon(e.condicao || 'tempestade')}<span>${esc(e.nome || e.nota || 'Evento')}${e.data_fim ? ' <small>até ' + dBR(e.data_fim) + '</small>' : ''}</span></div>`;
   });
   if (areas) areas = `<defs><filter id="${fid}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="9"/></filter></defs>` + areas;
-  const mvAnt = box.querySelector('.wc-mv'), rol = mvAnt ? [mvAnt.scrollLeft, mvAnt.scrollTop] : null;
-  box.innerHTML = `<div class="wc-mv"><div class="wc-mz" style="width:${S.zoom * 100}%;height:${S.zoom * 100}%"><img src="/mapa_nendo.png" alt="Mapa de Nendo" draggable="false"><svg class="areas" viewBox="0 0 1400 819" preserveAspectRatio="none">${areas}</svg>${tags}` +
+  const mvAnt = box.querySelector('.wc-mv'), rol = mvAnt && mvAnt.clientWidth ? [mvAnt.scrollLeft, mvAnt.scrollTop] : null;
+  box.innerHTML = `<div class="wc-mv"><div class="wc-mz" style="width:${S.zoom * MAPA_LARG}%;height:${S.zoom * 100}%"><img src="/mapa_nendo_2000.png" alt="Mapa de Nendo" draggable="false"><svg class="areas" viewBox="0 0 2000 819" preserveAspectRatio="none">${areas}</svg>${tags}` +
     S.locais.filter(l => KPLocais.temPin(l) && vis.has(l.id) && !(l.clima && l.clima.camada === 'subterraneo' && l.pai)).map(pinHtml).join('') +
     `</div></div><div class="wc-zoom"><button type="button" data-z="1" title="Aproximar">+</button><button type="button" data-z="-1" title="Afastar">−</button></div>` +
     `<div class="wc-legend">Toque num local para ver a previsão${ceuDoDia(dataCeu()).length ? ' · contorno dourado = ' + esc(ceuDoDia(dataCeu()).map(e => e.nome.replace(/ \(.*/, '').toLowerCase()).join(' e ')) + ' visível' : ''}</div>`;
   const mv = box.querySelector('.wc-mv');
-  if (rol) { mv.scrollLeft = rol[0]; mv.scrollTop = rol[1]; }
+  if (rol) { mv.scrollLeft = rol[0]; mv.scrollTop = rol[1]; mv.dataset.pronto = 1; }
+  centrarMapa();
   box.querySelectorAll('.wc-pin').forEach(b => b.onclick = () => { if (!S.arrastou) selecionar(b.dataset.id); });
   box.querySelectorAll('.wc-zoom button').forEach(b => b.onclick = () => zoomMapa(+b.dataset.z > 0 ? 1.5 : 1 / 1.5));
   zoomBotoes();
   ligarGestosMapa(mv);
 }
+// abre no continente; o mar dos lados aparece arrastando (no celular o mapa começa escondido: centraliza ao abrir a aba)
+function centrarMapa(){
+  const mv = document.querySelector('#wc-map .wc-mv'); if (!mv || !mv.clientWidth || mv.dataset.pronto) return;
+  mv.scrollLeft = (mv.scrollWidth - mv.clientWidth) / 2; mv.dataset.pronto = 1;
+}
 /* zoom do mapa: o conteúdo cresce de verdade (não é escala de imagem), então pins e textos ficam nítidos */
 const ZOOM_MAX = 4;
+const MAPA_LARG = 2000 / 1400 * 100;   // % da caixa: a imagem (2000×819) é mais larga que a caixa (1400×819), que mantém o tamanho dos pins e do desenho
 let ARR = null;   // arrasto em andamento (ouvintes da janela ligados uma vez só)
 window.addEventListener('pointermove', e => { if (!ARR) return; const dx = e.clientX - ARR.x, dy = e.clientY - ARR.y; if (Math.abs(dx) + Math.abs(dy) > 4) { S.arrastou = true; ARR.mv.classList.add('arrastando'); } ARR.mv.scrollLeft = ARR.l - dx; ARR.mv.scrollTop = ARR.t - dy; });
 window.addEventListener('pointerup', () => { if (!ARR) return; ARR.mv.classList.remove('arrastando'); ARR = null; setTimeout(() => { S.arrastou = false; }, 0); });
@@ -421,7 +429,7 @@ function zoomMapa(f, cx, cy){
   const z = Math.min(ZOOM_MAX, Math.max(1, S.zoom * f)); if (Math.abs(z - S.zoom) < 1e-3) return;
   if (cx == null) { cx = mv.clientWidth / 2; cy = mv.clientHeight / 2; }
   const k = z / S.zoom, px = mv.scrollLeft + cx, py = mv.scrollTop + cy;
-  S.zoom = z; mz.style.width = mz.style.height = (z * 100) + '%';
+  S.zoom = z; mz.style.width = (z * MAPA_LARG) + '%'; mz.style.height = (z * 100) + '%';
   mv.scrollLeft = px * k - cx; mv.scrollTop = py * k - cy;
   zoomBotoes();
 }
@@ -499,7 +507,7 @@ function selecionar(id){
   document.body.classList.add('det-aberto');
 }
 function solDe(l, d){
-  const key = KPLocais.temPin(l) ? `${Number(l.x).toFixed(2)},${Number(l.y).toFixed(2)}` : l.nome;
+  const key = WeathercastCalc.chaveSorteio(objCalc(l));
   const h1 = WeathercastCalc.hashStr(key + fmtD(d) + 'sun'), h2 = WeathercastCalc.hashStr(key + fmtD(d) + 'set');
   return [`0${5 + (h1 % 3)}:${String((h1 * 7) % 60).padStart(2, '0')}`.slice(-5), `${18 + (h2 % 3)}:${String((h2 * 13) % 60).padStart(2, '0')}`];
 }
@@ -649,7 +657,7 @@ function montar(){
     `<div class="wc-col wc-col-map"><div class="card wc-map" id="wc-map"></div><div class="card alertas" id="wc-alertas"></div></div>
      <div class="wc-col wc-col-list"><div class="card wc-list" id="wc-lista"></div></div>
      <div class="card wc-det" id="wc-det"></div>`;
-  document.querySelectorAll('#wc-tabs button').forEach(b => b.onclick = () => { document.body.dataset.aba = b.dataset.aba; document.querySelectorAll('#wc-tabs button').forEach(x => x.classList.toggle('on', x === b)); });
+  document.querySelectorAll('#wc-tabs button').forEach(b => b.onclick = () => { document.body.dataset.aba = b.dataset.aba; centrarMapa(); document.querySelectorAll('#wc-tabs button').forEach(x => x.classList.toggle('on', x === b)); });
   document.getElementById('wc-busca').oninput = e => { S.busca = e.target.value; desenharLista(); desenharMapa(); };
 }
 async function boot(){

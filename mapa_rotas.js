@@ -194,10 +194,8 @@
   const tipoPonto = id => RT_TIPOS_PONTO.find(t => t.id === id) || RT_TIPOS_PONTO[0];
 
   // ── Estado ────────────────────────────────────────────────────────────────
-  // sistemas de coordenada já usados: 1 = mapa antigo (674 px de altura), 2 = 1ª versão do novo
-  // no teste (963 px, +174 em cima), 3 = mapa novo oficial (819 px, +110 em cima)
-  const MAPAS = { 1: { h: 674, dy: 0 }, 2: { h: 963, dy: 174 }, 3: { h: 819, dy: 110 } }, MAPA_ATUAL = 3;
-  let mapaDe = 1;
+  // versão da imagem do mapa em que tudo é gravado; o que veio de uma versão antiga é convertido (lib/mapa_coord.js)
+  const MAPA_ATUAL = KPMapaCoord.ATUAL;
   let RT = carregar();
   let rtVer = 0;              // muda a cada salvar() (invalida caches de geometria)
   let rtDraw = null;          // trecho: { modo:'trecho', a, pts, editId, bFixo, mouse } · polígono: { modo:'poli', alvo, pts, mouse }
@@ -235,28 +233,7 @@
   let rtEstAtiva = null;      // estação ativa lida do Supabase (config.estacao_ativa)
   let rtMicroSel = 'pantano'; // microclima escolhido para pintar
 
-  // Mapa novo (dez/2026): tudo que foi desenhado no mapa antigo tem o y convertido uma vez
-  // (mesma escala; 174 px a mais em cima). Vale também para JSON exportado antes da troca.
-  function yV2(y) { const a = MAPAS[mapaDe] || MAPAS[1], b = MAPAS[MAPA_ATUAL]; return Math.round(((Number(y) * a.h / 100 - a.dy) + b.dy) / b.h * 100 * 1000) / 1000; }
-  function yDoBanco(y) { mapaDe = 1; return yV2(y); }
-  function ptV2(p) { return Array.isArray(p) && p.length >= 2 ? [p[0], yV2(p[1])].concat(p.slice(2)) : p; }
-  function ptsV2(o) { if (o && Array.isArray(o.pts)) o.pts = o.pts.map(ptV2); }
-  function migrarRT(d) {
-    if (!d || d.mapa >= MAPA_ATUAL) return d;
-    mapaDe = d.mapa || 1;
-    (d.trechos || []).forEach(ptsV2);
-    Object.values(d.territorios || {}).forEach(ptsV2);
-    (d.terrenos || []).forEach(ptsV2); (d.climas || []).forEach(ptsV2); (d.microclimas || []).forEach(ptsV2);
-    Object.values(d.juncoes || {}).forEach(j => { if (j && j.y != null) j.y = yV2(j.y); });
-    Object.values(d.pontos || {}).forEach(l => (l || []).forEach(q => { if (q && q.y != null) q.y = yV2(q.y); }));
-    d.mapa = MAPA_ATUAL; return d;
-  }
-  function migrarVJ(d) {
-    if (!d || d.mapa >= MAPA_ATUAL) return d;
-    mapaDe = d.mapa || 1;
-    (d.viagens || []).forEach(v => { v.destPt = ptV2(v.destPt); if (v.fimPt) v.fimPt = ptV2(v.fimPt); (v.pecas || []).forEach(ptsV2); });
-    d.mapa = MAPA_ATUAL; return d;
-  }
+  const migrarRT = d => KPMapaCoord.rede(d), migrarVJ = d => KPMapaCoord.viagens(d);
   function vazio() { return { versao: 1, mapa: MAPA_ATUAL, km_por_px: 0.25, trechos: [], locais: {}, territorios: {}, terrenos: [], pontos: {}, juncoes: {}, climas: [], clima_faixa_km: 30, microclimas: [], micro_entrada_km: 8, micro_terrenos: false, lugares_clima: {} }; }
   function carregar() {
     try {
@@ -311,7 +288,7 @@
     try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {}
     if (!salvarL.length && !remover.length) return Promise.resolve(true);
     const p = vjFila.then(async () => {
-      const body = await comAuth({ action: 'mapa_viagens', salvar: salvarL, remover, por: (sessaoPlayer() || {}).nome || undefined }, 'Confirme a senha do seu player para salvar as viagens.');
+      const body = await comAuth({ action: 'mapa_viagens', mapa: MAPA_ATUAL, salvar: salvarL, remover, por: (sessaoPlayer() || {}).nome || undefined }, 'Confirme a senha do seu player para salvar as viagens.');
       const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (body.adm_nome && (r.status === 401 || r.status === 403)) KPAdm.credLimpar(); throw new Error(j.error || 'Erro ' + r.status); }
@@ -349,7 +326,7 @@
   const meuSlug = slug => (rtFichas || []).some(e => e.slug === slug) && !staffOk();
   async function apiConvite(body) {
     await comAuth(body, 'Confirme a senha do seu player para responder ao convite.');
-    body.action = 'mapa_convite'; body.por = (sessaoPlayer() || {}).nome || undefined;
+    body.action = 'mapa_convite'; body.mapa = MAPA_ATUAL; body.por = (sessaoPlayer() || {}).nome || undefined;
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { if (body.adm_nome && (r.status === 401 || r.status === 403)) KPAdm.credLimpar(); throw new Error(j.error || 'Erro ' + r.status); }
@@ -453,7 +430,7 @@
 
   function imgTam() {
     const img = $('mapaImg');
-    return { W: (img && img.naturalWidth) || 1400, H: (img && img.naturalHeight) || 819 };
+    return { W: (img && img.naturalWidth) || KPMapaCoord.W, H: (img && img.naturalHeight) || KPMapaCoord.H };
   }
   // % da imagem ↔ px da imagem
   function px(p) { const { W, H } = imgTam(); return [p[0] / 100 * W, p[1] / 100 * H]; }
@@ -3042,7 +3019,7 @@
   function htmlAjustes() {
     return `
       <div class="rt-sub">Escala do mapa</div>
-      <div class="rt-dica">Quantos km vale um trecho de 100 px da imagem do mapa (1400×819). Padrão: 25 km (equivale ao cálculo antigo, agora sem a distorção vertical).</div>
+      <div class="rt-dica">Quantos km vale um trecho de 100 px da imagem do mapa (${KPMapaCoord.W}×${KPMapaCoord.H}). Padrão: 25 km (equivale ao cálculo antigo, agora sem a distorção vertical).</div>
       <div class="rt-row"><input id="rtEscala" type="number" step="0.5" min="0.1" value="${+(RT.km_por_px * 100).toFixed(2)}" style="max-width:110px"> <span>km por 100 px</span>
         <button class="rt-btn" onclick="RTRotas.salvarEscala()">Aplicar</button></div>
       <div class="rt-dica">Ou calibre por um trecho conhecido (ex.: “a Rota 1 tem 12 km”):</div>

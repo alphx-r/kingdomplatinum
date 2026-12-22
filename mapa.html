@@ -1448,7 +1448,7 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
     </div>
     <div class="mapa-canvas" id="mapaCanvas">
       <img class="mapa-img" id="mapaImg"
-        data-src="https://raw.githubusercontent.com/alphx-r/kingdomplatinum/refs/heads/main/mapa_nendo.png"
+        data-src="/mapa_nendo_2000.png"
         alt="Mapa da Região Nendo"
         draggable="false"
       />
@@ -1909,13 +1909,12 @@ async function carregarShinyBonusConfig(){}
    ============================================================ */
 let MAPA_LOCAIS = []; // carregado do Supabase (map_locais) com cache localStorage
 // ── Mapa novo (dez/2026) ─────────────────────────────────────
-// O mapa novo (mapa_nendo.png no main, 1400×819) é o antigo na MESMA escala, com 110 px a
-// mais em cima e 35 px embaixo (altura 674 → 819; x não muda). map_locais continua no sistema do mapa antigo enquanto o
-// mapa real não trocar: aqui o y é convertido ao carregar e desconvertido ao salvar.
-const MAPA_Y = { h0: 674, h1: 819, dy: 110 };
-function yNovo(y)   { return Math.round((y * MAPA_Y.h0 / 100 + MAPA_Y.dy) / MAPA_Y.h1 * 100 * 1000) / 1000; }
-function yAntigo(y) { return Math.round((y * MAPA_Y.h1 / 100 - MAPA_Y.dy) / MAPA_Y.h0 * 100 * 100) / 100; }
-const _locaisParaCache = () => MAPA_LOCAIS.map(l => Object.assign({}, l, { y: yAntigo(l.y) }));
+// map_locais (Supabase) continua em % do mapa antigo (1400×674); o mapa atual tem mais mar em volta, na MESMA
+// escala (lib/mapa_coord.js). x e y são convertidos ao carregar e desconvertidos ao salvar.
+const xNovo   = x => KPMapaCoord.x(x, 1), yNovo = y => KPMapaCoord.y(y, 1);
+const xAntigo = x => KPMapaCoord.x(x, KPMapaCoord.ATUAL, 1, 2), yAntigo = y => KPMapaCoord.y(y, KPMapaCoord.ATUAL, 1, 2);
+const _pinNovo = l => { l.x = xNovo(l.x); l.y = yNovo(l.y); };
+const _locaisParaCache = () => MAPA_LOCAIS.map(l => Object.assign({}, l, { x: xAntigo(l.x), y: yAntigo(l.y) }));
 // ── Labels dos filtros (editáveis pelo ADM, salvos no DB) ─
 // Cadastro único (data/locais.json, via /locais.js): quando já tem locais, ele é a fonte dos pins.
 // Locais sem pin ficam fora do mapa e aparecem no botão "Locais" com o aviso "Pin não colocado no mapa".
@@ -1946,14 +1945,14 @@ async function carregarMapaLocais() {
       }));
       // Salva cache
       try { localStorage.setItem(LS_KEY, JSON.stringify(MAPA_LOCAIS)); } catch(e) {} // cache no sistema do banco
-      MAPA_LOCAIS.forEach(l => { l.y = yNovo(l.y); });
+      MAPA_LOCAIS.forEach(_pinNovo);
       return;
     }
   } catch(e) { console.warn('[mapa] carregarMapaLocais erro:', e); }
   // Fallback: cache localStorage
   try {
     const cached = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
-    if (Array.isArray(cached) && cached.length > 0) { MAPA_LOCAIS = cached; MAPA_LOCAIS.forEach(l => { l.y = yNovo(l.y); }); return; }
+    if (Array.isArray(cached) && cached.length > 0) { MAPA_LOCAIS = cached; MAPA_LOCAIS.forEach(_pinNovo); return; }
   } catch(e) {}
   MAPA_LOCAIS = [];
 }
@@ -2422,8 +2421,7 @@ async function salvarPosicoesPins() {
   if (btn) { btn.textContent = '⏳'; btn.disabled = true; }
   try {
     // Upsert todas as posições
-    const r2 = v => Math.round(v * 100) / 100;
-    const payload = MAPA_LOCAIS.map(l => ({ local_id: l.id, x: r2(l.x), y: r2(yAntigo(l.y)) })); // banco no sistema do mapa antigo
+    const payload = MAPA_LOCAIS.map(l => ({ local_id: l.id, x: xAntigo(l.x), y: yAntigo(l.y) })); // banco no sistema do mapa antigo
     // map_locais.x/y é a ÚNICA fonte de posição dos pins. fetch não lança erro em
     // 4xx/5xx, então cada resposta é checada (senão o botão mostrava ✅ sem salvar).
     const movidos = payload.filter(p => _mapaPinsMovidos.has(String(p.local_id)));
@@ -2651,7 +2649,7 @@ function _mapaCliqueNovoLocal(clientX, clientY) {
   fetch(`${SUPA_URL}/rest/v1/map_locais`, {
     method:'POST',
     headers:{...SUPA_HEADERS,'Prefer':'resolution=merge-duplicates'},
-    body: JSON.stringify({local_id:id, nome, tipo, descricao:'', x:parseFloat(xPct), y:yAntigo(parseFloat(yPct)), excluido:false})
+    body: JSON.stringify({local_id:id, nome, tipo, descricao:'', x:xAntigo(parseFloat(xPct)), y:yAntigo(parseFloat(yPct)), excluido:false})
   });
   // Cria ficha vazia (a posição já foi gravada em map_locais acima)
   fetch(`${SUPA_URL}/rest/v1/map_local_fichas`, {
@@ -3154,7 +3152,7 @@ function initMapaPanZoom() {
   // Escala mínima = cobrir a tela inteira (cover), nunca deixar vão vazio.
   // Antes usava Math.min (contain), que encolhe a imagem até ela caber
   // inteira nas duas dimensões — como o mapa é bem mais largo que alto
-  // (1400×674) e a tela do celular é estreita e alta, isso deixava a
+  // e a tela do celular é estreita e alta, isso deixava a
   // largura preenchida mas sobrava uma faixa vazia embaixo (a cor de fundo
   // do .mapa-wrap aparecendo). Math.max (cover) escala pra preencher as
   // duas dimensões, cortando o excesso — é o comportamento esperado pra
@@ -3191,7 +3189,7 @@ function initMapaPanZoom() {
       // reaproveitado à força no celular (tela estreita) e vice-versa,
       // fazendo a "câmera" mostrar um pedaço torto do mapa (os pins não se
       // moviam, só pareciam fora do lugar porque o enquadramento tava errado).
-      localStorage.setItem('mapa_view_v3', JSON.stringify({
+      localStorage.setItem('mapa_view_v4', JSON.stringify({
         scale: _mapaScale, panX: _mapaPanX, panY: _mapaPanY,
         wW: wrap.clientWidth, wH: wrap.clientHeight
       }));
@@ -3228,9 +3226,9 @@ function initMapaPanZoom() {
     // dá a impressão de que os pins "pularam de lugar".
     let restored = false;
     try {
-      // v2: chave renomeada para descartar câmeras salvas antes do fix do
+      // v4: chave renomeada na troca da imagem (2000 px de largura). Antes, v2: renomeada para descartar câmeras salvas antes do fix do
       // padding de .page (que media clientWidth/Height do container errado).
-      const saved = JSON.parse(localStorage.getItem('mapa_view_v3') || 'null');
+      const saved = JSON.parse(localStorage.getItem('mapa_view_v4') || 'null');
       const tolX = wrap.clientWidth  * 0.2;
       const tolY = wrap.clientHeight * 0.2;
       const telaCompativel = saved && typeof saved.wW === 'number' && typeof saved.wH === 'number'
@@ -3758,7 +3756,7 @@ async function carregarMapaLocaisCustom() {
         if (c.nome)  l.nome  = c.nome;
         if (c.tipo)  l.tipo  = c.tipo;
         if (c.desc)  l.desc  = c.desc;
-        if (c.x != null) l.x = c.x;
+        if (c.x != null) l.x = xNovo(c.x);
         if (c.y != null) l.y = yNovo(c.y);
         if (c.excluido) l._excluido = true;
       }
@@ -4695,6 +4693,7 @@ body.rt-marca-o .mapa-wrap{cursor:crosshair}
 .rt-vj-tag.pokemon{color:#15803d}
 .rt-vj-toggle{margin-top:8px}
 </style>
+<script src="/lib/mapa_coord.js"></script>
 <script src="/locais.js"></script>
 <script src="/weathercast/wc_icones.js"></script>
 <script src="/weathercast/weathercast_calc.js"></script>

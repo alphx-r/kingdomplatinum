@@ -13,7 +13,7 @@
    (achado pelo nome) quando ele está dentro de alguma zona desenhada.
    ══════════════════════════════════════════════════════════════ */
 (function (g) {
-  const W = 1400, H = 819;   // imagem do mapa atual (mapa_nendo.png); a rede guarda tudo em % dela
+  const W = 2000, H = 819;   // imagem do mapa atual (igual a lib/mapa_coord.js); a rede guarda tudo em % dela
 
   // Modelos de eventos naturais. efeito = velocidade que sobra nas viagens (null = fechado).
   const EV_NATURAIS = [
@@ -132,7 +132,7 @@
   }
 
   // ── Liga o Weather Cast ao mapa ──
-  // locaisMapa: [{ id, nome, x, y }] com y JÁ no mapa atual (map_locais guarda o mapa antigo: use yNovo).
+  // locaisMapa: [{ id, nome, x, y }] JÁ no mapa atual (map_locais guarda o mapa antigo: converta com KPMapaCoord).
   // o.pins: pins norte/sul no mapa atual ({ norte:{x,y,ajuste}, sul }); o.overridesReais: eventos do Weather Cast.
   // Um local do Weather Cast é achado no mapa pelo nome (ou pelo id do mapa = nome sem espaços).
   function ligar(WC, rede, locaisMapa, o) {
@@ -153,8 +153,6 @@
     return { nat, areaEv, pontoDe };
   }
 
-  // map_locais e map_climate_pontos guardam y no mapa antigo (1400×674); o mapa atual é o mesmo, 110 px mais alto
-  const yNovo = y => (Number(y) * 674 / 100 + 110) / 819 * 100;
-  g.ClimaMapa = { W, H, yNovo, EV_NATURAIS, evModelo, TERRENO_MICRO, hashS, diaNum, diaStr, hojeStr, dentro, centroide,
+  g.ClimaMapa = { W, H, EV_NATURAIS, evModelo, TERRENO_MICRO, hashS, diaNum, diaStr, hojeStr, dentro, centroide,
     microLista, opts, evDaArea, areasComEv, nomeArea, eventoDeArea, eventosNaturais, eventosDeArea, eventosAreaEm, overrides, ligar };
 })(typeof window !== 'undefined' ? window : globalThis);
