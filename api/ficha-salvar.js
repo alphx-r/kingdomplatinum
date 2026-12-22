@@ -18,6 +18,7 @@ const BK = require('./_bank');       // Chrysos Bank e Banco de Nendo em JSON (d
 const PV = require('./_provas');     // Provas de Valor (página editável) em JSON (data/provasdevalor.json)
 const MP = require('./_mapa');       // Mapa de Nendo: rede de rotas e viagens em JSON (data/mapa/...)
 const LC = require('./_locais');     // Cadastro único de locais (data/locais.json)
+const KH = require('./_khionepost'); // cartas ao Papai Noel em JSON (data/khionepost/...)
 // Uma função só (plano Hobby da Vercel: máx. 12 funções):
 //   GET  /api/ficha-salvar?lista=1      -> data/index.json
 //   GET  /api/ficha-salvar?slug=zach    -> data/fichas/zach.json
@@ -484,6 +485,7 @@ module.exports = async (req, res) => {
       if (q.provas) return await PV.obter(res);
       if (q.mapa) return await MP.obter(res);
       if (q.locais) return await LC.obter(res);
+      if (q.khione) return await KH.obter(q.khione, res);
       if (q.npcs) return await NP.lista(res);
       if (q.npc) return await NP.obter(q.npc, res);
       if (q.npchist) return await NP.historico(q.npchist, res);
@@ -508,6 +510,7 @@ module.exports = async (req, res) => {
     const b = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
     const { action = 'save', token, slug } = b;
     if (action === 'staff_salvar') return await ST.salvar(b, res);   // chefe/ADM editam a equipe (nome+senha do player)
+    if (action === 'khione_postar') return await KH.postar(b, res);   // qualquer visitante posta uma carta
     if (action === 'atribuir') return await atribuir(b, res);   // usa nome+senha do ADM, não o token das fichas
     if (action === 'imagem_evento') return await imagemEvento(b, res);   // imagem do evento do index (nome+senha do ADM)
     if (/^berries_/.test(action)) return await BR.acao(action, b, res);   // ADM edita as berries com nome+senha do player
