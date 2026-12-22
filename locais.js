@@ -1,6 +1,6 @@
 /* locais.js — Cadastro ÚNICO de locais de Nendo (data/locais.json no repositório de dados).
    Mapa, Weather Cast, rolador, National Dex e NPCs leem a MESMA lista; qualquer página cria/edita o mesmo registro.
-   Uso:  <script src="/admin-player.js"></script>  (para gravar)   <script src="/locais.js"></script>
+   Uso:  <script src="/admin-player.js"></script>  (para gravar)   <script src="/lib/mapa_coord.js"></script> <script src="/locais.js"></script>
      await KPLocais.carregar()          -> lista de locais (cache na página; {fresh:true} relê do servidor)
      KPLocais.achar('Krakatoa Vulkan')  -> local pelo nome, apelido ou id (ignora acento, espaço e maiúscula)
      KPLocais.semPin()                  -> locais sem pin no mapa (mostrar o aviso "Pin não colocado no mapa")
@@ -31,6 +31,7 @@
   function lista() { return (DOC && DOC.locais) || []; }
   function aplicar(doc) {
     if (!doc || !Array.isArray(doc.locais)) return;
+    KPMapaCoord.locais(doc);   // arquivo ainda na imagem antiga do mapa (reserva pelo raw)
     doc.locais.forEach(function (l) { l.x = l.x == null ? null : +l.x; l.y = l.y == null ? null : +l.y; l.clima = l.clima || {}; l.rolador = l.rolador || {}; l.npc = l.npc || {}; l.apelidos = l.apelidos || []; });
     DOC = doc; emitir();
   }
@@ -75,7 +76,7 @@
     if (!window.KPAdm || !KPAdm.cred) return Promise.reject(new Error('Faça login como administração para editar locais.'));
     return KPAdm.cred(msg || 'Confirme a senha do seu player para salvar os locais.').then(function (c) {
       if (!c) throw new Error('Cancelado.');
-      body.adm_nome = c.n; body.adm_senha = c.s;
+      body.adm_nome = c.n; body.adm_senha = c.s; body.mapa = KPMapaCoord.ATUAL;
       return fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (!r.ok) { if (r.status === 401 || r.status === 403) KPAdm.credLimpar(); throw new Error(j.error || 'Erro ' + r.status); }
@@ -260,7 +261,6 @@
     'Natureza': ['Temperature Forest', 'Brutal Jungle', 'Soul Forest', 'Eternal Swamp', 'Shallow Valley', 'Twinlake', 'Bittersweet River', 'Krakatoa Vulcan', 'Aurora Beach'],
     'Ilhas': ['Trulyce Isle', 'Hartford Island']
   };
-  var yNovo = function (y) { return Math.round((Number(y) * 674 / 100 + 110) / 819 * 100 * 1000) / 1000; };
   function getJ(url, h) { return fetch(url, { headers: h }).then(function (r) { if (!r.ok) throw new Error(url.split('/rest/v1/')[1] || url); return r.json(); }); }
   function importar(o) {
     o = o || {};
@@ -293,7 +293,7 @@
         var l = pega(m.nome); if (!l) return;
         l.id = m.local_id; l.tipo = m.tipo || ''; l.fontes.mapa = 1;
         var x = m.x, y = m.y;
-        if (Number.isFinite(parseFloat(x)) && Number.isFinite(parseFloat(y))) { l.x = Math.round(parseFloat(x) * 1000) / 1000; l.y = yNovo(parseFloat(y)); }
+        if (Number.isFinite(parseFloat(x)) && Number.isFinite(parseFloat(y))) { l.x = KPMapaCoord.x(parseFloat(x), 1); l.y = KPMapaCoord.y(parseFloat(y), 1); }
         var lc = (rede.lugares_clima || {})[m.local_id]; if (lc) { if (lc.camada) l.clima.camada = lc.camada; if (lc.altitude != null) l.clima.altitude = lc.altitude; }
       });
       wc.forEach(function (w) {

@@ -2,7 +2,7 @@
 // Fica no repositório de dados, em data/locais.json. Mapa, Weather Cast, rolador, National Dex e NPCs leem daqui:
 // cada local tem um id fixo (o mesmo id do pin do mapa, ex.: "koencity") e qualquer página cria/edita o MESMO registro.
 //
-// GET  /api/ficha-salvar?locais=1                          -> { versao, atualizado_em, locais:[...] }
+// GET  /api/ficha-salvar?locais=1                          -> { versao, mapa, atualizado_em, locais:[...] }
 // POST { action:'locais_salvar', adm_nome, adm_senha, local }              -> cria ou atualiza 1 local (por id)
 // POST { action:'locais_salvar', adm_nome, adm_senha, locais:[...] }       -> vários de uma vez (ex.: posições do mapa)
 // POST { action:'locais_apagar', adm_nome, adm_senha, id }
@@ -12,6 +12,7 @@
 // Quem grava: chefe e ADMs, ou MOD dos sites "mapa", "weathercast" ou "nationaldex".
 const { readFile, commit } = require('./_gh');
 const ST = require('./_staff');
+const MC = require('../lib/mapa_coord');
 
 const ARQ = 'data/locais.json';
 const SITES = ['mapa', 'weathercast', 'nationaldex'];
@@ -20,7 +21,7 @@ const TIPOS = ['cidade', 'rota', 'natureza', 'caverna', 'construcao'];
 const erro = (status, message) => Object.assign(new Error(message), { status });
 const parse = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 const txt = (v, max = 120) => (v == null ? '' : String(v)).trim().slice(0, max);
-const num = v => (v === '' || v == null || !Number.isFinite(+v) ? null : Math.round(+v * 1000) / 1000);
+const num = v => (v === '' || v == null || !Number.isFinite(+v) ? null : Math.round(+v * 1e5) / 1e5);
 
 async function staffDe(b, soAdmin) {
   const eu = await ST.verificarPlayer(b.adm_nome, b.adm_senha);
@@ -47,7 +48,7 @@ function limpa(l) {
     apelidos: [...new Set((Array.isArray(l.apelidos) ? l.apelidos : []).map(a => txt(a, 80)).filter(a => a && a !== nome))].slice(0, 20),
     tipo: TIPOS.includes(l.tipo) ? l.tipo : txt(l.tipo, 30),
     pai: ID.test(txt(l.pai, 60)) ? txt(l.pai, 60) : '',
-    x: num(l.x), y: num(l.y),   // % da imagem atual do mapa (mapa_nendo.png); null = pin ainda não colocado
+    x: num(l.x), y: num(l.y),   // % da imagem atual do mapa (lib/mapa_coord.js); null = pin ainda não colocado
     clima: {
       weathercast: c.weathercast !== false,
       camada: c.camada === 'subterraneo' ? 'subterraneo' : 'superficie',
@@ -62,20 +63,31 @@ function limpa(l) {
   return out;
 }
 
-async function ler(ref) { return parse(await readFile(ARQ, ref)) || { versao: 1, locais: [] }; }
+// gravado com a imagem antiga do mapa (campo `mapa` ausente ou menor): convertido na leitura
+async function ler(ref) { return MC.locais(parse(await readFile(ARQ, ref)) || { versao: 1, mapa: MC.ATUAL, locais: [] }); }
+// Página aberta antes da troca da imagem: as posições dela são da imagem antiga.
+function conferePagina(versao) { if (Number(versao) !== MC.ATUAL) throw erro(409, 'A imagem do mapa foi trocada. Recarregue a página e faça a mudança de novo.'); }
+// A prévia da Vercel usa os mesmos dados do site: enquanto o site estiver na imagem antiga, a prévia não grava posições.
+async function guardaPrevia(ref) {
+  if (process.env.VERCEL_ENV !== 'preview') return;
+  const d = parse(await readFile(ARQ, ref));
+  if (d && !(d.mapa >= MC.ATUAL)) throw erro(409, 'Esta prévia usa a imagem nova do mapa e não pode gravar por cima dos dados do site.');
+}
 
 async function obter(res) {
-  const t = await readFile(ARQ);
+  const doc = await ler();
   res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
-  return res.status(200).send(t || JSON.stringify({ versao: 1, locais: [] }));
+  return res.status(200).json(doc);
 }
 
 async function salvar(b, res) {
   const eu = await staffDe(b);
+  conferePagina(b.mapa);
   const novos = (Array.isArray(b.locais) ? b.locais : [b.local]).map(limpa);
   if (!novos.length || novos.length > 300) throw erro(400, 'Nada para salvar.');
   let doc = null;
   await commit(async parent => {
+    await guardaPrevia(parent);
     doc = await ler(parent);
     const lista = Array.isArray(doc.locais) ? doc.locais : [];
     for (const l of novos) {
@@ -91,7 +103,7 @@ async function salvar(b, res) {
       } else lista.push({ ...l, criado_em: new Date().toISOString() });
     }
     lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-    doc = { versao: 1, atualizado_em: new Date().toISOString(), locais: lista };
+    doc = { versao: 1, mapa: MC.ATUAL, atualizado_em: new Date().toISOString(), locais: lista };
     return [{ path: ARQ, content: JSON.stringify(doc, null, 1) }];
   }, `locais: ${novos.length === 1 ? novos[0].nome : novos.length + ' locais'} (${eu.nome})`);
   return res.json({ ok: true, ...doc });
@@ -102,6 +114,7 @@ async function apagar(b, res) {
   const id = txt(b.id, 60);
   let doc = null, nome = id;
   await commit(async parent => {
+    await guardaPrevia(parent);
     doc = await ler(parent);
     const l = (doc.locais || []).find(x => x.id === id);
     if (!l) throw erro(404, 'Local não encontrado.');
@@ -115,11 +128,13 @@ async function apagar(b, res) {
 
 async function importar(b, res) {
   const eu = await staffDe(b, true);
+  conferePagina(b.mapa);
   if (!Array.isArray(b.locais) || !b.locais.length || b.locais.length > 500) throw erro(400, 'Lista inválida.');
   const lista = b.locais.map(limpa), vistos = new Set();
   for (const l of lista) { if (vistos.has(l.id)) throw erro(400, 'Id repetido: ' + l.id); vistos.add(l.id); l.criado_em = new Date().toISOString(); }
   lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-  const doc = { versao: 1, atualizado_em: new Date().toISOString(), importado_por: eu.nome, locais: lista };
+  const doc = { versao: 1, mapa: MC.ATUAL, atualizado_em: new Date().toISOString(), importado_por: eu.nome, locais: lista };
+  await guardaPrevia();
   await commit(async () => [{ path: ARQ, content: JSON.stringify(doc, null, 1) }], `locais: importação inicial (${eu.nome})`);
   return res.json({ ok: true, ...doc });
 }

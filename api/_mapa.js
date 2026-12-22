@@ -17,6 +17,7 @@ const { readFile, commit } = require('./_gh');
 const { aplicar } = require('./_itens');
 const { entradas, eventosItens, mudancaHist } = require('./_historico');
 const ST = require('./_staff');
+const MC = require('../lib/mapa_coord');
 
 const REDE = 'data/mapa/rede.json', VIAG = 'data/mapa/viagens.json';
 const MAX_REDE = 3 * 1024 * 1024;    // corpo da Vercel: 4,5 MB
@@ -24,6 +25,18 @@ const POR_FICHA = 30;                // registros guardados por personagem (diá
 const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
 const erro = (status, message) => Object.assign(new Error(message), { status });
 const parse = t => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
+// Os arquivos gravados com a imagem antiga do mapa (campo `mapa` menor que o atual) são convertidos na leitura e
+// ficam na versão nova na próxima gravação.
+const lerRede = async ref => MC.rede(parse(await readFile(REDE, ref)));
+const lerViag = async ref => MC.viagens(parse(await readFile(VIAG, ref)) || {}, 3);
+// Página aberta antes da troca da imagem: as posições dela são da imagem antiga.
+function conferePagina(versao) { if (Number(versao) !== MC.ATUAL) throw erro(409, 'A imagem do mapa foi trocada. Recarregue a página e faça a mudança de novo'); }
+// A prévia da Vercel usa os mesmos dados do site: enquanto o site estiver na imagem antiga, a prévia não grava posições.
+async function guardaPrevia(arquivo, ref) {
+  if (process.env.VERCEL_ENV !== 'preview') return;
+  const d = parse(await readFile(arquivo, ref));
+  if (d && !(d.mapa >= MC.ATUAL)) throw erro(409, 'Esta prévia usa a imagem nova do mapa e não pode gravar por cima dos dados do site');
+}
 const marca = (arr, extra) => Array.isArray(arr) ? arr.map(e => (e && typeof e === 'object' ? { ...e, ...extra } : e)) : arr;
 
 async function staffDe(b) {
@@ -36,10 +49,9 @@ async function staffDe(b) {
 }
 
 async function obter(res) {
-  const [r, v] = await Promise.all([readFile(REDE), readFile(VIAG)]);
+  const [rede, vj] = await Promise.all([lerRede(), lerViag()]);
   res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10');
-  const vj = parse(v) || {};
-  return res.status(200).json({ rede: parse(r), viagens: vj.viagens || [], convites: vivos(vj.convites) });
+  return res.status(200).json({ mapa: MC.ATUAL, rede, viagens: vj.viagens || [], convites: vivos(vj.convites) });
 }
 
 // ---------- rede (só administração) ----------
@@ -48,6 +60,8 @@ async function salvarRede(b, res) {
   if (!eu) throw erro(401, 'Confirme a senha do seu player.');
   const rede = b.rede;
   if (!rede || typeof rede !== 'object' || !Array.isArray(rede.trechos)) throw erro(400, 'Rede inválida.');
+  conferePagina(rede.mapa);
+  await guardaPrevia(REDE);
   delete rede._locais;
   const txt = JSON.stringify(rede);
   if (txt.length > MAX_REDE) throw erro(413, 'A rede ficou grande demais para salvar.');
@@ -64,7 +78,8 @@ async function eventoNatural(b, res) {
   if (!/^nat-[a-z]+-[\w-]+-\-?\d+$/i.test(id)) throw erro(400, 'Evento inválido.');
   let lista = null;
   await commit(async parent => {
-    const rede = parse(await readFile(REDE, parent));
+    await guardaPrevia(REDE, parent);
+    const rede = await lerRede(parent);
     if (!rede) throw erro(404, 'O mapa ainda não tem rede salva.');
     const l = new Set(rede.eventos_cancelados || []);
     if (b.cancelar === false) l.delete(id); else l.add(id);
@@ -95,8 +110,8 @@ function podar(lista) {
 }
 
 // Flying Táxi: por pessoa = tarifa base + km voado × tarifa por km (arredondado a C$ 10), igual ao mapa.
-// km = comprimento das peças de voo (coordenadas em % da imagem 1400×819) × km por px da rede.
-const IMG_W = 1400, IMG_H = 819;
+// km = comprimento das peças de voo (coordenadas em % da imagem atual do mapa) × km por px da rede.
+const IMG_W = MC.W, IMG_H = MC.H;
 function precoTaxi(v, rede) {
   if (v.tid !== 'voo') return 0;
   const kmPx = Number(rede.km_por_px) > 0 ? Number(rede.km_por_px) : 0.25;
@@ -155,12 +170,13 @@ async function aplicarCobrancas(cobrar, parent, por) {
 async function salvarViagens(b, res, ctx) {
   const salvar = (Array.isArray(b.salvar) ? b.salvar : []).slice(0, 50).map(limpaViagem);
   const remover = new Set((Array.isArray(b.remover) ? b.remover : []).map(String).slice(0, 50));
-  if (!salvar.length && !remover.size) return res.json({ ok: true, viagens: (parse(await readFile(VIAG)) || {}).viagens || [] });
+  if (!salvar.length && !remover.size) return res.json({ ok: true, viagens: (await lerViag()).viagens || [] });
+  if (salvar.length) conferePagina(b.mapa);
   const adm = await staffDe(b);
   const token = typeof b.token === 'string' && b.token ? b.token : null;
   if (!adm && !token) throw erro(401, 'Entre no Fichário com o seu player para viajar.');
 
-  const atual = (parse(await readFile(VIAG)) || {}).viagens || [];
+  const atual = (await lerViag()).viagens || [];
   const porId = new Map(atual.map(v => [v.id, v]));
   const agora = Date.now();
 
@@ -199,12 +215,13 @@ async function salvarViagens(b, res, ctx) {
 
   let viagens = null; const fichasNovas = [];
   await commit(async parent => {
-    const conv = parse(await readFile(VIAG, parent)) || {}, base = conv.viagens || [];
+    await guardaPrevia(VIAG, parent);
+    const conv = await lerViag(parent), base = conv.viagens || [];
     const m = new Map(base.map(v => [v.id, v]));
     for (const id of remover) m.delete(id);
     for (const v of salvar) m.set(v.id, v);
     viagens = podar([...m.values()]);
-    const ch = [{ path: VIAG, content: JSON.stringify({ ...conv, viagens, convites: vivos(conv.convites), atualizado_em: new Date().toISOString() }) }];
+    const ch = [{ path: VIAG, content: JSON.stringify({ ...conv, mapa: MC.ATUAL, viagens, convites: vivos(conv.convites), atualizado_em: new Date().toISOString() }) }];
     fichasNovas.length = 0;
     const r = await aplicarCobrancas(cobrar, parent, b.por);
     ch.push(...r.ch); fichasNovas.push(...r.fichas);
@@ -245,6 +262,7 @@ async function convite(b, res, ctx) {
   let resposta = null, fichasNovas = [];
 
   if (op === 'criar') {
+    conferePagina(b.mapa);
     const v = limpaViagem(b.viagem);
     if (ehMarco(v) || v.colocado || v.simulada) throw erro(400, 'Convite inválido.');
     if (!(await dono(v.ficha))) throw erro(403, 'O líder da viagem precisa ser um personagem seu.');
@@ -255,11 +273,12 @@ async function convite(b, res, ctx) {
     for (const s of convidados) if (!membros.includes(s)) throw erro(400, 'Convidado fora do grupo.');
     const c = { id: 'c' + v.id, viagem: v, estados: Object.fromEntries(convidados.map(s => [s, 'pendente'])), criado: Date.now(), estado: 'pendente', por: b.por || null };
     await commit(async parent => {
-      const vj = parse(await readFile(VIAG, parent)) || {};
+      await guardaPrevia(VIAG, parent);
+      const vj = await lerViag(parent);
       const lista = vivos(vj.convites).filter(x => x.id !== c.id);
       if (lista.some(x => x.estado === 'pendente' && x.viagem.ficha === v.ficha)) throw erro(409, 'Este personagem já tem um convite de viagem esperando resposta.');
       lista.push(c); resposta = lista;
-      return [{ path: VIAG, content: JSON.stringify({ ...vj, convites: lista, atualizado_em: new Date().toISOString() }) }];
+      return [{ path: VIAG, content: JSON.stringify({ ...vj, mapa: MC.ATUAL, convites: lista, atualizado_em: new Date().toISOString() }) }];
     }, `mapa: convite de viagem (${v.nome || v.ficha})`);
     return res.json({ ok: true, convites: resposta });
   }
@@ -269,13 +288,14 @@ async function convite(b, res, ctx) {
     const ok = op === 'cancelar' ? null : String(b.resposta) === 'aceitar';
     let viagens = null, ativada = false;
     // confere a permissão antes de abrir o commit (o donoOk consulta o Supabase)
-    const pre = (vivos((parse(await readFile(VIAG)) || {}).convites)).find(x => x.id === id);
+    const pre = (vivos((await lerViag()).convites)).find(x => x.id === id);
     if (!pre || pre.estado !== 'pendente') throw erro(404, 'Este convite não existe mais.');
     if (op === 'cancelar') { if (!(await dono(pre.viagem.ficha))) throw erro(403, 'Só o dono do líder pode cancelar o convite.'); }
     else { if (!(slug in pre.estados)) throw erro(400, 'Este personagem não foi convidado.'); if (!(await dono(slug))) throw erro(403, 'Só o dono do personagem pode responder.'); }
     const rede = pre.viagem.tid === 'voo' ? (parse(await readFile(REDE)) || {}) : null;
     await commit(async parent => {
-      const vj = parse(await readFile(VIAG, parent)) || {};
+      await guardaPrevia(VIAG, parent);
+      const vj = await lerViag(parent);
       const lista = vivos(vj.convites), c = lista.find(x => x.id === id);
       if (!c || c.estado !== 'pendente') throw erro(404, 'Este convite não existe mais.');
       const agora = Date.now();
@@ -296,7 +316,7 @@ async function convite(b, res, ctx) {
         c.estado = 'aceito'; c.fim = agora; ativada = true;
       }
       viagens = base; resposta = lista;
-      ch.unshift({ path: VIAG, content: JSON.stringify({ ...vj, viagens: base, convites: lista, atualizado_em: new Date().toISOString() }) });
+      ch.unshift({ path: VIAG, content: JSON.stringify({ ...vj, mapa: MC.ATUAL, viagens: base, convites: lista, atualizado_em: new Date().toISOString() }) });
       return ch;
     }, `mapa: convite de viagem ${op === 'cancelar' ? 'cancelado' : ok ? 'aceito' : 'recusado'}`);
     if (token) for (const f of fichasNovas) {
