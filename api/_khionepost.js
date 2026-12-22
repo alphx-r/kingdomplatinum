@@ -1,14 +1,49 @@
 // Khione Post: cartas ao Papai Noel (arquivo com "_" não conta como função na Vercel)
 // data/khionepost/index.json        -> [{id, criada}]
-// data/khionepost/cartas/<id>.json  -> a carta completa
+// data/khionepost/cartas/<id>.json  -> a carta completa (pública no mural)
 const { readFile, commit } = require('./_gh');
+const { randomInt } = require('crypto');
 
 const INDICE = 'data/khionepost/index.json';
 const PRAZO = Date.parse('2026-12-24T23:59:59-03:00');
 const codigo = id => 'KP-' + String(id).padStart(4, '0');
 
-// GET ?khione=<número>  -> só a data de postagem, nunca o texto
+// Só devolve campos conhecidos: a carta é escrita por qualquer visitante e vira HTML no mural
+const txt = (v, n = 4000) => String(v ?? '').slice(0, n);
+const um = (v, ops) => ops.includes(v) ? v : ops[0];
+const lista_ = v => Array.isArray(v) ? v.slice(0, 30) : [];
+const pct = v => Math.max(0, Math.min(100, Number(v) || 0));
+const bloco = k => {
+  const t = um(k && k.t, ['text', 'ps', 'wish', 'deeds', 'draw']);
+  if (t === 'wish') return { t, items: lista_(k.items).map(i => ({ v: txt(i && i.v, 300), n: Math.max(1, Math.min(3, parseInt(i && i.n, 10) || 1)) })) };
+  if (t === 'deeds') return { t, items: lista_(k.items).map(i => txt(i, 300)) };
+  if (t === 'draw') return { t, v: /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(k.v) ? k.v : '' };
+  return { t, v: txt(k && k.v) };
+};
+const limpar = ({ id, criada, carta: c }) => ({
+  id: 'srv' + Number(id), proto: codigo(Number(id)), kind: 'pc', date: txt(criada, 10),
+  from: txt(c.from, 80), place: txt(c.place, 80), to: txt(c.to, 60), greet: txt(c.greet, 80), close: txt(c.close, 80),
+  frame: um(c.frame, ['vermelha', 'verde', 'azul', 'dourada', 'mista']), gar: um(c.gar, ['azevinho', 'pinheiro', 'luzes']),
+  ink: um(c.ink, ['Caveat', 'Kalam', 'Máquina']),
+  stickers: lista_(c.stickers).map(s => ({ e: txt(s && s.e, 8), x: pct(s && s.x), y: pct(s && s.y) })),
+  blocks: lista_(c.blocks).map(bloco)
+});
+
+// GET ?khione=mural  -> as 200 cartas mais recentes
+const mural = async res => {
+  const ids = JSON.parse(await readFile(INDICE) || '[]').slice(-200);
+  const cartas = [];
+  for (let i = 0; i < ids.length; i += 10) {
+    const textos = await Promise.all(ids.slice(i, i + 10).map(x => readFile(`data/khionepost/cartas/${x.id}.json`)));
+    for (const t of textos) if (t) cartas.push(limpar(JSON.parse(t)));
+  }
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60');
+  return res.json(cartas);
+};
+
+// GET ?khione=<número>  -> só a data de postagem
 exports.obter = async (id, res) => {
+  if (id === 'mural') return mural(res);
   res.setHeader('Cache-Control', 'no-store');
   const lista = JSON.parse(await readFile(INDICE) || '[]');
   const c = lista.find(x => x.id === Number(id));
@@ -25,7 +60,7 @@ exports.postar = async (b, res) => {
   let id;
   await commit(async parent => {
     const lista = JSON.parse(await readFile(INDICE, parent) || '[]');
-    id = lista.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    do id = randomInt(100000, 1000000); while (lista.some(x => x.id === id));
     const criada = new Date().toISOString();
     lista.push({ id, criada });
     return [
