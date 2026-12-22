@@ -320,7 +320,7 @@ html body .tabs .tab.on:where(:not(#kp-rol, #kp-rol *)),html body .pmtabs button
 #nf input[type=file]::file-selector-button{border:0;border-radius:6px;padding:6px 12px;margin-right:10px;background:var(--brand);color:#fff;font-weight:700;cursor:pointer}
 #nf .lk{margin-top:8px;font-size:12px}
 </style>
-<style>#nf[data-fmt=livre] .nf-sec:has(#nv),#nf[data-fmt=livre] .nf-sec:has(#na),#nf[data-fmt=livre] .nf-sec:has(#npk),#nf[data-fmt=livre] .nf-sub:has(+.chips [data-g=f]),#nf[data-fmt=livre] .chips:has([data-g=f]),#nf[data-fmt=livre] #fdesc{display:none}</style><dialog id="dlg"></dialog>
+<style>#nf>[hidden],#app>[hidden]{display:none!important}#nf[data-fmt=livre] .nf-sec:has(#nv),#nf[data-fmt=livre] .nf-sec:has(#na),#nf[data-fmt=livre] .nf-sec:has(#npk),#nf[data-fmt=livre] .nf-sub:has(+.chips [data-g=f]),#nf[data-fmt=livre] .chips:has([data-g=f]),#nf[data-fmt=livre] #fdesc{display:none}</style><dialog id="dlg"></dialog>
 
 <style>
 #kp-rol{--sidenav-w:64px;--sidenav-w-open:220px}
@@ -7812,7 +7812,13 @@ const TIPOS_EVENTO_CFG = {
 /* Criar/editar evento de RPG (encontro e dados), o mesmo formato do admin do index */
 window.kpEvForm=async function(slugAtual){
   if(!canEdit())return;
-  const d=document.getElementById('dlg'),q=i=>d.querySelector('#'+i);
+  const host=document.getElementById(slugAtual?'dlg':'nf');if(!host)return;
+  const cartoes=slugAtual?[]:[...host.querySelectorAll('.nf-tp')];
+  const marcar=i=>cartoes.forEach((x,k)=>x.classList.toggle('on',k===i));
+  const trocar=ver=>{[...host.children].forEach(x=>{if(!x.matches('h3,.nf-tipos'))x.hidden=x.classList.contains('er-host')?!ver:ver});const rol=document.getElementById('kp-rol');if(slugAtual&&rol)rol.hidden=ver;marcar(ver?1:0)};
+  if(cartoes[0])cartoes[0].onclick=()=>trocar(false);
+  if(!slugAtual&&host.querySelector('.er-host'))return trocar(true);
+  const d=slugAtual?host:document.createElement('div'),q=i=>d.querySelector('#'+i);
   const ev=slugAtual?(await sb(`eventos?slug=eq.${encodeURIComponent(slugAtual)}&limit=1`))[0]:null;
   if(slugAtual&&!ev)return toast('Não foi possível carregar o evento.');
   const locais=(await dbGet('biomas')).map(b=>b.name||b.nome).filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR'));
@@ -7820,7 +7826,7 @@ window.kpEvForm=async function(slugAtual){
   const campo=(id,rot,val,tipo='text',extra='')=>`<label class="fl">${rot}<input class="in" id="${id}" type="${tipo}" value="${h(val)}" ${extra}></label>`;
   const area=(id,rot,val)=>`<label class="fl">${rot}<textarea class="in" id="${id}" rows="4">${h(val)}</textarea></label>`;
   const chk=(id,rot,on)=>`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="${id}" ${on?'checked':''}>${rot}</label>`;
-  d.className='ed';
+  d.className=slugAtual?'ed':'er-host';
   d.innerHTML=`<style>#dlg:has(.er){width:min(760px,96vw);max-width:96vw;max-height:92vh}
 .er{display:flex;flex-direction:column;gap:14px;text-align:left}.er h3{margin:0}
 .er-tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:2px solid var(--border);flex:none}
@@ -7831,7 +7837,7 @@ window.kpEvForm=async function(slugAtual){
 .er .fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
 .er fieldset{border:1.5px solid var(--border);border-radius:10px;padding:14px;margin:0;min-width:0}.er legend{font-weight:700;padding:0 6px}
 .er-pe{position:sticky;bottom:0;background:var(--surface,#fff);border-top:1px solid var(--border);padding:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.er-pe .msg{flex:1;margin:0;color:#b42318}</style><div class="er"><h3>${ev?'Editar':'Novo'} evento de encontro e dados</h3>
+.er-pe .msg{flex:1;margin:0;color:#b42318}</style><div class="er"><h3>${ev?'Editar':'Novo'} evento com rolagens</h3>
   <div class="er-tabs" role="tablist">${[['geral','Geral'],['rol','Rolagens'],['pk','Pokémon'],['it','Itens'],['mes','Meses']].map(([k,t])=>`<button type="button" role="tab" data-t="${k}">${t}</button>`).join('')}</div>
   <div class="er-pg" data-p="geral"><label class="fl">O que o player faz<select class="in" id="er-tipo">${[['encontro','Rolar encontros'],['dados','Rolar dados'],['ambos','Encontros e dados']].map(([k,t])=>`<option value="${k}" ${(e.tipo||'encontro')===k?'selected':''}>${t}</option>`).join('')}</select></label>
   <div class="fg">${campo('er-nome','Nome',e.nome)}${campo('er-slug','Link (slug)',e.slug)}</div>
@@ -7888,7 +7894,7 @@ window.kpEvForm=async function(slugAtual){
     if(!$x('.v').checked||'visivel' in x.dado)o.visivel=$x('.v').checked;return o};
   const lerGrupos=async()=>{const db=await PK.load(),todos=typeof getEncounterUnits==='function'?getEncounterUnits(db):db,norm=t=>String(t||'').trim().toLowerCase();
     return blocos('er-grupos').map(x=>({...x.dado,nome:x.querySelector('.n').value.trim(),pokemons:linhas(x.querySelector('.l').value).map(n=>{const igual=k=>norm(k.nome||k.name)===norm(n),k=(x.dado.pokemons||[]).find(igual)||todos.find(igual);if(!k)throw new Error('Pokémon não encontrado: '+n);return k})}))};
-  q('er-x').onclick=()=>d.close();
+  q('er-x').onclick=()=>{if(slugAtual)return d.close();trocar(false);d.remove()};
   q('er-ok').onclick=async()=>{
     const v=i=>q(i).value.trim(),c=i=>q(i).checked,msg=t=>q('er-msg').textContent=t;
     const t=v('er-tipo'),nome=v('er-nome'),slug=limpa(v('er-slug')),ini=v('er-ini')||null,fim=v('er-fim')||ini;
@@ -7914,10 +7920,13 @@ window.kpEvForm=async function(slugAtual){
       if(igual.some(x=>x.id!==e.id))throw new Error('Outro evento já usa este link.');
       const r=ev?await dbPatch('eventos',`id=eq.${e.id}`,p):await dbPost('eventos',p);
       if(!r||!r[0])throw new Error('O banco não confirmou a gravação.');
-      d.close();history.replaceState(null,'',`/eventos#${slug}`);location.reload();
+      history.replaceState(null,'',`/eventos#${slug}`);location.reload();
     }catch(err){msg(err.message);q('er-ok').disabled=false}
   };
-  d.showModal();
+  if(slugAtual)return d.showModal();
+  if(host.querySelector('.er-host'))return;
+  d.querySelector('.er h3').hidden=true;
+  host.appendChild(d);trocar(true);
 };
 async function iniciarPaginaEvento(slug){
   loading(true);
@@ -9856,8 +9865,8 @@ return{async abrir(slug){await carregarAba('roller');await iniciarPaginaEvento(s
 .kpn-hero .kpn-info{flex:1;min-width:0}
 .kpn-hero h1{font-family:Cinzel,serif;color:#fff;font-size:22px;margin:0 0 8px}
 .kpn-hero .kpn-desc{white-space:pre-wrap;font-size:13px;line-height:1.5;color:#dcd9f0;margin:0 0 14px;text-align:justify}
-.kpn-pills{display:flex;flex-wrap:wrap;gap:10px}
-.kpn-pills span{background:#f3e2b6;color:#3d2a08;border-radius:999px;padding:6px 20px;font:700 12px Cinzel,serif}
+.kpn-pills{display:flex;flex-wrap:wrap;gap:6px 0;cursor:default}
+.kpn-pills span{color:#e6e4fb;font:600 13px/1.5 var(--font-body,sans-serif);padding:0 14px;border-left:1px solid rgba(255,255,255,.35)}.kpn-pills span:first-child{padding-left:0;border-left:0}
 .kpn-jog{margin-top:14px;border-top:1px solid #4d4689;padding-top:12px;font-size:13px}
 .kpn-jog summary{display:flex;flex-direction:column;cursor:pointer;position:relative;list-style:none}
 .kpn-jog summary::-webkit-details-marker{display:none}
@@ -10238,7 +10247,7 @@ function render(){
     if(!box.dataset.s){box.dataset.s=S.rid;KPRol.abrir(S.rid).catch(e=>{console.error(e);toast('Não foi possível abrir o evento.')})}
     return;
   }
-  $('#app').innerHTML=S.cur?detail(S.cur):list();
+  $('#app').innerHTML=S.cur?detail(S.cur)+(S.cur.jog?`<details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Jogabilidade</summary><p style="white-space:pre-wrap;margin:10px 0 0">${esc(S.cur.jog)}</p></details>`:''):list();
   if(S.criando&&!S.cur)lk();
 }
 const QI={
@@ -10474,7 +10483,7 @@ function novoForm(t){
     ?`<div class="nf-act" style="justify-content:space-between"><span style="display:flex;gap:10px;flex-wrap:wrap">${realAdmin()?`<button type="button" class="btn" onclick="$('#dlg').close();modsEvento()">Moderadores</button><button type="button" class="btn d" onclick="$('#dlg').close();excluir()">Excluir</button>`:''}</span><span style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn" onclick="$('#dlg').close()">Cancelar</button><button type="button" class="btn p" onclick="salvaEdicao()">Salvar</button></span></div>`
     :`<div class="nf-act"><button class="btn" onclick="S.criando=false;render()">Cancelar</button><button class="btn p" onclick="criar()">Criar evento</button></div>`;
   return`<div class="card" id="nf" data-eq="${S.eqp?'s':'n'}" data-fmt="${S.fmt}" style="${ed?'margin:0;border:0;box-shadow:none;padding:0':'margin-bottom:16px'}"><h3>${ed?'Editar evento':'Novo evento'}</h3>
-  ${ed?'':`<div class="nf-tipos"><div class="nf-tp on" aria-current="true"><b>Torneio ou competição</b><span>Inscrições, chaves, pontos, sorteios</span></div><button type="button" class="nf-tp" onclick="kpEvForm()"><b>Encontro e dados</b><span>Pokémon, itens e rolagens</span></button></div>`}
+  ${ed?'':`<div class="nf-tipos"><div class="nf-tp on" aria-current="true"><b>Torneio ou competição</b><span>Inscrições, chaves, pontos, sorteios</span></div><button type="button" class="nf-tp" onclick="kpEvForm()"><b>Eventos com rolagens</b><span>Pokémon, itens e rolagens</span></button></div>`}
   <div class="nf-sec first"><div class="nf-t">Identificação</div>
     <div class="nf-id"><label class="fl">Nome do evento<input class="in" id="nn" placeholder="Ex.: Xmas Cup" value="${esc(v('nome'))}" oninput="lk()"></label>
     <label class="fl">Link (slug)<input class="in" id="nslug" placeholder="xmascup" value="${esc(ed?t.id:'')}" oninput="lk('slug')" autocomplete="off"></label></div>
@@ -10483,7 +10492,7 @@ function novoForm(t){
     <label class="fl">ou cole um link<input class="in" type="url" id="nimgl" placeholder="https://..." value="${/^http/.test(v('img')||'')?esc(v('img')):''}" oninput="setCapa(this.value.trim())"></label></div>
     <input type="hidden" id="nimg" value="${esc(v('img'))}">
     <div id="ncapa" ${v('img')?'':'hidden'} style="margin:8px 0"><img src="${esc(v('img'))||'data:,'}" alt="Prévia da capa" style="width:120px;height:120px;object-fit:cover;border-radius:8px;display:block"><button type="button" class="btn" style="margin-top:6px" onclick="setCapa('');$('#nimgl').value=''">Remover capa</button></div>
-    <label class="fl" style="margin-top:12px">Descrição e regras<textarea class="in" id="ndc" rows="3" placeholder="Regras, premiação, observações...">${esc(v('desc'))}</textarea></label></div>
+    <label class="fl" style="margin-top:12px">Descrição e regras<textarea class="in" id="ndc" rows="3" placeholder="Regras, premiação, observações...">${esc(v('desc'))}</textarea></label><label class="fl" style="margin-top:12px">Jogabilidade <small style="font-weight:500">(como participar e regras)</small><textarea class="in" id="njg" rows="4">${esc(v('jog'))}</textarea></label></div>
   ${tipoSec}
   <div class="nf-sec"><div class="nf-t">Quando <i>o término é opcional</i></div>
     <div class="fg nf-2"><label class="fl">Início<input class="in" id="nd" type="datetime-local" value="${esc(v('data'))}"></label>
@@ -10547,7 +10556,7 @@ async function criar(){
   const nome=$('#nn').value.trim();if(!nome)return toast('Dê um nome ao evento');
   if(S.online){try{await loadList()}catch{}}   /* ids vêm da lista atual do servidor, não de uma cópia velha */
   const n=parseInt($('#nv').value,10);
-  const t={id:uid(slug($('#nslug')?.value||'')||nome),nome,formato:S.fmt==='nenhuma'?'sorteio':S.fmt,status:'inscricao',seed:$('#ns').value,img:$('#nimg').value.trim(),desc:$('#ndc').value.trim(),data:$('#nd').value,fim:$('#nf2').value,vagas:n>1?n:0,porPlayer:Math.max(1,parseInt($('#np').value,10)||1),md:parseInt($('#nm').value,10),aberta:$('#na').checked,inscAte:$('#nia').value,pkObrig:$('#npk').checked,pkVis:$('#npkv').checked,pkEsp:$('#npke').value.trim(),ambrosia:$('#namb').checked,part:[],m:[],champ:null,at:Date.now()};
+  const t={id:uid(slug($('#nslug')?.value||'')||nome),nome,formato:S.fmt==='nenhuma'?'sorteio':S.fmt,status:'inscricao',seed:$('#ns').value,img:$('#nimg').value.trim(),desc:$('#ndc').value.trim(),jog:$('#njg').value.trim(),data:$('#nd').value,fim:$('#nf2').value,vagas:n>1?n:0,porPlayer:Math.max(1,parseInt($('#np').value,10)||1),md:parseInt($('#nm').value,10),aberta:$('#na').checked,inscAte:$('#nia').value,pkObrig:$('#npk').checked,pkVis:$('#npkv').checked,pkEsp:$('#npke').value.trim(),ambrosia:$('#namb').checked,part:[],m:[],champ:null,at:Date.now()};
   if(t.formato==='livre')Object.assign(t,{status:'andamento',aberta:false,vagas:0,pkObrig:false});
   if(t.formato==='rr'||t.formato==='liga'){const g=(id,d)=>{const v=parseInt($(id).value,10);return Number.isFinite(v)?v:d};t.pv=g('#npv',3);t.pe=g('#npe',1);t.pd=g('#npd',0)}
   if(t.fim&&!t.data)return toast('Informe o início para definir o término');
@@ -10600,7 +10609,7 @@ async function salvaEdicao(){
   const mudouTipo=novoFmt!==t.formato||ne!==(t.nEquipes||0);
   if(mudouTipo&&!ehInsc(t)&&!confirm('Mudar o tipo apaga resultados e equipes e reabre as inscrições. Continuar?'))return;
   const g=(id,d)=>{const x=parseInt($(id).value,10);return Number.isFinite(x)?x:d};
-  const f={nome,img:$('#nimg').value.trim(),desc:$('#ndc').value.trim(),data,fim,vagas,porPlayer:Math.max(1,g('#np',1)),aberta:$('#na').checked,inscAte:$('#nia').value,pkObrig:$('#npk').checked,pkVis:$('#npkv').checked,pkEsp:($('#npke').value||'').trim(),ambrosia:$('#namb').checked};
+  const f={nome,img:$('#nimg').value.trim(),desc:$('#ndc').value.trim(),jog:$('#njg').value.trim(),data,fim,vagas,porPlayer:Math.max(1,g('#np',1)),aberta:$('#na').checked,inscAte:$('#nia').value,pkObrig:$('#npk').checked,pkVis:$('#npkv').checked,pkEsp:($('#npke').value||'').trim(),ambrosia:$('#namb').checked};
   const crit=eqp?$('#nsq').value:null,seed=$('#ns').value,md=g('#nm',0),pts=[g('#npv',3),g('#npe',1),g('#npd',0)],insc=ehInsc(t),seedOk=['ranking','aleatorio','ordem'].includes(seed);
   $('#dlg').close();
   try{
