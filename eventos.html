@@ -1263,7 +1263,15 @@ body.edit-mode #kp-rol p[data-ed-tail]:hover{background:rgba(37,99,168,.07)}
 @media (prefers-color-scheme:dark){}
 
 #kp-rol[hidden],#kp-rol .page:not(.active){display:none!important}
-#kp-rol #page-evento{padding-top:12px}
+/* Jogabilidade alinhada com o fim da capa; o texto abre embaixo de tudo */
+@media(min-width:601px){
+#kp-rol #evento-header .evento-img{align-self:stretch;height:auto;min-height:200px;max-height:none;contain:size}
+#kp-rol #evento-header .evento-img+div{align-self:stretch;display:flex;flex-direction:column}
+#kp-rol #evento-header #evento-desc{padding-bottom:14px}
+#kp-rol #evento-header .ev-jog{margin-top:auto}
+#kp-rol #evento-header .ev-jog>summary{padding-bottom:0}
+}
+#kp-rol #page-evento{max-width:1100px;padding:12px 12px 28px}   /* mesma largura dos torneios */
 #kp-rol .roll-btn,#kp-rol .roll-btn:hover,#kp-rol .roller-modo-tabs button.active{background:linear-gradient(90deg,#4f3fa7,#4541a8);color:#fff}
 </style>
 <div id="kp-rol" hidden style="--brand:#28206b;--brand-mid:#4a3fb5;--accent:#b22a2a;--bg:#f4f6fa;--surface:#ffffff;--text:#1a1f2e;--r:10px">
@@ -1272,6 +1280,7 @@ body.edit-mode #kp-rol p[data-ed-tail]:hover{background:rgba(37,99,168,.07)}
     <img id="evento-img" class="evento-img" alt="" style="display:none" onerror="this.style.display='none'">
     <div style="flex:1;min-width:0">
       <div id="evento-titulo" style="font-family:var(--font-title);font-size:22px;font-weight:700;color:#fff;letter-spacing:.5px"></div>
+      <div id="evento-pills" class="kpn-pills" style="margin:8px 0 6px"></div>
       <div id="evento-desc" style="font-size:13px;color:rgba(255,255,255,.8);margin-top:4px"></div>
       <details id="evento-jog-wrap" class="ev-jog" style="display:none">
     <summary>
@@ -7819,7 +7828,7 @@ window.kpEvForm=async function(slugAtual){
   if(cartoes[0])cartoes[0].onclick=()=>trocar(false);
   if(!slugAtual&&host.querySelector('.er-host'))return trocar(true);
   const d=slugAtual?host:document.createElement('div'),q=i=>d.querySelector('#'+i);
-  const ev=slugAtual?(await sb(`eventos?slug=eq.${encodeURIComponent(slugAtual)}&limit=1`))[0]:null;
+  const reg=slugAtual?await window.kpRolEvento(slugAtual):null,ev=reg&&reg.linha;
   if(slugAtual&&!ev)return toast('Não foi possível carregar o evento.');
   const locais=(await dbGet('biomas')).map(b=>b.name||b.nome).filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const e=ev||{},h=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -7827,7 +7836,7 @@ window.kpEvForm=async function(slugAtual){
   const area=(id,rot,val)=>`<label class="fl">${rot}<textarea class="in" id="${id}" rows="4">${h(val)}</textarea></label>`;
   const chk=(id,rot,on)=>`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="${id}" ${on?'checked':''}>${rot}</label>`;
   d.className=slugAtual?'ed':'er-host';
-  d.innerHTML=`<style>#dlg:has(.er){width:min(760px,96vw);max-width:96vw;max-height:92vh}
+  d.innerHTML=`<style>#dlg:has(.er){padding-bottom:0;width:min(760px,96vw);max-width:96vw;max-height:92vh}
 .er{display:flex;flex-direction:column;gap:14px;text-align:left}.er h3{margin:0}
 .er-tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:2px solid var(--border);flex:none}
 .er-tabs button{border:0;background:none;padding:9px 14px;font:700 13px var(--font-body);color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;white-space:nowrap}
@@ -7841,10 +7850,13 @@ window.kpEvForm=async function(slugAtual){
   <div class="er-tabs" role="tablist">${[['geral','Geral'],['rol','Rolagens'],['pk','Pokémon'],['it','Itens'],['mes','Meses']].map(([k,t])=>`<button type="button" role="tab" data-t="${k}">${t}</button>`).join('')}</div>
   <div class="er-pg" data-p="geral"><label class="fl">O que o player faz<select class="in" id="er-tipo">${[['encontro','Rolar encontros'],['dados','Rolar dados'],['ambos','Encontros e dados']].map(([k,t])=>`<option value="${k}" ${(e.tipo||'encontro')===k?'selected':''}>${t}</option>`).join('')}</select></label>
   <div class="fg">${campo('er-nome','Nome',e.nome)}${campo('er-slug','Link (slug)',e.slug)}</div>
-  <div class="fg">${campo('er-ini','Início',String(e.data_inicio||'').slice(0,10),'date')}${campo('er-fim','Término',String(e.data_fim||'').slice(0,10),'date')}</div>
+  <div class="fg">${campo('er-ini','Início',reg?.t.data||'','datetime-local')}${campo('er-fim','Término (opcional)',reg?.t.fim||'','datetime-local')}</div>
   ${area('er-desc','Descrição',e.descricao)}${area('er-jog','Jogabilidade (como participar e regras)',e.jogabilidade)}
-  ${campo('er-img','Imagem de capa (link)',e.imagem,'url')}
-  ${chk('er-ativo','Evento ativo (visível para os players)',ev?e.ativo:true)}</div>
+  <div class="fg"><label class="fl">Imagem de capa<input class="in" type="file" accept="image/*" onchange="kpRolCapa(this)"></label>
+  <label class="fl">ou cole um link<input class="in" id="er-imgl" type="url" placeholder="https://..." value="${/^data:/.test(e.imagem||'')?'':h(e.imagem)}" oninput="this.closest('.er').querySelector('#er-img').value=this.value.trim()"></label></div>
+  <input type="hidden" id="er-img" value="${h(e.imagem)}">
+  ${ev?'':chk('er-rasc','Criar como rascunho (só organizadores veem; publique depois)',false)}
+  ${window.kpRolModsHtml(reg?.t)}</div>
   <div class="er-pg" data-p="rol"><fieldset id="er-enc" style="display:flex;flex-direction:column;gap:8px"><legend>Encontro</legend>
     <label class="fl">Local<select class="in" id="er-bioma">${[...new Set([e.bioma,...locais].filter(Boolean))].map(n=>`<option ${n===e.bioma?'selected':''}>${h(n)}</option>`).join('')}</select></label>
     ${chk('er-lb','Travar o local',e.lock_bioma)}
@@ -7862,7 +7874,7 @@ window.kpEvForm=async function(slugAtual){
     <div id="er-pools"></div><button type="button" class="btn" id="er-addp">+ Pool</button></fieldset>
   </div><div class="er-pg" data-p="mes"><fieldset><legend>Descrições por mês</legend><div id="er-meses"></div><button type="button" class="btn" id="er-addm">+ Mês</button></fieldset>
   </div>
-  <div class="er-pe"><p class="msg" id="er-msg" role="alert"></p><button type="button" class="btn" id="er-x">Cancelar</button><button type="button" class="btn p" id="er-ok">${ev?'Salvar':'Criar evento'}</button></div></div>`;
+  <div class="er-pe"><p class="msg" id="er-msg" role="alert"></p>${ev&&window.kpRolAdm()?'<button type="button" class="btn d" id="er-del">Excluir</button>':''}<button type="button" class="btn" id="er-x">Cancelar</button><button type="button" class="btn p" id="er-ok">${ev?'Salvar':'Criar evento'}</button></div></div>`;
   const limpa=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9_]+/g,'-').replace(/^-+|-+$/g,'');
   const tipo=()=>{const t=q('er-tipo').value;q('er-enc').style.display=t==='dados'?'none':'flex';q('er-dad').style.display=t==='encontro'?'none':'flex';q('er-pk').style.display=t==='dados'?'none':''};
   const aba=k=>{d.querySelectorAll('[data-p]').forEach(x=>x.hidden=x.dataset.p!==k);d.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-selected',x.dataset.t===k))};
@@ -7894,14 +7906,15 @@ window.kpEvForm=async function(slugAtual){
     if(!$x('.v').checked||'visivel' in x.dado)o.visivel=$x('.v').checked;return o};
   const lerGrupos=async()=>{const db=await PK.load(),todos=typeof getEncounterUnits==='function'?getEncounterUnits(db):db,norm=t=>String(t||'').trim().toLowerCase();
     return blocos('er-grupos').map(x=>({...x.dado,nome:x.querySelector('.n').value.trim(),pokemons:linhas(x.querySelector('.l').value).map(n=>{const igual=k=>norm(k.nome||k.name)===norm(n),k=(x.dado.pokemons||[]).find(igual)||todos.find(igual);if(!k)throw new Error('Pokémon não encontrado: '+n);return k})}))};
+  if(q('er-del'))q('er-del').onclick=async()=>{try{if(await window.kpRolExcluir(slugAtual))location.href=location.pathname}catch(err){q('er-msg').textContent=err.message}};
   q('er-x').onclick=()=>{if(slugAtual)return d.close();trocar(false);d.remove()};
   q('er-ok').onclick=async()=>{
     const v=i=>q(i).value.trim(),c=i=>q(i).checked,msg=t=>q('er-msg').textContent=t;
-    const t=v('er-tipo'),nome=v('er-nome'),slug=limpa(v('er-slug')),ini=v('er-ini')||null,fim=v('er-fim')||ini;
+    const t=v('er-tipo'),nome=v('er-nome'),slug=limpa(v('er-slug')),ini=v('er-ini'),fim=v('er-fim');
     if(!nome||!slug)return msg('Preencha o nome e o link.');
-    if(ini&&fim<ini)return msg('O término precisa ser depois do início.');
-    const p={nome,slug,tipo:t,data_inicio:ini,data_fim:fim,descricao:v('er-desc'),jogabilidade:v('er-jog'),ativo:c('er-ativo')};
-    if(v('er-img')||e.imagem)p.imagem=v('er-img')||null;
+    if(fim&&!ini)return msg('Informe o início para definir o término.');
+    if(fim&&fim<=ini)return msg('O término precisa ser depois do início.');
+    const p={nome,slug,tipo:t,descricao:v('er-desc'),jogabilidade:v('er-jog')};
     if(t!=='dados')Object.assign(p,{bioma:v('er-bioma'),adicionais:parseInt(v('er-adic'),10)||0,lock_bioma:c('er-lb'),lock_adicionais:c('er-la')});
     if(t!=='encontro')Object.assign(p,{dado_lados:parseInt(v('er-lados'),10)||100,dado_motivo:v('er-mot'),lock_dado:c('er-ld'),lock_motivo:c('er-lm')});
     if(t!=='encontro'){const n=i=>Math.min(Math.max(parseInt(v(i),10)||1,1),50),m=v('er-qm');
@@ -7916,11 +7929,9 @@ window.kpEvForm=async function(slugAtual){
       Object.assign(p,{pool_itens:at?at.itens:[],pool_titulo:at?at.titulo:'',pool_obs:at?at.obs:''});
       p.desc_meses=blocos('er-meses').map(x=>{const[a,m]=x.querySelector('.n').value.split('-').map(Number);return{mes:m,ano:a,texto:x.querySelector('.l').value}});
       if(t!=='dados'){p.pool_modo=v('er-pm');p.pool_custom=p.pool_modo==='custom'?await lerGrupos():[];}
-      const igual=await sb(`eventos?slug=eq.${encodeURIComponent(slug)}&select=id`);
-      if(igual.some(x=>x.id!==e.id))throw new Error('Outro evento já usa este link.');
-      const r=ev?await dbPatch('eventos',`id=eq.${e.id}`,p):await dbPost('eventos',p);
-      if(!r||!r[0])throw new Error('O banco não confirmou a gravação.');
-      history.replaceState(null,'',`/eventos#${slug}`);location.reload();
+      const novoId=await window.kpRolSalvar({id:ev?slugAtual:null,nome,dados:p,data:ini,fim,img:v('er-img'),rascunho:!ev&&c('er-rasc'),
+        mods:d.querySelector('.er-md')||window.kpRolAdm()?[...d.querySelectorAll('.er-md:checked')].map(x=>x.value):null});
+      history.replaceState(null,'',`/eventos#${novoId}`);location.reload();
     }catch(err){msg(err.message);q('er-ok').disabled=false}
   };
   if(slugAtual)return d.showModal();
@@ -7933,8 +7944,8 @@ async function iniciarPaginaEvento(slug){
   try{
     // usa cache local se disponível (garante que edições recentes sejam refletidas)
     // fallback para o banco caso o evento não esteja em memória
-    let ev = eventos.find(e=>e.slug===slug);
-    if(!ev){
+    let ev = await window.kpRolLinha(slug);
+    if(!ev && !window.kpRolMigrado()){
       const evRes = await sb(`eventos?slug=eq.${slug}&limit=1`);
       ev = evRes&&evRes[0];
       if(ev) eventos.push(ev);
@@ -7991,6 +8002,11 @@ async function iniciarPaginaEvento(slug){
     // configura header
     const tit = document.getElementById('evento-titulo');
     if(tit) tit.textContent = ev.nome;
+    const pillsEl = document.getElementById('evento-pills');
+    if(pillsEl){
+      const _p = ev._pills || [ev.data_inicio ? dBR(ev.data_inicio) : '', rolSt(ev)==='fim'?'Finalizado':'Em andamento'].filter(Boolean);
+      pillsEl.innerHTML = _p.map(x=>'<span>'+x+'</span>').join('');
+    }
     const imgEv = document.getElementById('evento-img');
     if(imgEv){
       const _u = (ev.imagem||'').trim();
@@ -9868,12 +9884,23 @@ return{async abrir(slug){await carregarAba('roller');await iniciarPaginaEvento(s
 .kpn-pills{display:flex;flex-wrap:wrap;gap:6px 0;margin:0 0 12px;cursor:default}
 .kpn-pills span{color:#e6e4fb;font:600 13px/1.5 var(--font-body,sans-serif);padding:0 14px;border-left:1px solid rgba(255,255,255,.35)}.kpn-pills span:first-child{padding-left:0;border-left:0}
 .kpn-jog{margin-top:14px;border-top:1px solid #4d4689;padding-top:12px;font-size:13px}
-.kpn-jog summary{display:flex;flex-direction:column;cursor:pointer;position:relative;list-style:none}
+.kpn-jog summary{display:flex;align-items:center;gap:12px;cursor:pointer;position:relative;list-style:none}
 .kpn-jog summary::-webkit-details-marker{display:none}
-.kpn-jog summary::after{content:"⌄";position:absolute;right:0;top:2px;width:28px;height:28px;border-radius:50%;background:#474080;display:grid;place-items:center}
+.kpn-jog summary::after{content:"⌄";position:absolute;right:0;top:calc(50% - 14px);width:28px;height:28px;border-radius:50%;background:#474080;display:grid;place-items:center}
 .kpn-jog[open] summary::after{content:"⌃"}
-.kpn-jog summary b{font-family:Cinzel,serif}
+.kpn-jog summary b{font-family:Cinzel,serif;font-size:14px;letter-spacing:.4px}
+.kpn-jog-ico{width:36px;height:36px;border-radius:10px;flex:none;display:grid;place-items:center;background:rgba(255,255,255,.14);color:#fff}
+.kpn-jog-ico svg{width:19px;height:19px}
+.kpn-jog-t{display:flex;flex-direction:column;gap:2px;min-width:0;padding-right:36px}
 .kpn-jog small{color:#aaa4d0}
+.hd.kpn-hero{flex-wrap:wrap;row-gap:0}
+.kpn-jbody{display:none;flex:0 0 100%;padding-top:10px;font-size:13px}
+.kpn-hero:has(.kpn-jog[open]) .kpn-jbody{display:block}
+@media(min-width:601px){
+.kpn-hero .kpn-capa{align-self:stretch;height:auto;min-height:200px;contain:size}
+.kpn-hero .kpn-info{align-self:stretch;display:flex;flex-direction:column}
+.kpn-hero .kpn-jog{margin-top:auto}
+}
 .kp-fabs{position:fixed;right:18px;top:50%;transform:translateY(-50%);z-index:40;display:flex;flex-direction:column;gap:10px}
 .kp-fab{position:relative;width:46px;height:46px;padding:0;border-radius:50%;border:1px solid #d5d3ea;background:#fff;color:#28206b;display:grid;place-items:center;cursor:pointer;box-shadow:0 4px 14px rgba(20,14,70,.25)}
 .kp-fab.on{background:#28206b;border-color:#7069a3;color:#fff}
@@ -9933,7 +9960,7 @@ const KA='kp_evento_adm';
 const nP=t=>t.nPart??t.part?.length??0;
 const champNome=t=>t.champNome||(t.part&&P(t,t.champ)?.nome)||'';
 const numPts=v=>{const x=Number(String(v??'').replace(/\./g,'').replace(',','.'));return Number.isFinite(x)?x:0};
-const FMT={single:'Eliminatória simples',rr:'Todos contra todos',pontos:'Acúmulo de pontos',sorteio:'Sorteio de equipes',liga:'Liga + playoffs',gincana:'Gincana',amigo:'Amigo secreto'};
+const FMT={single:'Eliminatória simples',rr:'Todos contra todos',pontos:'Acúmulo de pontos',sorteio:'Sorteio de equipes',liga:'Liga + playoffs',gincana:'Gincana',amigo:'Amigo secreto',rolagens:'Rolagens'};
 const fmtLabel=t=>(t.nEquipes&&t.formato!=='sorteio'?'Equipes + ':'')+(FMT[t.formato]||'');
 
 /* tema fixo (azul + roxo, igual ao landing): não muda mais com a estação do ano; as cores ficam no :root */
@@ -9949,7 +9976,7 @@ async function apiPost(body){
   return j;
 }
 async function loadList(){
-  try{const r=await fetch('/api/ficha-salvar?eventos=1',{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!Array.isArray(j))throw 0;S.online=true;S.list=j;return}catch{}
+  try{const r=await fetch('/api/ficha-salvar?eventos=1',{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();if(!Array.isArray(j))throw 0;S.online=true;S.list=j;S.migrado=r.headers.get('X-Rolagens-Migradas')==='1';return}catch{}
   S.online=false;try{S.list=JSON.parse(localStorage.getItem(LS)||localStorage.getItem('kp_torneios'))||[]}catch{S.list=[]}
 }
 async function loadFull(id){
@@ -10035,13 +10062,15 @@ async function boot(){
     loadList(),
     api('eventos?select=slug,nome,descricao,data_inicio,data_fim,ativo&order=criado_em.desc').then(r=>S.rol=r).catch(()=>S.rol=[])
   ]);
+  try{if(sessionStorage.getItem('kp_hf')){S.hf=sessionStorage.getItem('kp_hf');sessionStorage.removeItem('kp_hf')}}catch{}
   S.players=pl;try{S.me=JSON.parse(localStorage.getItem('player_session'))}catch{}
   S.ses=sesF();await carregaOrgs();try{S.preview=(realAdmin()||isMod())&&sessionStorage.getItem('kp_preview')==='1'}catch{}
   S.chars=(Array.isArray(fi)?fi:[]).filter(e=>e&&e.slug&&e.nome&&e.desativada!=='true').map(e=>{
     const o=S.players.find(p=>String(p.id)===String(e.player_id));
     return{id:e.slug,pid:e.player_id,nome:e.nome,foto:e.foto||'',cor:/^#[0-9a-f]{3,8}$/i.test(e.cor||'')?e.cor:'',ranking:0,player:o?o.nome:(String(e.player_id)==='admin'?'':(e.player||''))}
   });
-  S.rid=rolHash();const id=location.hash.slice(1);if(id&&!S.rid){S.cur=await loadFull(id).catch(()=>null);if(!S.cur||!visivel(S.cur)){S.cur=null;S.rid=id}}
+  S.rid=rolHash();const id=location.hash.slice(1);if(id&&!S.rid){S.cur=await loadFull(id).catch(()=>null);if(ehRol(S.cur)){S.rev=S.cur;S.cur=null;S.rid=id}else if(!S.cur||!visivel(S.cur)){S.cur=null;S.rid=id}}
+  else if(S.rid){const t=await loadFull(S.rid).catch(()=>null);if(ehRol(t))S.rev=t}
   render();
 }
 async function persist(t,o={}){
@@ -10218,21 +10247,21 @@ const stLabel=t=>t.status==='rascunho'?'Rascunho':t.formato==='livre'?'Aberto a 
 const ICO=p=>`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 let hubKey='';
 function hub(){
-  const ed=canEdit(),adm=realAdmin(),key=[!!S.cur,ed,adm,S.hf==='rascunho',S.preview,isMod(),modListado()&&!isMod()].join();
+  const ed=canEdit(),adm=realAdmin(),key=[!!S.cur,!!S.rid,ed,adm,S.hf==='rascunho',S.preview,isMod(),modListado()&&!isMod()].join();
   if(key===hubKey)return;hubKey=key;
   const gear=ICO('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>');
   const refresh=ICO('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),plus=ICO('<path d="M12 5v14M5 12h14"/>'),back=ICO('<path d="M19 12H5M12 19l-7-7 7-7"/>');
   $('#hub').innerHTML=`<div class="pmh" id="pmh"><div class="pmw pmht"><div class="pmb" style="cursor:pointer" onclick="location.href='/eventos'"><b>Eventos</b></div>
-    ${S.cur?`<span style="flex:1"></span><button type="button" class="pmcart" onclick="voltar()" title="Todos os eventos" aria-label="Todos os eventos">${back}</button>`
+    ${S.cur||S.rid?`<span style="flex:1"></span><button type="button" class="pmcart" onclick="voltar()" title="Todos os eventos" aria-label="Todos os eventos">${back}</button>`
     :`<input class="pmq" id="hq" type="search" autocomplete="off" placeholder="Buscar evento ou participante..." value="${esc(S.hq)}" oninput="S.hq=this.value;drawCards()">`}
     
-    ${ed?`${adm?`<button type="button" class="pmcart" onclick="gerenciar()" title="Gerenciar" aria-label="Gerenciar">${gear}</button>`:`<button type="button" class="pmcart" onclick="recarregar()" title="Recarregar do servidor" aria-label="Recarregar do servidor">${refresh}</button>`}<button type="button" class="pmcart${S.hf==='rascunho'&&!S.cur?' on':''}" onclick="${S.cur?"voltar();":""}setHF(S.hf==='rascunho'?'inscricao':'rascunho')" title="Rascunhos" aria-label="Rascunhos">${ICO('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>')}</button><button type="button" class="pmcart" onclick="novo()" title="Novo evento" aria-label="Novo evento">${plus}</button>`:''}
+    ${ed?`${adm?`<button type="button" class="pmcart" onclick="gerenciar()" title="Gerenciar" aria-label="Gerenciar">${gear}</button>`:`<button type="button" class="pmcart" onclick="recarregar()" title="Recarregar do servidor" aria-label="Recarregar do servidor">${refresh}</button>`}<button type="button" class="pmcart${S.hf==='rascunho'&&!S.cur&&!S.rid?' on':''}" onclick="${S.rid?"sessionStorage.setItem('kp_hf','rascunho');voltar();":S.cur?"voltar();":""}setHF(S.hf==='rascunho'?'inscricao':'rascunho')" title="Rascunhos" aria-label="Rascunhos">${ICO('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>')}</button><button type="button" class="pmcart" onclick="novo()" title="Novo evento" aria-label="Novo evento">${plus}</button>`:''}
   </div></div><div class="sh-sub"><div>${S.preview?'Modo player: você é tratado como um player comum, sem permissões de organizador':(modListado()&&!isMod())?'Você é moderador, mas sua sessão não está ativa. <a href="/fichas" style="color:inherit;text-decoration:underline">Entre no Fichário</a> e volte aqui.':'Participe, acompanhe e dispute os eventos de Nendo'}</div></div>`;
 }
 /* ───── Eventos com rolador (/evento/slug): vêm da tabela `eventos` e abrem aqui dentro ───── */
 const hojeISO=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const rolSt=e=>(e.data_fim||e.data_inicio||'9999')<hojeISO()?'fim':(e.data_inicio||'')>hojeISO()?'inscricao':'andamento';
-const rolVis=()=>(S.rol||[]).filter(e=>e&&e.ativo&&/^[\w-]+$/.test(e.slug||''));
+const rolVis=()=>(S.migrado?[]:S.rol||[]).filter(e=>e&&e.ativo&&/^[\w-]+$/.test(e.slug||''));
 const rolHash=()=>(location.hash.match(/^#r\/([\w-]+)$/)||[])[1]||null;
 const dBR=d=>d?d.split('-').reverse().join('/'):'';
 function rolCard(e){
@@ -10242,17 +10271,71 @@ function rolCard(e){
     <b>${esc(e.nome)}</b><div class="tc-meta">${e.data_inicio?`<span>${qi('cal')}${dBR(e.data_inicio)}${e.data_fim&&e.data_fim!==e.data_inicio?' a '+dBR(e.data_fim):''}</span>`:''}</div>
     ${txt?`<p class="tc-d">${esc(txt)}</p>`:''}</div>`;
 }
+/* ───── Eventos de rolagens: salvos como os demais (formato 'rolagens'); a configuração fica em t.rol ───── */
+const ehRol=t=>!!t&&t.formato==='rolagens';
+/* traduz o evento para o formato que o rolador (KPRol) espera */
+function rolLinha(t){
+  return{...(t.rol||{}),id:'gh_'+t.id,slug:t.id,nome:t.nome,descricao:t.desc||'',jogabilidade:t.jog||'',imagem:t.img||'',
+    data_inicio:(t.data||'').slice(0,10)||null,data_fim:(t.fim||'').slice(0,10)||null,
+    ativo:podeEditar(t)||(t.status!=='rascunho'&&!t.rol?.encerrado),
+    _pills:[periodo(t),t.status==='rascunho'?'Rascunho':t.status==='fim'?'Finalizado':'Em andamento'].filter(Boolean)};
+}
+window.kpRolLinha=async id=>{const t=S.rev&&S.rev.id===id?S.rev:await loadFull(id).catch(()=>null);return ehRol(t)?rolLinha(t):null};
+window.kpRolMigrado=()=>!!S.migrado;
+window.kpRolEvento=async id=>{const t=await loadFull(id).catch(()=>null);return ehRol(t)&&podeEditar(t)?{t,linha:rolLinha(t)}:null};
+window.kpRolModsHtml=t=>{
+  if(!realAdmin())return'';const at=new Set((t?.mods||[]).map(String));
+  return'<fieldset><legend>Moderadores deste evento</legend>'+(S.orgs.filter(o=>o.id!=null).map(o=>`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="er-md" value="${esc(String(o.id))}" ${at.has(String(o.id))?'checked':''}>${esc(o.nome)}</label>`).join('')||'<p class="msg">Nenhum moderador cadastrado.</p>')+'</fieldset>';
+};
+window.kpRolAdm=()=>realAdmin();
+window.kpRolCapa=inp=>{
+  const f=inp.files[0];if(!f)return;
+  const url=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{const k=Math.min(1,500/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+    const x=c.getContext('2d');x.fillStyle='#28206b';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(url);
+    const d=inp.closest('.er');d.querySelector('#er-img').value=c.toDataURL('image/jpeg',.82);d.querySelector('#er-imgl').value=''};
+  im.onerror=()=>{URL.revokeObjectURL(url);inp.value='';toast('Não foi possível ler essa imagem. Use JPG, PNG ou WebP.')};
+  im.src=url;
+};
+/* grava o formulário de rolagens (criar, editar ou renomear) */
+window.kpRolSalvar=async({id,nome,dados,data,fim,img,mods,rascunho})=>{
+  if(!S.online)throw new Error('API indisponível: não dá para salvar agora.');
+  const velho=id?await loadFull(id):null;
+  if(id&&!velho)throw new Error('Evento não encontrado.');
+  const novoId=dados.slug;
+  if(novoId!==id){await loadList();if(S.list.some(x=>x.id===novoId))throw new Error('Outro evento já usa este link.')}
+  const rol={...(velho?.rol||{})};
+  for(const[k,v]of Object.entries(dados))if(!['nome','slug','descricao','jogabilidade'].includes(k))rol[k]=v;
+  const t={...(velho||{formato:'rolagens',status:rascunho?'rascunho':'andamento',part:[],m:[],champ:null}),id:novoId,nome,desc:dados.descricao,jog:dados.jogabilidade,data,fim,img,rol};
+  if(mods)t.mods=mods;
+  await persist(t,velho?(novoId!==id?{de:id}:{}):{novo:true});
+  return t.id;
+};
+window.kpRolExcluir=async id=>{if(!realAdmin())return false;if(!confirm('Excluir este evento?'))return false;await remove({id});return true};
+async function rolStatus(novo){
+  const t=S.rev;if(!t||!podeEditar(t))return;
+  if(novo==='rascunho'&&!confirm('Voltar para rascunho? Os players deixam de ver este evento.'))return;
+  if(novo==='fim'&&!confirm('Encerrar o evento? Os players não poderão mais rolar.'))return;
+  const a={...t,status:novo,rol:{...(t.rol||{}),encerrado:novo==='fim'}};
+  try{await persist(a);location.reload()}catch(e){toast(e.message||'Erro ao salvar')}
+}
+const rolPublicar=()=>rolStatus('andamento'),rolRascunho=()=>rolStatus('rascunho'),rolEncerrar=()=>rolStatus('fim'),rolReabrir=()=>rolStatus('andamento');
+function rolBotoes(){
+  const t=S.rev;if(!t||t.id!==S.rid||!podeEditar(t))return'';
+  const b=(fn,txt,p)=>`<button class="btn${p?' p':''}" onclick="${fn}">${txt}</button>`;
+  return fabs((t.status==='rascunho'?b('rolPublicar()','Publicar evento',1):(t.status==='fim'?b('rolReabrir()','Reabrir evento',1):b('rolEncerrar()','Encerrar evento'))+b('rolRascunho()','Voltar para rascunho'))+b('kpEvForm(S.rid)','Editar'));
+}
 /* página do evento: o código está no bloco KPRol, aqui mesmo */
 function render(){
   hub();
   const box=$('#kp-rol');box.hidden=!S.rid;$('#app').style.paddingBottom=S.rid?'0':'';
   if(S.rid){
     if(box.dataset.s&&box.dataset.s!==S.rid)return location.reload();
-    $('#app').innerHTML=`${canEdit()?'<button type="button" class="btn" onclick="kpEvForm(S.rid)">Editar evento</button>':''}`;
+    $('#app').innerHTML=rolBotoes();
     if(!box.dataset.s){box.dataset.s=S.rid;KPRol.abrir(S.rid).catch(e=>{console.error(e);toast('Não foi possível abrir o evento.')})}
     return;
   }
-  $('#app').innerHTML=S.cur?detail(S.cur)+(S.cur.jog?`<details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Jogabilidade</summary><p style="white-space:pre-wrap;margin:10px 0 0">${esc(S.cur.jog)}</p></details>`:''):list();
+  $('#app').innerHTML=S.cur?detail(S.cur)+(S.cur.formato==='livre'&&S.cur.jog?`<details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Jogabilidade</summary><div style="white-space:pre-wrap;margin:10px 0 0">${S.cur.jog}</div></details>`:''):list();
   if(S.criando&&!S.cur)lk();
 }
 const QI={
@@ -10278,11 +10361,11 @@ function cardHtml(t){
     ?(ch?`<div class="tc-ch">${qi('trofeu')}<span>Campeão</span><b>${esc(ch)}</b></div>`:sorteio?`<div class="tc-ch">${qi('equipes')}<span>${t.nEquipes||''} equipes sorteadas</span></div>`:'')
     :'';
   return`<div class="card tc s-${cs}" tabindex="0" onclick="abrir('${t.id}')" onkeydown="if(event.key==='Enter')abrir('${t.id}')">
-    <div class="tc-top"><span class="tc-ico">${qi(sorteio?'equipes':'trofeu')}</span><span class="st ${cs}"><i></i>${stTxt(t)}</span></div>
+    <div class="tc-top"><span class="tc-ico">${qi(ehRol(t)?'cal':sorteio?'equipes':'trofeu')}</span><span class="st ${cs}"><i></i>${stTxt(t)}</span></div>
     <b>${esc(t.nome)}</b><div class="tc-meta">${meta}</div>
-    ${t.desc?`<p class="tc-d">${esc(t.desc)}</p>`:''}
+    ${t.desc?`<p class="tc-d">${esc(t.desc.replace(/<[^>]*>?/g,' '))}</p>`:''}
     <div class="tc-pp"><span class="avs">${avs.map(av).join('')}${resto>0&&avs.length?`<span class="av more">+${resto}</span>`:''}</span>
-      <div class="tc-n" ${t.formato==='livre'?'hidden':''}><b>${n}</b>${t.vagas?'/'+t.vagas+' vagas':n===1?' inscrito':' inscritos'}${t.vagas?`<div class="bar"><i style="width:${pct}%"></i></div>`:''}</div></div>
+      <div class="tc-n" ${t.formato==='livre'||ehRol(t)?'hidden':''}><b>${n}</b>${t.vagas?'/'+t.vagas+' vagas':n===1?' inscrito':' inscritos'}${t.vagas?`<div class="bar"><i style="width:${pct}%"></i></div>`:''}</div></div>
     ${foot}</div>`;
 }
 const stOrd=t=>({rascunho:-1,inscricao:0,andamento:1,fim:2}[t.status]??3);
@@ -10319,6 +10402,11 @@ const FAB_I={
  encerrarPts:'<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5v1a3 3 0 0 0 3 3M16 6h3v1a3 3 0 0 1-3 3M12 13v4M9 20h6"/>',
  editarRegras:'<path d="M10 6h10M10 12h10M10 18h10M4 6h1M4 12h1M4 18h1"/>',
  retomarPts:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+ rolPublicar:'<path d="M12 19V5M5 12l7-7 7 7"/>',
+ rolRascunho:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M15 15H9m3-3-3 3 3 3"/>',
+ rolEncerrar:'<path d="M5 21V4h12l-2 4 2 4H5"/>',
+ rolReabrir:'<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+ kpEvForm:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
  editarEvento:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'
 };
 function fabs(html){
@@ -10331,7 +10419,7 @@ function fabs(html){
 }
 function detail(t){
   if(t.formato==='livre'){const ed=podeEditar(t),q=d=>d?new Date(d).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'';
-    return`<div class="card">${t.img?`<img src="${esc(t.img)}" alt="" style="width:100%;max-height:280px;object-fit:cover;border-radius:10px">`:''}<h3>${esc(t.nome)}</h3>${t.data?`<p class="msg">${q(t.data)}${t.fim?' até '+q(t.fim):''}</p>`:''}<p style="white-space:pre-wrap">${esc(t.desc||'')}</p></div>${ed?fabs((t.status==='rascunho'?'<button class="btn p" onclick="publicar()">Publicar</button>':'')+'<button class="btn" onclick="editarEvento()">Editar</button>'):''}`}
+    return`<div class="card">${t.img?`<img src="${esc(t.img)}" alt="" style="width:100%;max-height:280px;object-fit:cover;border-radius:10px">`:''}<h3>${esc(t.nome)}</h3>${t.data?`<p class="msg">${q(t.data)}${t.fim?' até '+q(t.fim):''}</p>`:''}<div style="white-space:pre-wrap">${t.desc||''}</div></div>${ed?fabs((t.status==='rascunho'?'<button class="btn p" onclick="publicar()">Publicar</button>':'')+'<button class="btn" onclick="editarEvento()">Editar</button>'):''}`}
   const ed=podeEditar(t),eqm=!!t.nEquipes,sortOnly=t.formato==='sorteio',soAmigo=t.formato==='amigo',aguarda=aguardaIni(t),livre=(sortOnly&&!ehInsc(t))||aguarda||soAmigo;
   const tabs=[['chave',t.formato==='gincana'?'Provas':t.formato==='pontos'?'Pontuação':t.formato==='rr'?'Jogos':t.formato==='liga'?(t.fase==='playoffs'?'Playoffs':'Liga'):'Chave'],...(t.formato==='rr'||t.formato==='liga'?[['class','Classificação']]:[]),...(eqm?[['eq','Equipes']]:[]),['part','Participantes']];
   if(ehInsc(t)&&S.tab!=='part')S.tab='part';
@@ -10362,11 +10450,11 @@ function detail(t){
   const aviso=t.status==='rascunho'?'<div class="card" style="margin-bottom:14px;border-left:4px solid var(--accent)"><p class="msg" style="margin:0"><b>Rascunho.</b> Só organizadores veem este evento. Publique quando estiver pronto.</p></div>':'';
   const shr=!ehInsc(t)&&!soAmigo?`<button type="button" class="hist-img-btn ico shr" onclick="compartilharEvento()" title="Compartilhar resultado" aria-label="Compartilhar resultado">${SVG_COMPARTILHAR}</button>`:'';
   const pills=[periodo(t),fmtLabel(t),aguarda?'Equipes sorteadas':stLabel(t),t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('');
-  const jog=`<p>${esc(info)}</p>${t.pkObrig?`<p><b>Inscrição com Pokémon.</b>${t.pkEsp?' '+esc(t.pkEsp):''}</p>`:''}${regras(t).length?`<p><b>Pontuação:</b> ${esc(regrasTxt(t))}</p>`:''}`;
+  const jog=`${t.jog?`<div style="white-space:pre-wrap">${t.jog}</div>`:''}<p>${esc(info)}</p>${t.pkObrig?`<p><b>Inscrição com Pokémon.</b>${t.pkEsp?' '+esc(t.pkEsp):''}</p>`:''}${regras(t).length?`<p><b>Pontuação:</b> ${esc(regrasTxt(t))}</p>`:''}`;
   return`${aviso}
     <div class="hd kpn-hero">${shr}${/^(https?:\/\/|data:image\/)/.test(t.img||'')?`<img class="kpn-capa" src="${esc(t.img)}" alt="" onerror="this.remove()">`:''}<div class="kpn-info">
-      <h1>${esc(t.nome)}</h1><div class="kpn-pills">${pills}</div>${t.desc?`<p class="kpn-desc">${esc(t.desc)}</p>`:''}
-      <details class="kpn-jog"><summary><b>Jogabilidade</b><small>Como participar e regras do evento</small></summary>${jog}</details></div></div>
+      <h1>${esc(t.nome)}</h1><div class="kpn-pills">${pills}</div>${t.desc?`<div class="kpn-desc">${t.desc}</div>`:''}
+      <details class="kpn-jog"><summary><span class="kpn-jog-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="11" rx="5.5"></rect><line x1="7" y1="10.5" x2="7" y2="14.5"></line><line x1="5" y1="12.5" x2="9" y2="12.5"></line><circle cx="16" cy="10.5" r="1" fill="currentColor" stroke="none"></circle><circle cx="18.2" cy="13.5" r="1" fill="currentColor" stroke="none"></circle></svg></span><span class="kpn-jog-t"><b>Jogabilidade</b><small>Como participar e regras do evento</small></span></summary></details></div><div class="kpn-jbody">${jog}</div></div>
     ${fabs(g1+g2)}
     ${fichaBar(t)}
     ${amigoCard(t,ed)}${ehInsc(t)||livre?'':`<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${S.tab===k?'on':''}" onclick="S.tab='${k}';render()">${l}</button>`).join('')}</div>`}${champ}${body}`;
@@ -10583,7 +10671,13 @@ function lk(src){
 }
 
 /* ───── Ações ───── */
+let criando=false;
 async function criar(){
+  if(criando)return;criando=true;
+  const bt=[...document.querySelectorAll('#nf .nf-act .btn.p')];bt.forEach(b=>b.disabled=true);
+  try{await criarUm()}finally{criando=false;bt.forEach(b=>b.disabled=false)}
+}
+async function criarUm(){
   const nome=$('#nn').value.trim();if(!nome)return toast('Dê um nome ao evento');
   if(S.online){try{await loadList()}catch{}}   /* ids vêm da lista atual do servidor, não de uma cópia velha */
   const n=parseInt($('#nv').value,10);
@@ -10807,9 +10901,10 @@ function despublicar(){
 function togInsc(){mut(t=>{t.aberta=!t.aberta})}
 async function abrir(id){
   const t=await loadFull(id);if(!t||!visivel(t))return toast('Evento não encontrado.');
+  if(ehRol(t)){location.hash=id;return}
   S.cur=t;S.tab='chave';S.q='';location.hash=id;render();scrollTo(0,0);
 }
-function voltar(){S.cur=null;S.criando=false;history.replaceState(null,'',location.pathname+location.search);render();scrollTo(0,0)}
+function voltar(){if(S.rid){location.href=location.pathname+location.search;return}S.cur=null;S.criando=false;history.replaceState(null,'',location.pathname+location.search);render();scrollTo(0,0)}
 function togPreview(){S.preview=!S.preview;S.criando=false;try{sessionStorage.setItem('kp_preview',S.preview?'1':'')}catch{}const b=document.getElementById('modsw');if(b){b.classList.toggle('off',S.preview);b.setAttribute('aria-checked',String(!S.preview));b.disabled=true}setTimeout(()=>{hubKey='';render();toast(S.preview?'Modo player ativado':'Modo MOD ativado')},b?180:0)}
 function novo(){if(!canEdit())return;S.slugMan=false;S.cur=null;history.replaceState(null,'',location.pathname+location.search);S.criando=!S.criando;render();scrollTo(0,0);if(S.criando)$('#nn')?.focus()}
 function gerenciar(){
@@ -11245,7 +11340,7 @@ function salvarM(r,i,clear){
   $('#dlg').close();
   mut(t=>{const m=t.m[r][i];if(!m)return false;if(clear){m.sa=m.sb=null}else{m.sa=a;m.sb=b}if(t.formato==='single'||t.formato==='liga')sync(t);else finishRR(t)});
 }
-addEventListener('hashchange',async()=>{S.rid=rolHash();if(S.rid){S.cur=null;S.criando=false;render();scrollTo(0,0);return}const id=location.hash.slice(1);if(!id&&!S.cur){render();return}if(id===(S.cur&&S.cur.id))return;S.cur=id?await loadFull(id).catch(()=>null):null;if(!S.cur||!visivel(S.cur)){S.cur=null;S.rid=id||null;S.criando=false}render()});
+addEventListener('hashchange',async()=>{S.rid=rolHash();if(S.rid){const t=await loadFull(S.rid).catch(()=>null);if(ehRol(t))S.rev=t;S.cur=null;S.criando=false;render();scrollTo(0,0);return}const id=location.hash.slice(1);if(!id&&!S.cur){render();return}if(id===(S.cur&&S.cur.id))return;S.cur=id?await loadFull(id).catch(()=>null):null;if(ehRol(S.cur)){S.rev=S.cur;S.cur=null;S.rid=id;S.criando=false;render();scrollTo(0,0);return}if(!S.cur||!visivel(S.cur)){S.cur=null;S.rid=id||null;S.criando=false}render()});
 boot().finally(kpFim);
 if(window.navigation)navigation.addEventListener('navigate',e=>{if(e.hashChange&&e.destination.url===location.href&&e.navigationType!=='traverse'){e.preventDefault();location.reload()}});
 $('#dlg').addEventListener('close',()=>{$('#dlg').className=''});

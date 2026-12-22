@@ -24,9 +24,9 @@ const { readFile, listDir, commit } = require('./_gh');
 
 const DIR = 'data/eventos/';
 const IDX = DIR + 'index.json';
-const ID = /^[a-z0-9]{1,60}$/;
+const ID = /^(?!index$)[a-z0-9][a-z0-9_-]{0,59}$/;   // eventos de rolagens usam o slug (com hífen) como id
 const SLUG = /^[a-z0-9][a-z0-9-]{0,59}$/;
-const FORMATOS = ['single', 'rr', 'pontos', 'sorteio', 'liga', 'gincana', 'amigo'];
+const FORMATOS = ['single', 'rr', 'pontos', 'sorteio', 'liga', 'gincana', 'amigo', 'rolagens'];
 const STATUS = ['rascunho', 'inscricao', 'andamento', 'fim'];
 const AMIGO = 'data/amigo/';   // sorteio do amigo secreto, cifrado (nunca em texto puro)
 
@@ -54,6 +54,48 @@ const I = (v, a, b, d) => { const x = Math.floor(Number(v)); return Number.isFin
 const num = v => { const x = Number(String(v ?? '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(x) ? x : 0; };
 
 // ---------- sanitização (nada que vem do navegador é gravado sem passar por aqui) ----------
+// ---------- eventos de rolagens: antes moravam na tabela `eventos` do Supabase ----------
+const CAMPOS_ROL = ['tipo', 'bioma', 'adicionais', 'lock_bioma', 'lock_adicionais', 'dado_lados', 'dado_motivo', 'lock_dado', 'lock_motivo',
+  'qtd_modo', 'qtd_valor', 'qtd_max', 'modificador_dados', 'berry_extra', 'pool_modo', 'pool_custom', 'pool_pools', 'pool_itens',
+  'pool_titulo', 'pool_obs', 'desc_meses', 'cor', 'emoji', 'tags'];
+function cleanRol(r) {
+  const o = {};
+  if (r && typeof r === 'object') for (const k of CAMPOS_ROL.concat('encerrado')) if (r[k] !== undefined && r[k] !== null) o[k] = r[k];
+  if (JSON.stringify(o).length > 1500000) throw err(413, 'Configuração de rolagens grande demais.');
+  return o;
+}
+const ROL_OK = DIR + '_rolagens.json';   // marca de que a cópia única já foi feita
+let rolMigrado = false;
+// Copia (uma vez) os eventos com slug da tabela `eventos` para cá. A tabela NÃO é alterada.
+async function migrarRolagens() {
+  if (rolMigrado) return true;
+  if ((await readFile(ROL_OK)) != null) return (rolMigrado = true);
+  const IU = process.env.INDEX_SUPA_URL, IK = process.env.INDEX_SUPA_KEY;
+  if (!IU || !IK) return false;
+  const r = await fetch(`${IU}/rest/v1/eventos?slug=not.is.null&select=*`, { headers: { apikey: IK, Authorization: 'Bearer ' + IK } });
+  const rows = r.ok ? await r.json().catch(() => null) : null;
+  if (!Array.isArray(rows) || !rows.length) return false;   // sem resposta (ou RLS): tenta de novo na próxima
+  const hoje = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10);
+  await commit(async parent => {
+    if ((await readFile(ROL_OK, parent)) != null) return [];
+    const idx = parseIdx(await readFile(IDX, parent)), ch = [], copiados = [];
+    for (const e of rows) {
+      const id = String(e.slug || '');
+      if (!ID.test(id) || idx.some(x => x.id === id)) continue;
+      const rol = {}; for (const k of CAMPOS_ROL) if (e[k] !== undefined && e[k] !== null) rol[k] = e[k];
+      const fim = String(e.data_fim || '').slice(0, 10), ini = String(e.data_inicio || '').slice(0, 10);
+      const t = limpar({ nome: e.nome, formato: 'rolagens', status: !e.ativo ? 'rascunho' : fim && fim < hoje ? 'fim' : 'andamento',
+        desc: e.descricao, jog: e.jogabilidade, img: e.imagem, data: ini ? ini + 'T00:00' : '', fim: fim ? fim + 'T23:59' : '', rol }, id, Date.now(), null, false, null);
+      if (e.imagem && !t.img) t.img = S(e.imagem, 500);   // capa em caminho relativo
+      idx.push(resumo(t)); copiados.push(id);
+      ch.push({ path: DIR + id + '.json', content: JSON.stringify(t) });
+    }
+    ch.push({ path: IDX, content: JSON.stringify(idx) }, { path: ROL_OK, content: JSON.stringify({ at: Date.now(), ids: copiados }) });
+    return ch;
+  }, 'eventos: copiar eventos de rolagens do Supabase');
+  return (rolMigrado = true);
+}
+
 // Pokémon escolhido na inscrição (só quando o evento exige: t.pkObrig)
 function cleanPk(x) {
   if (!x || typeof x !== 'object') return undefined;
@@ -134,7 +176,8 @@ function limpar(t, id, at, cur, podeMods, criadorNovo) {
     id, nome: S(t.nome, 80).trim() || id, formato,
     status: STATUS.includes(t.status) ? t.status : 'inscricao',
     seed: ['ranking', 'aleatorio', 'ordem'].includes(t.seed) ? t.seed : 'ranking',
-    desc: S(t.desc, 2000), img: /^https?:\/\//.test(t.img) ? S(t.img, 500) : /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(t.img) && t.img.length <= 300000 ? t.img : '', data: S(t.data, 32), fim: S(t.fim, 32),
+    jog: S(t.jog, 20000).trim(),
+    desc: S(t.desc, 10000), img: /^https?:\/\//.test(t.img) ? S(t.img, 500) : /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(t.img) && t.img.length <= 300000 ? t.img : '', data: S(t.data, 32), fim: S(t.fim, 32),
     vagas: I(t.vagas, 0, 256, 0), porPlayer: I(t.porPlayer, 1, 10, 1),
     md: [1, 3, 5].includes(+t.md) ? +t.md : 1, aberta: !!t.aberta,
     part: (Array.isArray(t.part) ? t.part : []).slice(0, 256).map(cleanPart).filter(Boolean),
@@ -159,6 +202,19 @@ function limpar(t, id, at, cur, podeMods, criadorNovo) {
     o.jogos = (Array.isArray(t.jogos) ? t.jogos : []).slice(0, 5000).map(j => ({ id: S(j && j.id, 24), ...cm(j), at: I(j && j.at, 0, 9e15, 0) })).filter(j => j.id && j.a && j.b);   // sa/sb nulos = partida criada, ainda sem resultado
   }
   if (formato === 'pontos' || formato === 'gincana') o.rod = (Array.isArray(t.rod) ? t.rod : []).slice(0, 200).map(cleanRod);
+  if (formato === 'rolagens') { o.rol = cleanRol(t.rol); o.aberta = false; if (o.status === 'inscricao') o.status = 'andamento'; }
+  // contador automático: itens que valem pontos (regras) e quantidade de cada um por competidor (cont)
+  if (formato === 'pontos') {
+    const num = v => Number.isFinite(Number(v)) ? Math.max(-1e6, Math.min(1e6, Number(v))) : 0;
+    o.regras = (Array.isArray(t.regras) ? t.regras : []).slice(0, 100).map(r => ({ id: S(r && r.id, 40), nome: S(r && r.nome, 60), pts: num(r && r.pts) })).filter(r => r.id && r.nome);
+    const cont = {};
+    if (t.cont && typeof t.cont === 'object') for (const pid of Object.keys(t.cont).slice(0, 300)) {
+      const q = {};
+      for (const rid of Object.keys(t.cont[pid] || {}).slice(0, 100)) q[S(rid, 40)] = num(t.cont[pid][rid]);
+      cont[S(pid, 80)] = q;
+    }
+    o.cont = cont;
+  }
   // criador (quem criou) fica fixo; mods só o ADM altera
   const criador = cur && cur.criador != null ? cur.criador : criadorNovo;
   if (criador != null) o.criador = S(criador, 40);
@@ -176,6 +232,7 @@ function resumo(t) {
     nPart: t.part.length, avs: t.part.slice(0, 4).map(p => ({ nome: p.nome, foto: p.foto, cor: p.cor })),
     champ: t.champ, champNome: c ? c.nome : '', ambrosia: t.ambrosia || undefined,
     nomes: t.part.map(p => p.nome + ' ' + p.player).join(' ').slice(0, 3000), at: t.at,
+    rol: t.rol ? { tipo: t.rol.tipo, cor: t.rol.cor, emoji: t.rol.emoji, tags: t.rol.tags, pool_modo: t.rol.pool_modo, encerrado: t.rol.encerrado } : undefined,
   };
 }
 const gravar = (idx, t) => {
@@ -241,6 +298,8 @@ async function orgOk(b, sbRpc) {
 // ---------- leitura ----------
 async function lista(res) {
   await migrar();
+  const ok = await migrarRolagens().catch(e => (console.error('[rolagens]', e), false));
+  if (ok) res.setHeader('X-Rolagens-Migradas', '1');
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   return res.status(200).send((await readFile(IDX)) || '[]');
 }
@@ -292,6 +351,9 @@ async function salvar(b, res, sbRpc) {
     if (cur && !org.adm && String(cur.criador) !== org.pid && !(cur.mods || []).map(String).includes(org.pid))
       throw err(403, 'Você não tem permissão para editar este evento.');
     fin = id;
+    // clique repetido em "Criar": o mesmo nome criado há menos de 30 s não vira um segundo evento
+    if (b.novo && idx.some(x => x.nome === S(t0.nome, 80).trim() && Date.now() - x.at < 30000))
+      throw err(409, 'Este evento acabou de ser criado. Recarregue a página.');
     if (!cur || fin !== cur.id) { let n = 2; while (idx.some(x => x.id === fin && x.id !== (cur && cur.id))) fin = id + n++; }
     const t = limpar(t0, fin, Date.now(), cur, org.adm, org.adm ? null : org.pid);
     if (cur && cur.amigoSorteio && !mesmosPart(cur.part, t.part))

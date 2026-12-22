@@ -6523,11 +6523,11 @@ document.addEventListener('change',e=>{
         </div>
         <div class="adm-section" id="sec-eventos">
           <div class="sec-title">Eventos</div>
-          <div style="display:flex;gap:8px;margin-bottom:16px">
+          <div style="display:none">
             <button class="btn btn-sm" id="ev-view-tab-slug" onclick="evAdmSetView('slug')" style="flex:1;padding:9px 0;border-radius:8px"></button>
             <button class="btn btn-sm" id="ev-view-tab-simples" onclick="evAdmSetView('simples')" style="flex:1;padding:9px 0;border-radius:8px"></button>
           </div>
-          <div id="ev-view-slug">
+          <div id="ev-view-slug" style="display:none">
           <div class="sec-sub">Crie páginas exclusivas para eventos — cada evento gera uma URL própria com o rolador configurado</div>
           <div class="box">
             <div class="box-title">Novo Evento</div>
@@ -8029,7 +8029,7 @@ async function carregarAba(page){
     }
     else if(page==='eventos-hub'){
       const res = await sb('eventos?order=criado_em.desc');
-      eventos = res || [];
+      eventos = await kpComRolagens(res || []);
       renderEventosHub();
     }
     else if(page==='tramas'){
@@ -18912,10 +18912,24 @@ function renderEventosHub(){
   }).join('');
 }
 
+/* Eventos com rolagens ficam junto dos demais (/api/ficha-salvar); a tabela `eventos` guarda só os do calendário.
+   Enquanto a cópia não foi feita (sem o cabeçalho), continua valendo o que está no banco. */
+async function kpComRolagens(rows){
+  try{
+    const r = await fetch('/api/ficha-salvar?eventos=1', {cache:'no-store'});
+    if(!r.ok || r.headers.get('X-Rolagens-Migradas') !== '1') return rows;
+    const novos = (await r.json()).filter(t => t.formato === 'rolagens').map(t => ({
+      ...(t.rol||{}), id:'gh_'+t.id, slug:t.id, nome:t.nome, descricao:t.desc||'',
+      data_inicio:(t.data||'').slice(0,10)||null, data_fim:(t.fim||'').slice(0,10)||null,
+      ativo: t.status !== 'rascunho' && !(t.rol && t.rol.encerrado)
+    }));
+    return rows.filter(e => !e.slug).concat(novos);
+  }catch(e){ return rows; }
+}
 async function carregarEventos(){
   try{
     const res = await sb('eventos?order=criado_em.desc');
-    eventos = res || [];
+    eventos = await kpComRolagens(res || []);
   } catch(e){ eventos = []; }
   return eventos;
 }
@@ -19269,6 +19283,7 @@ function tramaHubSetView(view){
   renderTramasHub();
 }
 function evAdmSetView(view){
+  view = 'simples';   // eventos com rolagens agora são criados e editados na página Eventos
   window._evAdmView = view;
   const btnSlug = document.getElementById('ev-view-tab-slug');
   const btnSimples = document.getElementById('ev-view-tab-simples');
