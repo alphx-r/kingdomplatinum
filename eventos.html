@@ -2,7 +2,8 @@
 <html lang="pt-BR">
 <head>
 <!-- KP-LANDING:BEGIN tela inicial (boas-vindas + login) para quem não está logado — edite em /landing.js -->
-<script src="/landing.js"></script>
+<script>/* /eventos/nome e /evento/nome viram /eventos#nome */
+(function(){var m=location.pathname.match(/^\/eventos?\/([\w-]+)\/?$/);if(m)history.replaceState(null,'','/eventos'+location.search+'#'+m[1]);})();</script><script src="/landing.js"></script>
 <!-- KP-LANDING:END -->
 <!-- KP-NOVATO:BEGIN player recém-cadastrado (flag gravada pelo index): só Fichas e Sistemas -->
 <style>html.kp-novato .nav-link:not([href="/fichas"]):where(:not(#kp-rol, #kp-rol *)),html.kp-novato .nav-drop-item:not([href="/sistemas"]):where(:not(#kp-rol, #kp-rol *)){display:none!important}</style>
@@ -7795,6 +7796,116 @@ const TIPOS_EVENTO_CFG = {
   bonus:       {label:'Bônus', cor:'#e8a020'}
 };
 ;
+/* Criar/editar evento de RPG (encontro e dados), o mesmo formato do admin do index */
+window.kpEvForm=async function(slugAtual){
+  if(!canEdit())return;
+  const d=document.getElementById('dlg'),q=i=>d.querySelector('#'+i);
+  const ev=slugAtual?(await sb(`eventos?slug=eq.${encodeURIComponent(slugAtual)}&limit=1`))[0]:null;
+  if(slugAtual&&!ev)return toast('Não foi possível carregar o evento.');
+  const locais=(await dbGet('biomas')).map(b=>b.name||b.nome).filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const e=ev||{},h=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const campo=(id,rot,val,tipo='text',extra='')=>`<label class="fl">${rot}<input class="in" id="${id}" type="${tipo}" value="${h(val)}" ${extra}></label>`;
+  const area=(id,rot,val)=>`<label class="fl">${rot}<textarea class="in" id="${id}" rows="4">${h(val)}</textarea></label>`;
+  const chk=(id,rot,on)=>`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="${id}" ${on?'checked':''}>${rot}</label>`;
+  d.className='ed';
+  d.innerHTML=`<style>#dlg:has(.er){width:min(760px,96vw);max-width:96vw;max-height:92vh}
+.er{display:flex;flex-direction:column;gap:14px;text-align:left}.er h3{margin:0}
+.er-tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:2px solid var(--border);flex:none}
+.er-tabs button{border:0;background:none;padding:9px 14px;font:700 13px var(--font-body);color:var(--muted);cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;white-space:nowrap}
+.er-tabs button[aria-selected=true]{color:var(--brand);border-color:var(--brand)}
+.er-pg{display:flex;flex-direction:column;gap:12px;min-height:320px}.er-pg[hidden]{display:none}
+.er .fl,.er .in{width:100%;box-sizing:border-box;text-align:left}
+.er .fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.er fieldset{border:1.5px solid var(--border);border-radius:10px;padding:14px;margin:0;min-width:0}.er legend{font-weight:700;padding:0 6px}
+.er-pe{position:sticky;bottom:0;background:var(--surface,#fff);border-top:1px solid var(--border);padding:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.er-pe .msg{flex:1;margin:0;color:#b42318}</style><div class="er"><h3>${ev?'Editar':'Novo'} evento de encontro e dados</h3>
+  <div class="er-tabs" role="tablist">${[['geral','Geral'],['rol','Rolagens'],['pk','Pokémon'],['it','Itens'],['mes','Meses']].map(([k,t])=>`<button type="button" role="tab" data-t="${k}">${t}</button>`).join('')}</div>
+  <div class="er-pg" data-p="geral"><label class="fl">O que o player faz<select class="in" id="er-tipo">${[['encontro','Rolar encontros'],['dados','Rolar dados'],['ambos','Encontros e dados']].map(([k,t])=>`<option value="${k}" ${(e.tipo||'encontro')===k?'selected':''}>${t}</option>`).join('')}</select></label>
+  <div class="fg">${campo('er-nome','Nome',e.nome)}${campo('er-slug','Link (slug)',e.slug)}</div>
+  <div class="fg">${campo('er-ini','Início',String(e.data_inicio||'').slice(0,10),'date')}${campo('er-fim','Término',String(e.data_fim||'').slice(0,10),'date')}</div>
+  ${area('er-desc','Descrição',e.descricao)}${area('er-jog','Jogabilidade (como participar e regras)',e.jogabilidade)}
+  ${campo('er-img','Imagem de capa (link)',e.imagem,'url')}
+  ${chk('er-ativo','Evento ativo (visível para os players)',ev?e.ativo:true)}</div>
+  <div class="er-pg" data-p="rol"><fieldset id="er-enc" style="display:flex;flex-direction:column;gap:8px"><legend>Encontro</legend>
+    <label class="fl">Local<select class="in" id="er-bioma">${[...new Set([e.bioma,...locais].filter(Boolean))].map(n=>`<option ${n===e.bioma?'selected':''}>${h(n)}</option>`).join('')}</select></label>
+    ${chk('er-lb','Travar o local',e.lock_bioma)}
+    ${campo('er-adic','Pokémon adicionais',e.adicionais||0,'number','min="0" max="10"')}${chk('er-la','Travar os adicionais',e.lock_adicionais)}</fieldset>
+  <fieldset id="er-dad" style="display:flex;flex-direction:column;gap:8px"><legend>Dados</legend>
+    ${campo('er-lados','Lados do dado',e.dado_lados||100,'number','min="2" max="10000"')}${chk('er-ld','Travar os lados',e.lock_dado)}
+    ${campo('er-mot','Motivo da rolagem',e.dado_motivo)}${chk('er-lm','Travar o motivo',e.lock_motivo)}
+    <label class="fl">Quantidade de dados<select class="in" id="er-qm">${[['nenhum','Sempre 1'],['fixo','Fixa'],['livre','O player escolhe']].map(([k,t])=>`<option value="${k}" ${(e.qtd_modo||'nenhum')===k?'selected':''}>${t}</option>`).join('')}</select></label>
+    ${campo('er-qv','Quantidade (fixa ou inicial)',e.qtd_valor||10,'number','min="1" max="50"')}${campo('er-qx','Máximo (quando o player escolhe)',e.qtd_max||50,'number','min="1" max="50"')}
+    ${chk('er-mod','Permitir modificador nos dados',e.modificador_dados)}${chk('er-be','Berry extra',e.berry_extra)}</fieldset>
+  </div><div class="er-pg" data-p="pk"><fieldset id="er-pk"><legend>Pokémon do evento</legend>
+    <label class="fl">Origem<select class="in" id="er-pm"><option value="global">Locais do cadastro</option><option value="custom" ${e.pool_modo==='custom'?'selected':''}>Pokémon personalizados</option></select></label>
+    <div id="er-grupos"></div><button type="button" class="btn" id="er-g+">+ Grupo de Pokémon</button></fieldset>
+  </div><div class="er-pg" data-p="it"><fieldset><legend>Pools de itens</legend><p class="msg">Um item por linha. Itens: Nome | limite | substituto. Berries: Nome | sabor | raridade | números (1,2,3) | limite | substituto.</p>
+    <div id="er-pools"></div><button type="button" class="btn" id="er-p+">+ Pool</button></fieldset>
+  </div><div class="er-pg" data-p="mes"><fieldset><legend>Descrições por mês</legend><div id="er-meses"></div><button type="button" class="btn" id="er-m+">+ Mês</button></fieldset>
+  </div>
+  <div class="er-pe"><p class="msg" id="er-msg" role="alert"></p><button type="button" class="btn" id="er-x">Cancelar</button><button type="button" class="btn p" id="er-ok">${ev?'Salvar':'Criar evento'}</button></div></div>`;
+  const limpa=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9_]+/g,'-').replace(/^-+|-+$/g,'');
+  const tipo=()=>{const t=q('er-tipo').value;q('er-enc').style.display=t==='dados'?'none':'flex';q('er-dad').style.display=t==='encontro'?'none':'flex';q('er-pk').style.display=t==='dados'?'none':''};
+  const aba=k=>{d.querySelectorAll('[data-p]').forEach(x=>x.hidden=x.dataset.p!==k);d.querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-selected',x.dataset.t===k))};
+  d.querySelectorAll('[data-t]').forEach(x=>x.onclick=()=>aba(x.dataset.t));aba('geral');
+  q('er-tipo').onchange=()=>{tipo();d.querySelector('[data-t=pk]').hidden=q('er-tipo').value==='dados'};q('er-tipo').onchange();
+  if(!ev)q('er-nome').oninput=()=>{if(!q('er-slug').dataset.man)q('er-slug').value=limpa(q('er-nome').value)};
+  q('er-slug').oninput=()=>q('er-slug').dataset.man='1';
+  const bloco=(cont,html,dado)=>{const x=document.createElement('div');x.style.cssText='display:flex;flex-direction:column;gap:6px;margin:8px 0;padding:8px;border:1px solid #ccc;border-radius:8px';x.innerHTML=html+'<button type="button" class="btn d">Remover</button>';x.lastChild.onclick=()=>x.remove();x.dado=dado;q(cont).appendChild(x)};
+  const grupo=(g={nome:'',pokemons:[]})=>bloco('er-grupos',`<input class="in n" placeholder="Nome do grupo" value="${h(g.nome)}"><textarea class="in l" rows="4" placeholder="Um Pokémon por linha">${h((g.pokemons||[]).map(k=>k.nome||k.name).join('\n'))}</textarea>`,g);
+  const linhaItem=(p,it)=>{const o=typeof it==='string'?{nome:it}:it,l=(p.limites||{})[o.nome]||{},base=o.sabor?[o.nome,o.sabor,o.raridade,(o.numeros||[]).join(',')]:[o.nome];if(l.max)base.push(l.max,l.sub||'');return base.join(' | ')};
+  const pool=(p={titulo:'',obs:'',tipo:'itens',itens:[],ativa:false})=>{const tp=p.tipo||((p.itens||[]).some(i=>i&&i.sabor)?'berries':'itens');
+    bloco('er-pools',`<input class="in n" placeholder="Título" value="${h(p.titulo)}"><select class="in t"><option value="itens">Itens</option><option value="berries" ${tp==='berries'?'selected':''}>Berries</option></select><textarea class="in o" rows="2" placeholder="Observação">${h(p.obs)}</textarea><textarea class="in l" rows="5">${h((p.itens||[]).map(i=>linhaItem(p,i)).join('\n'))}</textarea><label><input type="radio" name="er-ativa" class="a" ${p.ativa?'checked':''}> Pool ativa</label><label><input type="checkbox" class="v" ${p.visivel!==false?'checked':''}> Visível para os players</label>`,p)};
+  const mes=(m={})=>{const n=new Date(),a=m.ano||n.getFullYear(),mm=m.mes||n.getMonth()+1;bloco('er-meses',`<input class="in n" type="month" value="${a}-${String(mm).padStart(2,'0')}"><textarea class="in l" rows="3">${h(m.texto)}</textarea>`,m)};
+  (e.pool_custom||[]).forEach(grupo);
+  (e.pool_pools?.length?e.pool_pools:e.pool_itens?.length?[{titulo:e.pool_titulo,obs:e.pool_obs,itens:e.pool_itens,ativa:true}]:[]).forEach(pool);
+  (e.desc_meses||[]).forEach(mes);
+  q('er-g+').onclick=()=>grupo();q('er-p+').onclick=()=>pool();q('er-m+').onclick=()=>mes();
+  const linhas=t=>t.split('\n').map(x=>x.trim()).filter(Boolean);
+  const blocos=c=>[...q(c).children];
+  const lerPool=x=>{const $x=c=>x.querySelector(c),tipo=$x('.t').value,limites={},antigos=x.dado.itens||[];
+    const itens=linhas($x('.l').value).map(linha=>{const c=linha.split('|').map(z=>z.trim()),nome=c[0],bb=tipo==='berries',[max,sub]=c.slice(bb?4:1);
+      if(parseInt(max,10)>0)limites[nome]={max:parseInt(max,10),sub:sub||''};
+      const velho=antigos.find(i=>(i.nome||i)===nome);
+      if(!bb)return velho||nome;
+      const numeros=(c[3]||'').split(',').map(z=>parseInt(z,10)).filter(z=>!isNaN(z));
+      if(!numeros.length)throw new Error('Berry sem números: '+nome);
+      return{...velho,nome,sabor:(c[1]||'apimentado').toLowerCase(),raridade:(c[2]||'comum').toLowerCase().replace('í','i'),numeros}});
+    const o={...x.dado,titulo:$x('.n').value.trim(),obs:$x('.o').value.trim(),tipo,itens,limites,ativa:$x('.a').checked};
+    if(!$x('.v').checked||'visivel' in x.dado)o.visivel=$x('.v').checked;return o};
+  const lerGrupos=async()=>{const db=await PK.load(),todos=typeof getEncounterUnits==='function'?getEncounterUnits(db):db,norm=t=>String(t||'').trim().toLowerCase();
+    return blocos('er-grupos').map(x=>({...x.dado,nome:x.querySelector('.n').value.trim(),pokemons:linhas(x.querySelector('.l').value).map(n=>{const igual=k=>norm(k.nome||k.name)===norm(n),k=(x.dado.pokemons||[]).find(igual)||todos.find(igual);if(!k)throw new Error('Pokémon não encontrado: '+n);return k})}))};
+  q('er-x').onclick=()=>d.close();
+  q('er-ok').onclick=async()=>{
+    const v=i=>q(i).value.trim(),c=i=>q(i).checked,msg=t=>q('er-msg').textContent=t;
+    const t=v('er-tipo'),nome=v('er-nome'),slug=limpa(v('er-slug')),ini=v('er-ini')||null,fim=v('er-fim')||ini;
+    if(!nome||!slug)return msg('Preencha o nome e o link.');
+    if(ini&&fim<ini)return msg('O término precisa ser depois do início.');
+    const p={nome,slug,tipo:t,data_inicio:ini,data_fim:fim,descricao:v('er-desc'),jogabilidade:v('er-jog'),ativo:c('er-ativo')};
+    if(v('er-img')||e.imagem)p.imagem=v('er-img')||null;
+    if(t!=='dados')Object.assign(p,{bioma:v('er-bioma'),adicionais:parseInt(v('er-adic'),10)||0,lock_bioma:c('er-lb'),lock_adicionais:c('er-la')});
+    if(t!=='encontro')Object.assign(p,{dado_lados:parseInt(v('er-lados'),10)||100,dado_motivo:v('er-mot'),lock_dado:c('er-ld'),lock_motivo:c('er-lm')});
+    if(t!=='encontro'){const n=i=>Math.min(Math.max(parseInt(v(i),10)||1,1),50),m=v('er-qm');
+      Object.assign(p,{qtd_modo:m,qtd_valor:m==='nenhum'?null:n('er-qv'),qtd_max:m==='livre'?Math.max(n('er-qx'),n('er-qv')):null});
+      if(c('er-mod')||'modificador_dados' in e)p.modificador_dados=c('er-mod');
+      if(c('er-be')||'berry_extra' in e)p.berry_extra=c('er-be');}
+    if(!ev)Object.assign(p,{cor:'#1a3a5c',emoji:'🎪'});
+    q('er-ok').disabled=true;
+    try{
+      p.pool_pools=blocos('er-pools').map(lerPool);
+      const at=p.pool_pools.find(x=>x.ativa);
+      Object.assign(p,{pool_itens:at?at.itens:[],pool_titulo:at?at.titulo:'',pool_obs:at?at.obs:''});
+      p.desc_meses=blocos('er-meses').map(x=>{const[a,m]=x.querySelector('.n').value.split('-').map(Number);return{mes:m,ano:a,texto:x.querySelector('.l').value}});
+      if(t!=='dados'){p.pool_modo=v('er-pm');p.pool_custom=p.pool_modo==='custom'?await lerGrupos():[];}
+      const igual=await sb(`eventos?slug=eq.${encodeURIComponent(slug)}&select=id`);
+      if(igual.some(x=>x.id!==e.id))throw new Error('Outro evento já usa este link.');
+      const r=ev?await dbPatch('eventos',`id=eq.${e.id}`,p):await dbPost('eventos',p);
+      if(!r||!r[0])throw new Error('O banco não confirmou a gravação.');
+      d.close();history.replaceState(null,'',`/eventos#${slug}`);location.reload();
+    }catch(err){msg(err.message);q('er-ok').disabled=false}
+  };
+  d.showModal();
+};
 async function iniciarPaginaEvento(slug){
   loading(true);
   try{
@@ -7816,7 +7927,7 @@ async function iniciarPaginaEvento(slug){
           <div style="font-size:14px;color:var(--muted);margin-bottom:24px">O evento <strong>${slug}</strong> não existe ou foi removido.</div>
           <a href="/" class="btn btn-primary">← Voltar ao início</a>
         </div>`;
-      history.replaceState(null,'',`/eventos.html#r/${slug}`); kpTituloAba('evento','Evento');
+      history.replaceState(null,'',`/eventos#${slug}`); kpTituloAba('evento','Evento');
       return;
     }
     // atualiza cache local
@@ -7833,7 +7944,7 @@ async function iniciarPaginaEvento(slug){
           <div style="font-size:14px;color:var(--muted);margin-bottom:24px">Este evento não está mais disponível.</div>
           <a href="/" class="btn btn-primary">← Voltar ao início</a>
         </div>`;
-      history.replaceState(null,'',`/eventos.html#r/${slug}`); kpTituloAba('evento','Evento');
+      history.replaceState(null,'',`/eventos#${slug}`); kpTituloAba('evento','Evento');
       return;
     }
 
@@ -8045,7 +8156,7 @@ async function iniciarPaginaEvento(slug){
     // personagens datalist
     carregarPersonagensDeFichas().then(()=>renderPersonagensDatalist());
 
-    history.replaceState(null,'',`/eventos.html#r/${slug}`);
+    history.replaceState(null,'',`/eventos#${slug}`);
     kpTituloAba('evento', 'Evento'); document.title = ev.nome + ' | KPRPG';
 
     document.querySelectorAll('.nav-link').forEach(b=>b.classList.remove('active'));
@@ -9903,7 +10014,7 @@ async function boot(){
     const o=S.players.find(p=>String(p.id)===String(e.player_id));
     return{id:e.slug,pid:e.player_id,nome:e.nome,foto:e.foto||'',cor:/^#[0-9a-f]{3,8}$/i.test(e.cor||'')?e.cor:'',ranking:0,player:o?o.nome:(String(e.player_id)==='admin'?'':(e.player||''))}
   });
-  S.rid=rolHash();const id=location.hash.slice(1);if(id&&!S.rid){S.cur=await loadFull(id);if(!visivel(S.cur))S.cur=null}
+  S.rid=rolHash();const id=location.hash.slice(1);if(id&&!S.rid){S.cur=await loadFull(id).catch(()=>null);if(!S.cur||!visivel(S.cur)){S.cur=null;S.rid=id}}
   render();
 }
 async function persist(t,o={}){
@@ -10098,7 +10209,7 @@ const rolVis=()=>(S.rol||[]).filter(e=>e&&e.ativo&&/^[\w-]+$/.test(e.slug||''));
 const rolHash=()=>(location.hash.match(/^#r\/([\w-]+)$/)||[])[1]||null;
 const dBR=d=>d?d.split('-').reverse().join('/'):'';
 function rolCard(e){
-  const st=rolSt(e),go=`location.hash='r/${e.slug}'`,txt=String(e.descricao||'').replace(/<[^>]*>/g,' ');
+  const st=rolSt(e),go=`location.hash='${e.slug}'`,txt=String(e.descricao||'').replace(/<[^>]*>/g,' ');
   return`<div class="card tc s-${st==='fim'?'f':st==='andamento'?'a':'o'}" tabindex="0" onclick="${go}" onkeydown="if(event.key==='Enter')${go}">
     <div class="tc-top"><span class="tc-ico">${qi('cal')}</span><span class="st ${st==='fim'?'f':st==='andamento'?'a':'o'}"><i></i>${st==='fim'?'Finalizado':st==='andamento'?'Em andamento':'Em breve'}</span></div>
     <b>${esc(e.nome)}</b><div class="tc-meta">${e.data_inicio?`<span>${qi('cal')}${dBR(e.data_inicio)}${e.data_fim&&e.data_fim!==e.data_inicio?' a '+dBR(e.data_fim):''}</span>`:''}</div>
@@ -10110,7 +10221,7 @@ function render(){
   const box=$('#kp-rol');box.hidden=!S.rid;$('#app').style.paddingBottom=S.rid?'0':'';
   if(S.rid){
     if(box.dataset.s&&box.dataset.s!==S.rid)return location.reload();
-    $('#app').innerHTML=`<button type="button" class="btn" onclick="history.replaceState(null,'',location.pathname+location.search);S.rid=null;render()">← Eventos</button>`;
+    $('#app').innerHTML=`${canEdit()?'<button type="button" class="btn" onclick="kpEvForm(S.rid)">Editar evento</button>':''}`;
     if(!box.dataset.s){box.dataset.s=S.rid;KPRol.abrir(S.rid).catch(e=>{console.error(e);toast('Não foi possível abrir o evento.')})}
     return;
   }
@@ -10197,7 +10308,7 @@ function detail(t){
   const shr=!ehInsc(t)&&!soAmigo?`<button type="button" class="hist-img-btn ico shr" onclick="compartilharEvento()" title="Compartilhar resultado" aria-label="Compartilhar resultado">${SVG_COMPARTILHAR}</button>`:'';
   const pills=[periodo(t),fmtLabel(t),aguarda?'Equipes sorteadas':stLabel(t),t.vagas?t.part.length+'/'+t.vagas+' vagas':''].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('');
   const jog=`<p>${esc(info)}</p>${t.pkObrig?`<p><b>Inscrição com Pokémon.</b>${t.pkEsp?' '+esc(t.pkEsp):''}</p>`:''}${regras(t).length?`<p><b>Pontuação:</b> ${esc(regrasTxt(t))}</p>`:''}`;
-  return`${aviso}<button type="button" class="kpn-back" onclick="voltar()">← Todos os eventos</button>
+  return`${aviso}
     <div class="hd kpn-hero">${shr}${/^(https?:\/\/|data:image\/)/.test(t.img||'')?`<img class="kpn-capa" src="${esc(t.img)}" alt="" onerror="this.remove()">`:''}<div class="kpn-info">
       <h1>${esc(t.nome)}</h1>${t.desc?`<p class="kpn-desc">${esc(t.desc)}</p>`:''}<div class="kpn-pills">${pills}</div>
       <details class="kpn-jog"><summary><b>Jogabilidade</b><small>Como participar e regras do evento</small></summary>${jog}</details>
@@ -10347,7 +10458,7 @@ function novoForm(t){
   const acoes=ed
     ?`<div class="nf-act" style="justify-content:space-between"><span style="display:flex;gap:10px;flex-wrap:wrap">${realAdmin()?`<button type="button" class="btn" onclick="$('#dlg').close();modsEvento()">Moderadores</button><button type="button" class="btn d" onclick="$('#dlg').close();excluir()">Excluir</button>`:''}</span><span style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn" onclick="$('#dlg').close()">Cancelar</button><button type="button" class="btn p" onclick="salvaEdicao()">Salvar</button></span></div>`
     :`<div class="nf-act"><button class="btn" onclick="S.criando=false;render()">Cancelar</button><button class="btn p" onclick="criar()">Criar evento</button></div>`;
-  return`<div class="card" id="nf" data-eq="${S.eqp?'s':'n'}" data-fmt="${S.fmt}" style="${ed?'margin:0;border:0;box-shadow:none;padding:0':'margin-bottom:16px'}"><h3>${ed?'Editar evento':'Novo evento'}</h3>
+  return`<div class="card" id="nf" data-eq="${S.eqp?'s':'n'}" data-fmt="${S.fmt}" style="${ed?'margin:0;border:0;box-shadow:none;padding:0':'margin-bottom:16px'}"><h3>${ed?'Editar evento':'Novo evento'}</h3>${ed?'':'<button type="button" class="btn" style="margin-bottom:12px" onclick="kpEvForm()">Criar evento de encontro e dados (Pokémon e rolagens)</button>'}
   <div class="nf-sec first"><div class="nf-t">Identificação</div>
     <label class="fl">Nome do evento<input class="in" id="nn" placeholder="Ex.: Xmas Cup" value="${esc(v('nome'))}" oninput="lk()"></label>
     <label class="fl">Imagem de capa<input class="in" type="file" accept="image/*" onchange="subirCapa(this)"></label>
@@ -11076,7 +11187,7 @@ function salvarM(r,i,clear){
   $('#dlg').close();
   mut(t=>{const m=t.m[r][i];if(!m)return false;if(clear){m.sa=m.sb=null}else{m.sa=a;m.sb=b}if(t.formato==='single'||t.formato==='liga')sync(t);else finishRR(t)});
 }
-addEventListener('hashchange',async()=>{S.rid=rolHash();if(S.rid){S.cur=null;S.criando=false;render();scrollTo(0,0);return}const id=location.hash.slice(1);if(!id&&!S.cur){render();return}if(id===(S.cur&&S.cur.id))return;S.cur=id?await loadFull(id):null;if(!visivel(S.cur))S.cur=null;render()});
+addEventListener('hashchange',async()=>{S.rid=rolHash();if(S.rid){S.cur=null;S.criando=false;render();scrollTo(0,0);return}const id=location.hash.slice(1);if(!id&&!S.cur){render();return}if(id===(S.cur&&S.cur.id))return;S.cur=id?await loadFull(id).catch(()=>null):null;if(!S.cur||!visivel(S.cur)){S.cur=null;S.rid=id||null;S.criando=false}render()});
 boot().finally(kpFim);
 $('#dlg').addEventListener('close',()=>{$('#dlg').className=''});
 </script>
