@@ -522,7 +522,7 @@ module.exports = async (req, res) => {
     if (/^npc_/.test(action)) return await NP.acao(action, b, res);   // ADM edita NPC com nome+senha do player
     if (/^evento_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
     if (/^banco_admin_/.test(action)) return await BK.admin(action, b, res, async es => {   // painel banco.html (chave BANCO_ADM_KEY); es = fichas cujo dinheiro mudou
-      for (const e of es || []) { try { await espelharDinheiro(e.id, e.total, { por: 'Banco Central', motivo: 'Prêmio revertido pela administração' }); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); } }
+      for (const e of es || []) { try { await espelharDinheiro(e.id, e.total, { por: 'Banco Central', motivo: e.motivo || 'Prêmio revertido pela administração' }); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); } }
     });   // painel banco.html (chave BANCO_ADM_KEY)
     if (!token || typeof token !== 'string') return res.status(401).json({ error: 'Sessão ausente.' });
     if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(slug || '')) return res.status(400).json({ error: 'Slug inválido.' });

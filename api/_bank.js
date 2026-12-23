@@ -844,7 +844,7 @@ async function resumoContas(b) {
         return { id, nome: c.nome || id, saldo: c.saldo, criada: c.criada, principal: !!c.principal, cartoes: c.cartoes.length, guardado: guardado(c),
           ent: c.est.ent, sai: c.est.sai, ultima: c.movs[0]?.data || '',
           emp: e ? { total: e.total, resta: e.resta, parcela: e.parcela, multadas: e.multadas } : null,
-          movs: c.movs.slice(0, 50).map(m => ({ t: m.t, i: m.i, v: m.v, data: m.data })) };
+          movs: c.movs.slice(0, 50).map(m => ({ t: m.t, i: m.i, v: m.v, data: m.data, msg: m.msg, por: m.por })) };
       } catch (err) { return { id, erro: err.message }; }   // uma conta com problema não esconde as outras
     })));
   }
@@ -918,6 +918,23 @@ async function admin(acao, body = {}, res, aposMudar) {
         const out = await reverterPremio(b, id, h, r.v ?? p.valor);
         if (aposMudar) await aposMudar([{ id, total: out.total }]);   // o ficha-salvar regrava o dinheiro na ficha
         return res.json({ ok: true, debitado: out.debitado, faltou: out.faltou });
+      }
+      case 'banco_admin_depositar': {
+        // depósito manual: só adiciona, exige justificativa (aparece no extrato do player)
+        const id = String(body.id || ''), valor = Number(body.valor);
+        const motivo = String(body.motivo || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+        if (!idOk(id)) throw new Error('Escolha o personagem');
+        if (!Number.isSafeInteger(valor) || valor < 1) throw new Error('Informe um valor inteiro válido');
+        if (motivo.length < 3) throw new Error('Escreva a justificativa');
+        if (!await lerConta(b, id)) throw new Error(`Esse personagem não tem conta no ${BANCOS[b].nome}`);
+        const saldo = await alterar(b, id, 'bank: depósito da administração', c => {
+          if (!Number.isSafeInteger(c.saldo + valor)) throw new Error('Saldo ficaria grande demais');
+          const m = lancar(c, 'Banco Central', 'Depósito da administração', valor);
+          m.msg = motivo; m.por = String(body.por || '').slice(0, 60);
+          return c.saldo;
+        });
+        if (aposMudar) await aposMudar([{ id, total: await totalBancos(id), motivo: `Depósito da administração: ${motivo}` }]);
+        return res.json({ ok: true, saldo });
       }
       case 'banco_admin_contas': return res.json({ ok: true, contas: await resumoContas(b) });   // aba Contas do painel
       default: throw new Error('Ação desconhecida');

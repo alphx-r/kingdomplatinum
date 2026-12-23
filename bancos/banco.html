@@ -242,6 +242,16 @@ body.travado .wrap{display:none}
 <section id="t-contas" hidden>
  <div class="kpis" id="ct-kpis"></div>
  <div class="card">
+  <h2>Adicionar dinheiro</h2>
+  <div class="gk">
+   <div><label class="lab" for="d-pers">Personagem</label><select id="d-pers"><option value="">Carregando…</option></select></div>
+   <div><label class="lab" for="d-banco">Banco</label><select id="d-banco"><option value="chrysos">Chrysos Bank</option><option value="nendo">Banco de Nendo</option></select></div>
+   <div><label class="lab" for="d-valor">Valor (C$)</label><input id="d-valor" inputmode="numeric" placeholder="1000"></div>
+  </div>
+  <div style="margin-top:14px"><label class="lab" for="d-motivo">Justificativa</label><textarea id="d-motivo" rows="3" maxlength="200" placeholder="Ex.: Prêmio do torneio de dezembro"></textarea><p class="hint">Obrigatória. O player vê no extrato.</p></div>
+  <div class="row" style="margin-top:12px"><button class="btn p" id="d-ok">Adicionar dinheiro</button><span class="hint" id="d-erro" style="color:var(--bad);margin:0"></span></div>
+ </div>
+ <div class="card">
   <div class="bar"><h2>Contas por player</h2><div class="bar-c">
    <input id="ct-busca" type="search" placeholder="Buscar player" aria-label="Buscar player">
    <select id="ct-filtro" aria-label="Filtrar"><option value="">Todas</option><option value="emp">Com empréstimo</option><option value="atraso">Em atraso</option></select>
@@ -271,7 +281,7 @@ body.travado .wrap{display:none}
    <div><label class="lab" for="c-usos">Usos por chave</label><input id="c-usos" inputmode="numeric" value="1"></div>
    <div class="gk-e"><label class="lab" for="c-exp">Validade (opcional)</label><input id="c-exp" type="date"></div>
   </div>
-  <div style="margin-top:14px"><label class="lab" for="c-para">Vincular a uma pessoa (opcional)</label><input id="c-para" maxlength="60" autocomplete="off" placeholder="Nome, @usuário ou chave Óbolo"><p class="hint">Se preencher, só essa pessoa consegue resgatar a chave. Vazio = qualquer pessoa.</p></div>
+  <div style="margin-top:14px"><label class="lab" for="c-para">Vincular a uma pessoa (opcional)</label><select id="c-para"><option value="">Qualquer pessoa</option></select><p class="hint">Se escolher um personagem, só ele consegue resgatar a chave.</p></div>
   <div style="margin-top:14px"><label class="lab" for="c-nota">Observação (só você vê)</label><input id="c-nota" maxlength="80" placeholder="Ex.: Evento de dezembro"></div>
   <div class="row" style="margin-top:16px"><button class="btn p" id="gerar">Gerar chaves</button><span class="hint" id="c-erro" style="color:var(--bad);margin:0"></span></div>
   <div class="novas" id="novas" hidden></div>
@@ -323,6 +333,7 @@ banco_admin_premio_vincular { banco, admin, chave, para }   // para = "" desfaz 
 banco_admin_premio_revogar { banco, admin, chave, revogada }
 banco_admin_premio_excluir { banco, admin, chave }
 banco_admin_premio_reverter { banco, admin, chave, id }   → { debitado, faltou }   // desfaz UM resgate (id = slug do player) e libera o uso
+banco_admin_depositar   { banco, admin, id, valor, motivo, por } → { saldo }
 banco_admin_contas      { banco, admin }                → { contas: [...] }   // aba Contas: uma entrada por conta aberta
 
 config = { limite, multa, juros: { "3": 3, "6": 5, "12": 8 },        // multa e juros em %
@@ -360,6 +371,7 @@ premio = { chave, valor, usos, max_usos, expira, nota, para, revogada, criada, e
 </div>
 <dialog id="rgDlg" aria-label="Resgates da chave"><div class="qrd"><h2 style="margin:0 0 4px" id="rgTit">Resgates</h2><p class="hint" id="rgCap" style="margin:0 0 8px"></p><div id="rgLista"></div><div class="row" style="margin-top:14px"><button class="btn" id="rgFechar">Fechar</button></div></div></dialog>
 <dialog id="qrDlg" aria-label="QR Code da chave"><div class="qrd"><img id="qrPrev" alt="QR Code da chave"><p id="qrCap"></p><div class="row"><button class="btn p" id="qrDown">Baixar PNG</button><button class="btn" id="qrCopy">Copiar imagem</button><button class="btn" id="qrFechar">Fechar</button></div></div></dialog>
+<dialog id="vpDlg" aria-label="Vincular chave" style="margin:auto;border:1px solid var(--l);border-radius:20px;background:var(--s);color:var(--t);padding:0;width:min(420px,92vw)"><div class="qrd"><label class="lab" for="vp-sel">Vincular a quem?</label><select id="vp-sel"></select><div class="row" style="margin-top:14px"><button class="btn p" id="vp-ok">Salvar</button><button class="btn" id="vp-x">Cancelar</button></div></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -448,9 +460,9 @@ const dataBR=d=>d?d.split('-').reverse().join('/'):'—';
 function desenharLista(){
  const src=(escopo==='todos'?BK:[banco]).flatMap(b=>{const d=b===banco?dados:todos[b];return d&&d.premios?d.premios.map(p=>({...p,_b:b})):[]});
  $('#t-chaves table').classList.toggle('mb',escopo==='todos');
- const f=$('#filtro').value,q=$('#busca').value.trim().toLowerCase(),l=src.filter(p=>(!f||status(p)===f)&&(!q||(p.chave+' '+(p.nota||'')+' '+(p.para||'')).toLowerCase().includes(q)));
+ const f=$('#filtro').value,q=$('#busca').value.trim().toLowerCase(),l=src.filter(p=>(!f||status(p)===f)&&(!q||(p.chave+' '+(p.nota||'')+' '+(p.para?p.para+' '+nomePers(p.para):'')).toLowerCase().includes(q)));
  $('#vazio').hidden=!!l.length;$('#lista').closest('.tw').hidden=!l.length;
- $('#lista').innerHTML=l.map(p=>{const s=status(p);return`<tr data-k="${esc(p.chave)}" data-b="${p._b}"><td class="k" title="${esc(p.chave)}">${esc(curta(p.chave))}</td><td class="cb">${BANCOS[p._b].nome}</td><td>${fm(p.valor)} C$</td><td>${p.usos||0}/${p.max_usos||1}${p.excesso?` <span class="badge ex" title="Resgatada mais vezes do que o permitido">em excesso</span>`:''}</td><td>${dataBR(p.expira)}</td><td>${esc(p.nota||'—')}</td><td>${p.para?esc(p.para):'<span class="hint" style="margin:0">Qualquer pessoa</span>'}</td><td><span class="badge ${cls[s]}">${s}</span></td><td><div class="row" style="flex-wrap:nowrap"><button class="btn" data-a="cp">Copiar</button>${(p.resgates||[]).length?`<button class="btn${p.excesso?' p':''}" data-a="rg">Resgates</button>`:''}<button class="btn" data-a="qr">QR</button><button class="btn" data-a="vp">${p.para?'Trocar pessoa':'Vincular'}</button><button class="btn" data-a="rv">${p.revogada?'Reativar':'Revogar'}</button><button class="btn" data-a="ex">Apagar</button></div></td></tr>`}).join('');
+ $('#lista').innerHTML=l.map(p=>{const s=status(p);return`<tr data-k="${esc(p.chave)}" data-b="${p._b}"><td class="k" title="${esc(p.chave)}">${esc(curta(p.chave))}</td><td class="cb">${BANCOS[p._b].nome}</td><td>${fm(p.valor)} C$</td><td>${p.usos||0}/${p.max_usos||1}${p.excesso?` <span class="badge ex" title="Resgatada mais vezes do que o permitido">em excesso</span>`:''}</td><td>${dataBR(p.expira)}</td><td>${esc(p.nota||'—')}</td><td>${p.para?esc(nomePers(p.para)):'<span class="hint" style="margin:0">Qualquer pessoa</span>'}</td><td><span class="badge ${cls[s]}">${s}</span></td><td><div class="row" style="flex-wrap:nowrap"><button class="btn" data-a="cp">Copiar</button>${(p.resgates||[]).length?`<button class="btn${p.excesso?' p':''}" data-a="rg">Resgates</button>`:''}<button class="btn" data-a="qr">QR</button><button class="btn" data-a="vp">${p.para?'Trocar pessoa':'Vincular'}</button><button class="btn" data-a="rv">${p.revogada?'Reativar':'Revogar'}</button><button class="btn" data-a="ex">Apagar</button></div></td></tr>`}).join('');
  desenharResgates();
  desenharVisao();
 }
@@ -486,7 +498,7 @@ $('#lista').onclick=async e=>{
  try{
   if(b.dataset.a==='cp')return copiar(k);
   if(b.dataset.a==='rv'){await DB.revogar(k,!p.revogada);toast(p.revogada?'Chave reativada':'Chave revogada')}
-  if(b.dataset.a==='vp'){const n=prompt('Vincular a quem? Nome, @usuário ou chave Óbolo.\nDeixe vazio para liberar para qualquer pessoa.',p.para||'');if(n===null)return;await DB.vincular(k,n.trim());toast(n.trim()?'Chave vinculada a '+n.trim():'Vínculo removido')}
+  if(b.dataset.a==='vp'){const n=await escolherPessoa(p.para||'');if(n===null)return;banco=bk;await DB.vincular(k,n);toast(n?'Chave vinculada a '+nomePers(n):'Vínculo removido')}
   if(b.dataset.a==='ex'){if(!confirm('Apagar a chave '+k+'? Isso não pode ser desfeito.'))return;await DB.excluir(k);toast('Chave apagada')}
   dados=await DB.carregar();await carregarOutros();
  }catch(x){toast(x.message,1)}
@@ -814,10 +826,11 @@ function cardConta(c){
  <div class="sim">${t('Saldo',fm(c.saldo)+' C$')+t('Aberta em',dataBR(c.criada))+t('Entradas',fm(c.ent)+' C$')+t('Saídas',fm(c.sai)+' C$')+(B.cartoes?t('Cartões',c.cartoes):'')}</div>
  ${e?`<p class="hint" style="color:${e.multadas?'var(--bad)':'var(--warn)'}">Empréstimo: restam ${fm(e.resta)} C$ de ${fm(e.total)} C$ · parcela ${fm(e.parcela)} C$${e.multadas?' · '+e.multadas+' em atraso':''}</p>`:''}
  <p class="lab" style="margin-top:14px">Extrato (${mv.length})</p>
- ${mv.length?`<div class="tw"><table><thead><tr><th>Data</th><th>Tipo</th><th>Descrição</th><th>Valor</th></tr></thead><tbody>${mv.map(m=>`<tr><td>${dataBR(m.data)}</td><td>${esc(m.t)}</td><td class="d">${esc(m.i)}</td><td class="${m.v<0?'vn':'vp'}">${dinS(m.v)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="vazio">Sem movimentação.</div>'}</div>`;
+ ${mv.length?`<div class="tw"><table><thead><tr><th>Data</th><th>Tipo</th><th>Descrição</th><th>Valor</th></tr></thead><tbody>${mv.map(m=>`<tr><td>${dataBR(m.data)}</td><td>${esc(m.t)}</td><td class="d">${descMov(m)}</td><td class="${m.v<0?'vn':'vp'}">${dinS(m.v)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="vazio">Sem movimentação.</div>'}</div>`;
 }
 let _ctMov=[];
 function desenharContas(){
+ preencherDep();
  const bs=escopo==='todos'?BK:[banco],aviso=modo!=='servidor'?'As contas dos players ficam no servidor. Mude para o modo Servidor.':!admKey?'Conecte com a chave da ADM para ver as contas.':'';
  const todas=aviso?[]:contasPorPlayer(false),l=aviso?[]:contasPorPlayer(true);
  const erros=bs.map(b=>contasC[b]&&contasC[b].erro?BANCOS[b].nome+': '+contasC[b].erro:'').filter(Boolean);
@@ -836,7 +849,7 @@ function desenharContas(){
  const vz=$('#ct-vazio');vz.textContent=msg;vz.hidden=!msg;$('#ct-tw').hidden=!!msg&&!l.length;
  _ctMov=l.flatMap(p=>p.cs.flatMap(c=>(c.movs||[]).map((m,k)=>({...m,nome:p.nome,pid:p.id,b:c.b,k})))).sort((a,b)=>ordData(a.data,b.data)||a.k-b.k);
  const mv=_ctMov.slice(0,40);
- $('#ct-movs').innerHTML=mv.map(m=>`<tr><td>${dataBR(m.data)}</td><td>${esc(m.nome)}</td><td>${BANCOS[m.b].nome}</td><td>${esc(m.t)}</td><td class="d">${esc(m.i)}</td><td class="${m.v<0?'vn':'vp'}">${dinS(m.v)}</td></tr>`).join('');
+ $('#ct-movs').innerHTML=mv.map(m=>`<tr><td>${dataBR(m.data)}</td><td>${esc(m.nome)}</td><td>${BANCOS[m.b].nome}</td><td>${esc(m.t)}</td><td class="d">${descMov(m)}</td><td class="${m.v<0?'vn':'vp'}">${dinS(m.v)}</td></tr>`).join('');
  $('#ct-mtw').hidden=!mv.length;$('#ct-mvazio').hidden=!!mv.length||!!aviso||contasBusy;
 }
 $('#ct-busca').oninput=$('#ct-filtro').onchange=$('#ct-ordem').onchange=desenharContas;
@@ -850,8 +863,55 @@ $('#ct-lista').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&
 $('#ct-csv').onclick=()=>{
  if(!_ctMov.length){toast('Nada para exportar.',1);return}
  const q=v=>String(v??'').replace(/;/g,',');
- baixar('movimentacao'+(escopo==='todos'?'':'-'+banco)+'.csv','text/csv;charset=utf-8','\ufeff'+['data;player;id;banco;tipo;descricao;valor',..._ctMov.map(m=>[m.data,q(m.nome),q(m.pid),BANCOS[m.b].nome,q(m.t),q(m.i),m.v].join(';'))].join('\n'));
+ baixar('movimentacao'+(escopo==='todos'?'':'-'+banco)+'.csv','text/csv;charset=utf-8','\ufeff'+['data;player;id;banco;tipo;descricao;valor',..._ctMov.map(m=>[m.data,q(m.nome),q(m.pid),BANCOS[m.b].nome,q(m.t),q(m.i+(m.msg?' — '+m.msg:'')),m.v].join(';'))].join('\n'));
 };
+
+/* ---------- personagens (lista do Fichário) e depósito manual ---------- */
+let pers=[],persErro='';
+const descMov=m=>esc(m.i)+(m.msg?`<small class="hint" style="display:block;margin:0">${esc(m.msg)}${m.por?' · por '+esc(m.por):''}</small>`:'');
+const nomePers=v=>{const p=pers.find(x=>x.slug===v);return p?p.nome:v};
+function opcoesPers(sel,vazio,atual,semConta){
+ const tem=atual&&!pers.some(p=>p.slug===atual);
+ sel.innerHTML=`<option value="">${persErro||(pers.length?vazio:'Carregando…')}</option>`+(tem?`<option value="${esc(atual)}">${esc(atual)}</option>`:'')+
+  pers.map(p=>{const s=semConta&&semConta(p.slug);return`<option value="${esc(p.slug)}"${s?' disabled':''}>${esc(p.nome)}${p.player?' · '+esc(p.player):''}${s?' (sem conta)':''}</option>`}).join('');
+ sel.value=atual||'';if(sel.selectedOptions[0]?.disabled)sel.value='';
+}
+function preencherDep(){
+ const c=contasC[$('#d-banco').value],ids=c&&c.contas&&new Set(c.contas.map(x=>x.id));
+ opcoesPers($('#d-pers'),'Escolha o personagem',$('#d-pers').value,ids?s=>!ids.has(s):null);
+}
+async function carregarPers(){
+ persErro='';
+ try{
+  const r=await fetch('/api/ficha-salvar?lista=1&_='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;
+  pers=(await r.json()).filter(e=>e&&e.slug&&e.slug!=='playerzero'&&String(e.desativada)!=='true').sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+ }catch(e){persErro='Não consegui carregar os personagens'}
+ opcoesPers($('#c-para'),'Qualquer pessoa',$('#c-para').value);preencherDep();desenharLista();
+}
+function escolherPessoa(atual){
+ if(!pers.length)carregarPers();
+ const d=$('#vpDlg');opcoesPers($('#vp-sel'),'Qualquer pessoa',atual);
+ return new Promise(res=>{let r=null;
+  $('#vp-ok').onclick=()=>{r=$('#vp-sel').value;d.close()};$('#vp-x').onclick=()=>d.close();
+  d.onclose=()=>res(r);d.showModal()});
+}
+$('#d-banco').onchange=async()=>{const b=$('#d-banco').value;preencherDep();
+ if(!contasC[b]&&admKey){try{contasC[b]={contas:(await api('banco_admin_contas',{banco:b})).contas||[]}}catch(x){}preencherDep()}};
+$('#d-valor').oninput=$('#c-valor').oninput;
+$('#d-ok').onclick=async()=>{
+ const id=$('#d-pers').value,b=$('#d-banco').value,v=num($('#d-valor').value),motivo=$('#d-motivo').value.trim(),er=$('#d-erro');er.textContent='';
+ const falta=modo!=='servidor'||!admKey?'Conecte no modo Servidor com a chave da ADM.':!id?'Escolha o personagem.':!v||!Number.isSafeInteger(v)?'Informe o valor.':motivo.length<3?'Escreva a justificativa.':'';
+ if(falta){er.textContent=falta;return}
+ if(!confirm(`Adicionar ${fm(v)} C$ para ${nomePers(id)} no ${BANCOS[b].nome}?\n\nJustificativa: ${motivo}`))return;
+ $('#d-ok').disabled=true;
+ try{
+  await api('banco_admin_depositar',{banco:b,id,valor:v,motivo,por:window.KPAdm?.nome?.()||''});
+  $('#d-valor').value=$('#d-motivo').value='';toast(`${fm(v)} C$ adicionados para ${nomePers(id)}`);
+  delete contasC[b];await carregarContas();
+ }catch(x){er.textContent=x.message}
+ finally{$('#d-ok').disabled=false}
+};
+carregarPers();
 
 $$('[data-ir]').forEach(b=>b.onclick=()=>irTab(b.dataset.ir));
 
