@@ -305,11 +305,31 @@ async function lista(res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   return res.status(200).send((await readFile(IDX)) || '[]');
 }
+// amigo secreto: passou o "Inscrições até", sorteia sozinho na primeira vez que alguém abre o evento
+const deveSortear = t => !!t && t.formato === 'amigo' && !t.amigoSorteio && t.status === 'inscricao' && prazoVencido(t) && (t.part || []).length >= 2;
+async function autoSortear(id) {
+  const atual = parse(await readFile(DIR + id + '.json'));
+  if (!deveSortear(atual)) return;
+  try {
+    await commit(async parent => {
+      const t = parse(await readFile(DIR + id + '.json', parent));
+      if (!deveSortear(t)) throw err(409, 'Sorteio já feito.');   // outra pessoa chegou primeiro
+      const at = Date.now(), par = pares(t.part);
+      t.amigoSorteio = { at, n: t.part.length }; t.status = 'andamento'; t.aberta = false; t.at = at;
+      return [
+        { path: AMIGO + id + '.json', content: cifra({ at, ids: t.part.map(p => p.id).sort(), par }) },
+        { path: DIR + id + '.json', content: JSON.stringify(t) },
+        gravar(parseIdx(await readFile(IDX, parent)), t),
+      ];
+    }, `evento: amigo secreto automático ${id}`);
+  } catch (e) { console.error('amigo secreto automático', id, e.message); }   // a leitura do evento segue mesmo se falhar
+}
 async function obter(id, res) {
   await migrar();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   id = String(id || '');
   if (!ID.test(id)) return res.status(400).json({ error: 'Evento inválido.' });
+  await autoSortear(id);
   const txt = await readFile(DIR + id + '.json');
   if (txt == null) return res.status(404).json({ error: 'Evento não encontrado.' });
   // GET é anônimo: com pkVis falso o Pokémon dos inscritos não sai daqui (organizadores e o próprio player usam 'evento_obter')
