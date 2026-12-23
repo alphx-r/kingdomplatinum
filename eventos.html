@@ -10501,13 +10501,13 @@ function detail(t){
 }
 function parts(t,ed){
   const crit=t.formato==='sorteio'?t.seed:t.seedEq;
-  const open=listaAberta(t)&&!t.amigoSorteio,ids=new Set(t.part.map(p=>p.id));
+  const open=t.amigoSorteio?ed&&t.status==='andamento':listaAberta(t),ids=new Set(t.part.map(p=>p.id));
   const q=S.q.toLowerCase(),av2=S.chars.filter(c=>!ids.has(c.id)&&(c.nome+' '+c.player).toLowerCase().includes(q));
   const inscritos=t.part.map(p=>`<div class="pi ${open&&ed?'x':''}">${av(p)}${who(p)}${open&&ed?`<button title="Remover" onclick="sairEvento('${esc(p.id)}')">×</button>`:''}</div>`).join('')||'<p class="msg">Ninguém inscrito ainda.</p>';
   let add='';
   if(open&&ed)add=`<div class="card" style="margin-top:14px"><h3>Adicionar personagens</h3>
     <div class="row" style="margin-bottom:12px"><input class="in" id="sq" placeholder="Buscar personagem ou player" value="${esc(S.q)}" oninput="S.q=this.value;buscar()" style="flex:1;min-width:200px">
-    <input class="in" id="mn" placeholder="Participante avulso" onkeydown="if(event.key==='Enter')avulso()"><button class="btn" onclick="avulso()">Adicionar</button></div>
+    ${t.amigoSorteio?'':`<input class="in" id="mn" placeholder="Participante avulso" onkeydown="if(event.key==='Enter')avulso()"><button class="btn" onclick="avulso()">Adicionar</button>`}</div>
     <div class="pl" id="avl">${avList(av2)}</div>
     ${S.chars.length?'':'<p class="msg">Fichas indisponíveis nesta página; adicione participantes avulsos.</p>'}</div>
     ${t.formato==='amigo'||!ehInsc(t)?'':`<div class="card" style="margin-top:14px"><h3>${t.nEquipes?'Sortear equipes':'Iniciar'}</h3><div class="row">${t.nEquipes?`<select class="in" id="sd" onchange="t_seed(this.value)"><option value="aleatorio" ${crit!=='ranking'?'selected':''}>Totalmente aleatório</option><option value="ranking" ${crit==='ranking'?'selected':''}>Equilibrar por ranking da ficha</option></select>`:t.formato==='pontos'?'':`<select class="in" id="sd" onchange="t_seedC(this.value)">${seedOpts(t)}</select>`}
@@ -10581,7 +10581,7 @@ function amigoCard(t,ed){
   const sel=podeEditar(t)?null:fichaAtiva();   /* com o seletor de personagem na tela, mostra só o escolhido */
   const meus=(S.me&&S.ses?.token)?minhasF().filter(c=>ids.has(c.id)&&(podeEditar(t)||sel?.id===c.id)):[];
   let h='';
-  if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${sort.n} participantes. O resultado fica cifrado no servidor: nem a organização o vê aqui.</p>`
+  if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${t.part.length} participantes. O resultado fica cifrado no servidor: nem a organização o vê aqui.</p>`
     :`<p class="msg" style="margin:0 0 10px">${t.inscAte?'Sorteio automático quando as inscrições encerrarem, em '+esc(fmtData(t.inscAte))+' (precisa de 2 inscritos).':'Preencha "Inscrições até" no evento para o sorteio ser automático.'} Depois do sorteio ninguém entra nem sai.</p>
     ${ehInsc(t)?`<div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`:'<p class="msg" style="margin:0">Publique o evento para poder sortear.</p>'}`;
   else if(!sort)h+='<p class="msg" style="margin:0">O sorteio do amigo secreto ainda não foi feito.</p>';
@@ -10589,22 +10589,31 @@ function amigoCard(t,ed){
   if(sort&&meus.length&&!amItens)presenteImg('');   /* carrega os itens antes, para o sprite já entrar na animação */
   if(sort&&meus.length)h+=`<style>.as-b{border:1.5px solid var(--border);border-radius:12px;overflow:hidden;margin-top:12px}
 .as-par{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr);align-items:center;gap:8px;padding:16px}
-.as-p{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;min-width:0;overflow-wrap:anywhere}.as-p>:first-child{width:52px;height:52px}.as-p small{color:var(--muted)}.as-p b{font:800 16px var(--font-title);color:var(--brand)}
+.as-p{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;min-width:0;overflow-wrap:anywhere}.as-p>:not(b,small,.as-fx){width:52px;height:52px}.as-p small{color:var(--muted)}.as-p b{font:800 16px var(--font-title);color:var(--brand)}
 .as-q{width:48px;height:48px;border-radius:50%;border:2px dashed var(--border);display:grid;place-items:center;font:800 22px var(--font-title);color:var(--muted)}
 .as-seta{width:28px;height:28px;color:var(--muted)}
 .as-pe{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-top:1.5px solid var(--border);background:rgba(120,110,190,.07)}
 .as-pe .as-pres{flex-direction:row;align-items:center;gap:12px}.as-spr{width:44px;height:44px;flex:none;object-fit:contain;image-rendering:pixelated}
-.as-an-par>*{animation:as-vira .7s cubic-bezier(.2,.8,.3,1.4) both}.as-an-par>*+*{animation-delay:.15s}
+.as-an-par{position:relative}.as-fx{position:absolute;left:50%;top:0;width:52px;height:52px;margin-left:-26px;pointer-events:none;display:grid;place-items:center}
+.as-fx .as-q{grid-area:1/1;background:var(--surface,#fff);animation:as-treme 1.3s ease-in both}
+.as-anel{grid-area:1/1;width:52px;height:52px;border-radius:50%;border:3px solid #f2c14e;animation:as-anel .7s 1.3s ease-out both}
+.as-conf{grid-area:1/1;width:7px;height:11px;border-radius:2px;animation:as-conf 1.1s 1.3s cubic-bezier(.15,.7,.4,1) both}
+.as-an-par>:nth-child(2){animation:as-foto .7s 1.3s cubic-bezier(.2,.8,.3,1.5) both}
+.as-an-par>b{animation:as-sobe .45s 1.75s ease-out both}.as-an-par>small{animation:as-sobe .45s 1.95s ease-out both}
+@keyframes as-treme{0%{transform:none}15%{transform:rotate(-6deg)}30%{transform:rotate(7deg) scale(1.05)}45%{transform:rotate(-10deg) scale(1.1)}60%{transform:rotate(12deg) scale(1.18)}75%{transform:rotate(-15deg) scale(1.25)}90%{opacity:1;transform:rotate(15deg) scale(1.35)}100%{opacity:0;transform:scale(1.7)}}
+@keyframes as-anel{0%{opacity:0;transform:scale(.6)}20%{opacity:1}100%{opacity:0;transform:scale(2.6)}}
+@keyframes as-conf{0%{opacity:0;transform:rotate(var(--a)) translateY(0)}10%{opacity:1}100%{opacity:0;transform:rotate(var(--a)) translateY(calc(var(--d) * -1)) rotate(200deg)}}
+@keyframes as-foto{from{opacity:0;transform:scale(0) rotate(-180deg)}to{opacity:1;transform:none}}
 .as-pe .as-cx{position:relative;width:44px;height:44px;flex:none;display:block}
 .as-caixa{position:absolute;left:-10px;top:-12px;width:64px;height:64px;overflow:visible;z-index:2;pointer-events:none;animation:as-caixa 2.2s ease both}
 .as-tampa{transform-box:fill-box;transform-origin:left bottom;animation:as-tampa 2.2s ease both}
 .as-an-pres .as-spr{position:relative;z-index:1;animation:as-item 2.2s ease both}.as-an-pres>div{animation:as-sobe .5s 1.7s ease-out both}
-@keyframes as-vira{from{opacity:0;transform:rotateY(90deg) scale(.5)}to{opacity:1;transform:none}}
+
 @keyframes as-caixa{0%{opacity:0;transform:scale(.3)}12%{opacity:1;transform:scale(1.1)}18%,24%{transform:rotate(-7deg)}21%,27%{transform:rotate(7deg)}30%,75%{opacity:1;transform:none}100%{opacity:0;transform:translateY(14px) scale(.7)}}
 @keyframes as-tampa{0%,32%{transform:none}48%{transform:translate(-8px,-16px) rotate(-45deg)}100%{transform:translate(-14px,-6px) rotate(-75deg)}}
 @keyframes as-item{0%,36%{opacity:0;transform:translateY(14px) scale(.3)}45%{opacity:1}65%,75%{opacity:1;transform:translateY(-30px) scale(1.35)}100%{transform:none}}
 @keyframes as-sobe{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@media(prefers-reduced-motion:reduce){.as-an-par>*,.as-an-pres .as-spr,.as-an-pres>div{animation:none}.as-caixa{display:none}}
+@media(prefers-reduced-motion:reduce){.as-an-par>*,.as-an-pres .as-spr,.as-an-pres>div{animation:none!important}.as-caixa,.as-fx{display:none}}
 .as-pe div{display:flex;flex-direction:column;gap:2px;min-width:0}.as-pe small{color:var(--muted)}.as-pe b{font-size:15px;color:var(--brand)}</style>`+meus.map(c=>{
     const r=S.amigoRev&&S.amigoRev[t.id+':'+c.id],ok=r&&r.at===sort.at,an=ok?r.anim:'';if(ok)delete r.anim;   /* anima uma vez só */
     const pe=!ok?`<small>Revele para ver quem você tirou.</small><button class="btn p" onclick="verAmigo('${esc(c.id)}')">Revelar meu amigo secreto</button>`
@@ -10613,7 +10622,7 @@ function amigoCard(t,ed){
       :'<small>A lista de presentes ainda não foi cadastrada.</small>')+`<button class="btn" onclick="escondeAmigo('${esc(c.id)}')">Esconder</button>`;
     return`<div class="as-b"><div class="as-par"><div class="as-p">${lav(c)}<b>${esc(c.nome)}</b><small>Você</small></div>
       <svg class="as-seta" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="presenteia"><path d="M4 12h16M14 6l6 6-6 6"/></svg>
-      <div class="as-p${an==='par'?' as-an-par':''}">${ok?`${av(r.amigo)}<b>${esc(r.amigo.nome)}</b><small>${esc(r.amigo.player||'Seu amigo secreto')}</small>`:'<span class="as-q">?</span><b>Segredo</b><small>Seu amigo secreto</small>'}</div></div>
+      <div class="as-p${an==='par'?' as-an-par':''}">${an==='par'?`<span class="as-fx" aria-hidden="true"><span class="as-q">?</span><i class="as-anel"></i>${Array.from({length:16},(_,i)=>`<i class="as-conf" style="--a:${i*22.5}deg;--d:${i%2?46:66}px;background:${['#f2c14e','#d94a5f','#5b7fe0','#4cbf8a'][i%4]}"></i>`).join('')}</span>`:''}${ok?`${av(r.amigo)}<b>${esc(r.amigo.nome)}</b><small>${esc(r.amigo.player||'Seu amigo secreto')}</small>`:'<span class="as-q">?</span><b>Segredo</b><small>Seu amigo secreto</small>'}</div></div>
       <div class="as-pe">${pe}</div></div>`}).join('');
   else if(sort&&!ed)h+='<p class="msg" style="margin:0">Sorteio realizado. Selecione um personagem inscrito para ver o par dele.</p>';
   return`<div class="card" style="margin-bottom:14px"><h3>Amigo secreto</h3>${h}</div>`;
@@ -11327,7 +11336,7 @@ async function pkEnriquece(id){
 async function inscrever(id){
   const c=S.chars.find(x=>x.id===id);if(!c)return;
   const t=S.cur;
-  if(t.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
+  if(t.amigoSorteio&&!podeEditar(t))return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
   if(!podeEditar(t)&&prazoVencido(t))return toast('O prazo de inscrições terminou.');
   if(!t.pkObrig)return add(id);   /* evento sem Pokémon: inscreve direto */
   const d=$('#dlg');S.pkOpts=[];S.pkSel=-1;S.pkQ='';S.pkId=id;
@@ -11359,11 +11368,15 @@ function pkConfirma(){
 }
 async function add(id,pk){
   const c=S.chars.find(x=>x.id===id);if(!c)return;
-  if(S.cur.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
+  if(S.cur.amigoSorteio&&!podeEditar(S.cur))return toast('O sorteio do amigo secreto já foi feito: não dá mais para entrar.');
   if(!podeEditar(S.cur))return playerOp('evento_inscrever',id,pk);
   let rk=0;
   try{const j=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(id)).then(r=>r.ok?r.json():null);if(j?.d)rk=numPts(j.d.pts_ranking)}catch{}
-  mut(t=>{if(!listaAberta(t)||t.part.some(p=>p.id===id))return false;t.part.push({...c,ranking:rk,...(pk?{pk}:{})})});
+  /* organizador pode passar do limite por player: só avisa */
+  const lim=S.cur.porPlayer||1;
+  if(c.pid!=null&&c.pid!=='admin'&&S.cur.part.filter(p=>String(p.pid)===String(c.pid)).length>=lim&&!S.cur.part.some(p=>p.id===id))toast(`Aviso: ${c.player||'este player'} passou do limite de ${lim} personagem(ns) neste evento.`);
+  if(S.cur.amigoSorteio)S.amigoRev={};
+  mut(t=>{if(!(listaAberta(t)||t.amigoSorteio&&t.status==='andamento')||t.part.some(p=>p.id===id))return false;t.part.push({...c,ranking:rk,...(pk?{pk}:{})})});
 }
 async function playerOp(action,slug,pk){
   const ses=sesF();
@@ -11372,9 +11385,14 @@ async function playerOp(action,slug,pk){
   try{const j=await apiPost({action,token:ses.token,slug,evento:S.cur.id,por:S.me?.nome,...(pk?{pokemon:pk}:{})});setCur(j.evento);toList(S.cur);toast(action==='evento_inscrever'?'Inscrição realizada!':'Inscrição cancelada.')}catch(e){toast(e.message)}
   render();
 }
-function avulso(){const v=$('#mn').value.trim();if(!v||S.cur.amigoSorteio)return;mut(t=>{t.part.push({id:'x'+Date.now().toString(36),nome:v,foto:'',cor:'',ranking:0,player:''})})}
+function avulso(){const v=$('#mn').value.trim();if(!v||S.cur.amigoSorteio)return;/* avulso não tem ficha para ver o par */mut(t=>{t.part.push({id:'x'+Date.now().toString(36),nome:v,foto:'',cor:'',ranking:0,player:''})})}
 function sairEvento(id){
-  if(S.cur.amigoSorteio)return toast('O sorteio do amigo secreto já foi feito: não dá mais para sair.');
+  if(S.cur.amigoSorteio){
+    if(!podeEditar(S.cur))return toast('O sorteio do amigo secreto já foi feito: não dá mais para sair.');
+    if(S.cur.part.length<=2)return toast('O amigo secreto precisa de pelo menos 2 participantes.');
+    if(!confirm('Remover do amigo secreto? Quem tinha tirado este personagem passa a ter o amigo dele.'))return;
+    S.amigoRev={};return mut(t=>{t.part=t.part.filter(x=>x.id!==id)});
+  }
   if(!podeEditar(S.cur))return playerOp('evento_sair',id);
   if(!ehInsc(S.cur)&&!confirm('O evento já começou. Remover este participante e a pontuação dele?'))return;
   mut(t=>{if(!listaAberta(t))return false;t.part=t.part.filter(x=>x.id!==id);if(t.cont)delete t.cont[id];(t.rod||[]).forEach(r=>{delete r.pts?.[id];delete r.plac?.[id]})});

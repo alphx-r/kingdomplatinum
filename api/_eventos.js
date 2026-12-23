@@ -160,6 +160,23 @@ const cleanRod = (r, i) => {
 };
 
 const mesmosPart = (a, b) => { const x = (a || []).map(p => p.id).sort(), y = (b || []).map(p => p.id).sort(); return x.length === y.length && x.every((v, i) => v === y[i]); };
+// participantes editados depois do sorteio: mexe só no necessário, sem sortear tudo de novo
+function ajustaPares(par, ids) {
+  const p = { ...par }, fica = new Set(ids);
+  for (const fora of Object.keys(p).filter(x => !fica.has(x))) {
+    const quemDava = Object.keys(p).find(x => p[x] === fora), recebia = p[fora];
+    delete p[fora];
+    if (quemDava && quemDava !== fora) p[quemDava] = recebia;   // quem tirou o removido herda o amigo dele
+  }
+  for (const x of Object.keys(p)) if (p[x] === x) delete p[x];   // sobrou sozinho: volta a ser encaixado
+  const novos = ids.filter(x => !p[x]);
+  if (!Object.keys(p).length) novos.forEach((x, i) => { p[x] = novos[(i + 1) % novos.length]; });
+  else for (const x of novos) {
+    const chaves = Object.keys(p), a = chaves[crypto.randomInt(chaves.length)];
+    p[x] = p[a]; p[a] = x;
+  }
+  return p;
+}
 // cur = versão atual gravada (ou null); podeMods = só o ADM altera a lista de moderadores do evento
 function limpar(t, id, at, cur, podeMods, criadorNovo) {
   let formato = FORMATOS.includes(t.formato) ? t.formato : 'single';
@@ -378,14 +395,23 @@ async function salvar(b, res, sbRpc) {
       throw err(409, 'Este evento acabou de ser criado. Recarregue a página.');
     if (!cur || fin !== cur.id) { let n = 2; while (idx.some(x => x.id === fin && x.id !== (cur && cur.id))) fin = id + n++; }
     const t = limpar(t0, fin, Date.now(), cur, org.adm, org.adm ? null : org.pid);
-    if (cur && cur.amigoSorteio && !mesmosPart(cur.part, t.part))
-      throw err(409, 'O sorteio do amigo secreto já foi feito: não dá mais para mudar os inscritos.');
+    let sorteioNovo = null;   // organizador mudou os participantes depois do sorteio
+    if (cur && cur.amigoSorteio && !mesmosPart(cur.part, t.part)) {
+      if (t.part.length < 2) throw err(409, 'O amigo secreto precisa de pelo menos 2 participantes.');
+      const s = decifra(await readFile(AMIGO + cur.id + '.json', parent));
+      if (!s || !s.par) throw err(409, 'Sorteio indisponível: não dá para editar os participantes.');
+      const ids = t.part.map(p => p.id).sort();
+      s.par = ajustaPares(s.par, ids); s.ids = ids;
+      if (s.pres) for (const x of Object.keys(s.pres)) if (!ids.includes(x)) delete s.pres[x];
+      sorteioNovo = cifra(s);
+      t.amigoSorteio = { ...t.amigoSorteio, n: ids.length };
+    }
     const ch = [{ path: DIR + fin + '.json', content: JSON.stringify(t) }];
     if (cur && cur.id !== fin) { ch.push({ path: DIR + cur.id + '.json', content: null }); idx.splice(0, idx.length, ...idx.filter(x => x.id !== cur.id)); }
     if (cur && cur.id !== fin) {   // renomeou: leva o sorteio cifrado junto
       const a = await readFile(AMIGO + cur.id + '.json', parent);
-      if (a != null) ch.push({ path: AMIGO + fin + '.json', content: a }, { path: AMIGO + cur.id + '.json', content: null });
-    }
+      if (a != null) ch.push({ path: AMIGO + fin + '.json', content: sorteioNovo || a }, { path: AMIGO + cur.id + '.json', content: null });
+    } else if (sorteioNovo) ch.push({ path: AMIGO + fin + '.json', content: sorteioNovo });
     ch.push(gravar(idx, t));
     b._saida = t;
     return ch;
