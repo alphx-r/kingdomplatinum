@@ -222,6 +222,8 @@ function limpar(t, id, at, cur, podeMods, criadorNovo) {
   if (mods.length) o.mods = mods.slice(0, 50).map(x => S(x, 40));
   // amigo secreto: `amigoSorteio` vem sempre da versão gravada (o navegador não forja)
   if (formato === 'amigo' && cur && cur.amigoSorteio) { o.amigoSorteio = cur.amigoSorteio; o.aberta = false; if (o.status === 'inscricao' || o.status === 'rascunho') o.status = 'andamento'; }   // sorteado: não reabre
+  // lista do rolador de presentes do amigo secreto
+  if (formato === 'amigo') o.presentes = (Array.isArray(t.presentes) ? t.presentes : (cur && cur.presentes) || []).slice(0, 300).map(x => S(x, 100).trim()).filter(Boolean);
   return o;
 }
 function resumo(t) {
@@ -499,7 +501,7 @@ async function verAmigo(b, res, sbRpc) {
   const t = parse(await readFile(DIR + id + '.json'));
   if (!t || t.status === 'rascunho') throw err(404, 'Evento não encontrado.');
   if (t.formato !== 'amigo' || !t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto ainda não foi feito.');
-  const s = decifra(await readFile(AMIGO + id + '.json'));
+  let s = decifra(await readFile(AMIGO + id + '.json'));
   if (!s || !s.par || !Array.isArray(s.ids)) throw err(409, 'Sorteio indisponível. A organização precisa sortear de novo.');
   const ids = t.part.map(p => p.id).sort();
   if (ids.length !== s.ids.length || ids.some((x, i) => x !== s.ids[i])) throw err(409, 'Sorteio inconsistente com os inscritos. Fale com a organização.');
@@ -507,7 +509,19 @@ async function verAmigo(b, res, sbRpc) {
   if (!alvo) throw err(403, 'Esta ficha não participa do sorteio.');
   const p = t.part.find(x => x.id === alvo);
   if (!p) throw err(409, 'Sorteio desatualizado. A organização precisa sortear de novo.');
-  return res.json({ ok: true, amigo: { id: p.id, nome: p.nome, foto: p.foto, cor: p.cor, player: p.player }, at: t.amigoSorteio.at });
+  // rolador: um presente por ficha, sorteado aqui e guardado cifrado junto com os pares
+  if (b.rolar && !(s.pres && s.pres[f.slug])) {
+    const lista = t.presentes || [];
+    if (!lista.length) throw err(409, 'A organização ainda não cadastrou os presentes.');
+    await commit(async parent => {
+      s = decifra(await readFile(AMIGO + id + '.json', parent));
+      if (!s) throw err(409, 'Sorteio indisponível.');
+      s.pres = s.pres || {};
+      if (!s.pres[f.slug]) s.pres[f.slug] = lista[crypto.randomInt(lista.length)];
+      return [{ path: AMIGO + id + '.json', content: cifra(s) }];
+    }, `evento: presente do amigo secreto ${id}`);
+  }
+  return res.json({ ok: true, amigo: { id: p.id, nome: p.nome, foto: p.foto, cor: p.cor, player: p.player }, presente: (s.pres && s.pres[f.slug]) || '', at: t.amigoSorteio.at });
 }
 
 async function acao(nome, b, res, sbRpc) {
