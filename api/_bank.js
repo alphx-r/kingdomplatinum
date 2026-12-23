@@ -1033,6 +1033,17 @@ async function banco(acao, b, id, body = {}, { perfil = {}, pessoas = [], total 
     }
     case 'banco_config': return { config: (await lerRegras(b)).regras };
     case 'banco_abrir': return saida(await abrir(b, id, perfil, total, body.tudo === true, body.valor));
+    case 'banco_depositar': {
+      // o próprio player adiciona dinheiro na conta; a descrição é obrigatória e fica no extrato
+      const valor = inteiro(body.valor), motivo = String(body.motivo || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (motivo.length < 3) throw new Error('Diga de onde veio o dinheiro');
+      if (!await lerConta(b, id)) throw new Error('Abra a conta antes de adicionar dinheiro');
+      return saida(await alterar(b, id, 'bank: dinheiro adicionado pelo player', c => {
+        if (!Number.isSafeInteger(c.saldo + valor)) throw new Error('Saldo ficaria grande demais');
+        lancar(c, 'Depósito', 'Dinheiro adicionado', valor).msg = motivo;
+        return c;
+      }));
+    }
     case 'banco_principal': return saida(await tornarPrincipal(b, id));
     case 'banco_achar': {
       const p = achar(pessoas, id, body.q);

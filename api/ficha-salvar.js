@@ -425,6 +425,7 @@ async function reconciliarFicha(slug, fichaTotalRapido) {
 }
 // o que aparece no histórico da ficha
 const ROT_BANCO = {
+  banco_depositar: b => `Dinheiro adicionado (${String(b.motivo || '').slice(0, 80)})`,
   banco_transferir: b => (b.devolve ? 'Devolução de Óbolo enviada' : 'Óbolo enviado'), banco_cobranca_pagar: () => 'Cobrança paga',
   banco_resgatar: () => 'Premiação resgatada', banco_emprestimo: () => 'Empréstimo contratado', banco_pagar: () => 'Parcela do empréstimo paga',
   banco_estado: () => 'Débito automático e rendimentos', banco_caixinha_criar: () => 'Caixinha', banco_caixinha_guardar: () => 'Caixinha',
