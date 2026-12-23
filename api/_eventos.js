@@ -11,7 +11,7 @@
 //   POST { action:'evento_obter',     evento, adm_nome+adm_senha | token+slug }   evento completo com `pk` (organizador) ou só o próprio `pk` (player), se pkVis=false
 //   POST { action:'evento_inscrever', token, slug, evento, por, pokemon? }   (dono da ficha ou ADM) `pokemon` obrigatório se o evento tem pkObrig; recusado após inscAte
 //   POST { action:'evento_sair',      token, slug, evento, por }   (dono da ficha ou ADM)
-//   POST { action:'evento_amigo_sortear', evento, adm_nome+adm_senha | token+slug+por }   (ADM ou moderador do evento) sorteia e guarda CIFRADO
+//   POST { action:'evento_amigo_sortear', evento, adm_nome+adm_senha | token+slug+por }   (ADM ou moderador do evento) sorteia e guarda CIFRADO; com `desfazer:true`, apaga o sorteio
 //   POST { action:'evento_amigo_ver',     token, slug, evento }   (dono da ficha) devolve SÓ o par daquela ficha
 //
 // Permissões:
@@ -526,6 +526,18 @@ async function sortearAmigo(b, res, sbRpc) {
     if (!org.adm && String(t.criador) !== org.pid && !(t.mods || []).map(String).includes(org.pid))
       throw err(403, 'Você não tem permissão para editar este evento.');
     if (t.formato !== 'amigo') throw err(409, 'Este evento não é um amigo secreto.');
+    if (b.desfazer) {   // apaga o sorteio (pares e presentes rolados) e reabre as inscrições
+      if (!t.amigoSorteio) throw err(409, 'Não há sorteio para desfazer.');
+      if (t.status !== 'andamento') throw err(409, 'Só dá para desfazer o sorteio de um evento em andamento.');
+      delete t.amigoSorteio; t.status = 'inscricao'; t.aberta = true; t.at = Date.now();
+      if (prazoVencido(t)) t.inscAte = '';   // prazo vencido faria o sorteio automático rodar de novo na hora
+      saida = t;
+      return [
+        { path: AMIGO + id + '.json', content: null },
+        { path: DIR + id + '.json', content: JSON.stringify(t) },
+        gravar(parseIdx(await readFile(IDX, parent)), t),
+      ];
+    }
     if (t.amigoSorteio) throw err(409, 'O sorteio já foi feito e não pode ser refeito.');
     if (t.status !== 'inscricao') throw err(409, 'Publique o evento e deixe-o em inscrição para sortear.');
     if (t.part.length < 2) throw err(409, 'Precisa de pelo menos 2 participantes para sortear.');
@@ -538,7 +550,7 @@ async function sortearAmigo(b, res, sbRpc) {
       { path: DIR + id + '.json', content: JSON.stringify(t) },
       gravar(parseIdx(await readFile(IDX, parent)), t),
     ];
-  }, `evento: amigo secreto ${id}`);
+  }, `evento: amigo secreto ${b.desfazer ? 'desfazer ' : ''}${id}`);
   return res.json({ ok: true, evento: saida });   // só dados públicos; o resultado do sorteio nunca sai daqui
 }
 async function verAmigo(b, res, sbRpc) {

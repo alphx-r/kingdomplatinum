@@ -9987,7 +9987,7 @@ function periodo(t){
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 /* Edita quem está logado como ADM no site; ?org=1 libera para testes locais */
-const sesF=()=>{try{return JSON.parse(localStorage.getItem('kp_ficha_sessao'))}catch{return null}};
+const sesF=()=>{for(const st of ['localStorage','sessionStorage']){try{const x=JSON.parse(window[st].getItem('kp_ficha_sessao'));if(x&&x.token)return x}catch{}}return null};
 const realAdmin=()=>/[?&]org=1/.test(location.search)||(!!window.KPAdm&&['chefe','admin'].includes(KPAdm.papel()));   /* chefe/ADM = players da lista config.kp_staff (admin-player.js) */
 /* moderadores: players liberados pelo ADM (config.evento_organizadores) criam/editam eventos usando o token da sessão */
 const meuId=()=>S.ses?.player_id??S.me?.id;
@@ -10105,7 +10105,7 @@ async function boot(){
   ]);
   try{if(sessionStorage.getItem('kp_hf')){S.hf=sessionStorage.getItem('kp_hf');sessionStorage.removeItem('kp_hf')}}catch{}
   S.players=pl;try{S.me=JSON.parse(localStorage.getItem('player_session'))}catch{}
-  S.ses=sesF();await carregaOrgs();try{S.preview=(realAdmin()||isMod())&&sessionStorage.getItem('kp_preview')==='1'}catch{}
+  S.ses=sesF();if(!S.me&&S.ses?.token&&S.ses.player_id!=null)S.me={id:S.ses.player_id,nome:S.ses.nome};await carregaOrgs();try{S.preview=(realAdmin()||isMod())&&sessionStorage.getItem('kp_preview')==='1'}catch{}
   /* desativado = a própria ficha, ou o player dono dela */
   const nm=v=>String(v||'').trim().toLowerCase(),offId=new Set((inat||[]).map(p=>String(p.id))),offNome=new Set((inat||[]).map(p=>nm(p.nome)));
   const off=e=>String(e.desativada)==='true'||(e.player_id!=null&&e.player_id!==''&&String(e.player_id)!=='admin'?offId.has(String(e.player_id)):offNome.has(nm(e.player)));
@@ -10530,18 +10530,19 @@ function selfCard(t){
   const me=S.me;
   if(me&&!S.ses?.token)return wrap('<p class="msg" style="margin:0 0 10px">Sua sessão expirou. Entre no site novamente para se inscrever.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Entrar no site</a>');
   if(!me)return wrap('<p class="msg" style="margin:0 0 10px">Entre com sua conta de player para inscrever seus personagens.</p><a class="btn p" href="/" style="display:inline-block;text-decoration:none">Entrar no site</a>');
-  const mine=S.chars.filter(c=>String(c.pid)===String(me.id)),ids=new Set(t.part.map(p=>p.id)),usados=t.part.filter(p=>String(p.pid)===String(me.id)).length,lim=t.porPlayer||1,cheio=t.vagas&&t.part.length>=t.vagas;
+  const mine=S.chars.filter(minhaF),ids=new Set(t.part.map(p=>p.id)),usados=t.part.filter(p=>String(p.pid)===String(me.id)).length,lim=t.porPlayer||1,cheio=t.vagas&&t.part.length>=t.vagas;
   if(!mine.length)return wrap('<p class="msg" style="margin:0">Nenhuma ficha encontrada para o seu usuário.</p>');
   return'';   /* com fichas, a inscrição é feita na barra da ficha ativa (fichaBar) */
 }
 /* ───── Ficha ativa do player (com qual personagem ele se inscreve) ───── */
 const FKT='kp_evento_ficha';
 const lav=c=>`<span class="lav" style="${c.cor?'background:'+c.cor:''}">${esc((c.nome||'?')[0].toUpperCase())}${c.foto?`<img src="${esc(c.foto)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span>`;
-const minhasF=()=>S.me?S.chars.filter(c=>String(c.pid)===String(S.me.id)).sort((a,b)=>String(a.nome).localeCompare(String(b.nome))):[];
+const minhaF=c=>!!S.me&&(c.pid!=null&&c.pid!==''?String(c.pid)===String(S.me.id):!!c.player&&String(c.player).trim().toLowerCase()===String(S.me.nome||'').trim().toLowerCase());
+const minhasF=()=>S.me?S.chars.filter(minhaF).sort((a,b)=>String(a.nome).localeCompare(String(b.nome))):[];
 function fichaAtiva(){
   const L=minhasF();if(!L.length)return null;if(L.length===1)return L[0];
   let sv=null;try{sv=sessionStorage.getItem(FKT)||localStorage.getItem(FKT)}catch{}
-  return L.find(c=>c.id===S.fichaSel)||L.find(c=>c.id===sv)||null;   /* várias fichas e nenhuma escolhida: o player precisa escolher */
+  return L.find(c=>c.id===S.fichaSel)||L.find(c=>c.id===sv)||L[0];   /* sem escolha salva: começa na primeira, para o botão sempre aparecer */
 }
 function fichaBar(t){
   if(podeEditar(t)||!S.me||!S.ses?.token)return'';
@@ -10557,9 +10558,9 @@ function fichaBar(t){
     else val=ja?'Inscrito':(listaAberta(t)&&!inscOn(t)?'Fechada':'Não inscrito');
   }
   let btns='';
-  if(listaAberta(t)&&inscOn(t)&&!t.amigoSorteio&&a&&(!ja||ehInsc(t)))btns+=ja?`<button type="button" class="btn d" onclick="sairEvento('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="inscrever('${esc(a.id)}')">Inscrever</button>`;
+  if(listaAberta(t)&&inscOn(t)&&!t.amigoSorteio&&a&&(!ja||ehInsc(t)))btns+=ja?`<button type="button" class="btn d" onclick="sairEvento('${esc(a.id)}')">Cancelar inscrição</button>`:`<button type="button" class="btn p" ${usados>=lim||cheio?'disabled':''} onclick="inscrever('${esc(a.id)}')">Inscrever ${esc(a.nome)}</button>`;
   const info=listaAberta(t)&&inscOn(t)?`${esc(S.me.nome)}, você pode inscrever até ${lim} personagem(ns) (${usados}/${lim} usado${usados===1?'':'s'})${cheio?'. Evento cheio.':'.'}${t.inscAte?' Inscrições até '+esc(fmtData(t.inscAte))+'.':''}`:(listaAberta(t)&&t.aberta&&prazoVencido(t)?`O prazo de inscrições terminou em ${esc(fmtData(t.inscAte))}.`:'');
-  return`<div class="kpn-ficha"><label>Personagem<select onchange="if(this.value)escolheFicha(this.value)">${multi?'<option value="">— Selecione o personagem —</option>':''}${L.map(c=>`<option value="${esc(c.id)}"${a&&a.id===c.id?' selected':''}>${esc(c.nome)}${ids.has(c.id)?' (inscrito)':''}</option>`).join('')}</select></label>
+  return`<div class="kpn-ficha"><label>Personagem<select onchange="if(this.value)escolheFicha(this.value)">${L.map(c=>`<option value="${esc(c.id)}"${a&&a.id===c.id?' selected':''}>${esc(c.nome)}${ids.has(c.id)?' (inscrito)':''}</option>`).join('')}</select></label>
     <p>${lbl}: <b>${esc(val)}</b>${info?' · '+info:''}</p>${btns}</div>`;
 }
 /* ───── Amigo secreto: o servidor sorteia e guarda cifrado; cada ficha só recebe o próprio par ───── */
@@ -10588,7 +10589,7 @@ function amigoCard(t,ed){
   const sel=podeEditar(t)?null:fichaAtiva();   /* com o seletor de personagem na tela, mostra só o escolhido */
   const meus=(S.me&&S.ses?.token)?minhasF().filter(c=>ids.has(c.id)&&(podeEditar(t)||sel?.id===c.id)):[];
   let h='';
-  if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${t.part.length} participantes. O resultado fica cifrado no servidor: nem a organização o vê aqui.</p>`
+  if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${t.part.length} participantes. O resultado fica cifrado no servidor: nem a organização o vê aqui.</p>${t.status==='andamento'?'<div class="row" style="margin-top:10px"><button class="btn d" onclick="desfazerSorteio()">Desfazer sorteio</button></div>':''}`
     :`<p class="msg" style="margin:0 0 10px">${t.inscAte?'Sorteio automático quando as inscrições encerrarem, em '+esc(fmtData(t.inscAte))+' (precisa de 2 inscritos).':'Preencha "Inscrições até" no evento para o sorteio ser automático.'} Depois do sorteio ninguém entra nem sai.</p>
     ${ehInsc(t)?`<div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`:'<p class="msg" style="margin:0">Publique o evento para poder sortear.</p>'}`;
   else if(!sort)h+='<p class="msg" style="margin:0">O sorteio do amigo secreto ainda não foi feito.</p>';
@@ -10648,6 +10649,15 @@ async function sortearAmigo(){
   }
   if(!confirm('Sortear o amigo secreto entre os '+t.part.length+' inscritos? É definitivo: ninguém mais entra nem sai, e o resultado fica secreto (nem você verá).'))return;
   try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id});setCur(j.evento);toList(S.cur);S.amigoRev={};toast('Amigo secreto sorteado!')}catch(e){toast(e.message)}
+  render();
+}
+async function desfazerSorteio(){
+  if(!podeEditar(S.cur))return;
+  if(!S.online)return toast('Servidor indisponível. Tente de novo mais tarde.');
+  const t=S.cur;
+  if(!t.amigoSorteio)return;
+  if(!confirm('Desfazer o sorteio? Todos os pares e presentes rolados serão apagados, mesmo os que os players já viram. As inscrições reabrem e um novo sorteio pode dar pares diferentes.'))return;
+  try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id,desfazer:true});setCur(j.evento);toList(S.cur);S.amigoRev={};toast(j.evento.inscAte?'Sorteio desfeito. Inscrições reabertas.':'Sorteio desfeito. Defina um novo prazo em Editar, se quiser.')}catch(e){toast(e.message)}
   render();
 }
 function encerrarAmigo(){if(!podeEditar(S.cur))return;if(!confirm('Encerrar o evento? Os players continuam podendo ver o próprio amigo secreto.'))return;mut(t=>{t.status='fim'})}
