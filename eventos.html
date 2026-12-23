@@ -10096,8 +10096,9 @@ async function admPost(body){
 }
 async function boot(){
   try{await KPAdm.ready}catch{}
-  const [pl,fi]=await Promise.all([
+  const [pl,inat,fi]=await Promise.all([
     api('players?select=id,nome').catch(()=>[]),
+    api('players?select=id,nome&ativo=eq.false').catch(()=>[]),
     fetch('/api/ficha-salvar?lista=1',{cache:'no-store'}).then(r=>r.ok?r.json():[]).catch(()=>[]),
     loadList(),
     api('eventos?select=slug,nome,descricao,data_inicio,data_fim,ativo&order=criado_em.desc').then(r=>S.rol=r).catch(()=>S.rol=[])
@@ -10105,7 +10106,11 @@ async function boot(){
   try{if(sessionStorage.getItem('kp_hf')){S.hf=sessionStorage.getItem('kp_hf');sessionStorage.removeItem('kp_hf')}}catch{}
   S.players=pl;try{S.me=JSON.parse(localStorage.getItem('player_session'))}catch{}
   S.ses=sesF();await carregaOrgs();try{S.preview=(realAdmin()||isMod())&&sessionStorage.getItem('kp_preview')==='1'}catch{}
-  S.chars=(Array.isArray(fi)?fi:[]).filter(e=>e&&e.slug&&e.nome&&e.desativada!=='true').map(e=>{
+  /* desativado = a própria ficha, ou o player dono dela */
+  const nm=v=>String(v||'').trim().toLowerCase(),offId=new Set((inat||[]).map(p=>String(p.id))),offNome=new Set((inat||[]).map(p=>nm(p.nome)));
+  const off=e=>String(e.desativada)==='true'||(e.player_id!=null&&e.player_id!==''&&String(e.player_id)!=='admin'?offId.has(String(e.player_id)):offNome.has(nm(e.player)));
+  S.off=new Set((Array.isArray(fi)?fi:[]).filter(e=>e&&e.slug&&off(e)).map(e=>e.slug));
+  S.chars=(Array.isArray(fi)?fi:[]).filter(e=>e&&e.slug&&e.nome&&!off(e)).map(e=>{
     const o=S.players.find(p=>String(p.id)===String(e.player_id));
     return{id:e.slug,pid:e.player_id,nome:e.nome,foto:e.foto||'',cor:/^#[0-9a-f]{3,8}$/i.test(e.cor||'')?e.cor:'',ranking:0,player:o?o.nome:(String(e.player_id)==='admin'?'':(e.player||''))}
   });
@@ -10503,7 +10508,9 @@ function parts(t,ed){
   const crit=t.formato==='sorteio'?t.seed:t.seedEq;
   const open=t.amigoSorteio?ed&&t.status==='andamento':listaAberta(t),ids=new Set(t.part.map(p=>p.id));
   const q=S.q.toLowerCase(),av2=S.chars.filter(c=>!ids.has(c.id)&&(c.nome+' '+c.player).toLowerCase().includes(q));
-  const inscritos=t.part.map(p=>`<div class="pi ${open&&ed?'x':''}">${av(p)}${who(p)}${open&&ed?`<button title="Remover" onclick="sairEvento('${esc(p.id)}')">×</button>`:''}</div>`).join('')||'<p class="msg">Ninguém inscrito ainda.</p>';
+  /* depois do sorteio a organização continua vendo, para poder remover */
+  const vis=t.status==='fim'||(t.amigoSorteio&&ed)?t.part:t.part.filter(p=>!S.off?.has(p.id));
+  const inscritos=vis.map(p=>`<div class="pi ${open&&ed?'x':''}">${av(p)}${who(p)}${open&&ed?`<button title="Remover" onclick="sairEvento('${esc(p.id)}')">×</button>`:''}</div>`).join('')||'<p class="msg">Ninguém inscrito ainda.</p>';
   let add='';
   if(open&&ed)add=`<div class="card" style="margin-top:14px"><h3>Adicionar personagens</h3>
     <div class="row" style="margin-bottom:12px"><input class="in" id="sq" placeholder="Buscar personagem ou player" value="${esc(S.q)}" oninput="S.q=this.value;buscar()" style="flex:1;min-width:200px">
@@ -10512,7 +10519,7 @@ function parts(t,ed){
     ${S.chars.length?'':'<p class="msg">Fichas indisponíveis nesta página; adicione participantes avulsos.</p>'}</div>
     ${t.formato==='amigo'||!ehInsc(t)?'':`<div class="card" style="margin-top:14px"><h3>${t.nEquipes?'Sortear equipes':'Iniciar'}</h3><div class="row">${t.nEquipes?`<select class="in" id="sd" onchange="t_seed(this.value)"><option value="aleatorio" ${crit!=='ranking'?'selected':''}>Totalmente aleatório</option><option value="ranking" ${crit==='ranking'?'selected':''}>Equilibrar por ranking da ficha</option></select>`:t.formato==='pontos'?'':`<select class="in" id="sd" onchange="t_seedC(this.value)">${seedOpts(t)}</select>`}
     <button class="btn a" onclick="iniciar()">${t.nEquipes?'Sortear '+t.nEquipes+' equipes':t.formato==='gincana'?'Iniciar gincana':t.formato==='pontos'?'Iniciar pontuação':t.formato==='liga'?'Iniciar liga':'Gerar chaves e iniciar'}</button></div></div>`}`;
-  return`<div class="card"><h3>Inscritos (${t.part.length}${t.vagas?'/'+t.vagas:''})</h3><div class="pl">${inscritos}</div></div>${ed?'':selfCard(t)}${add}`;
+  return`<div class="card"><h3>Inscritos (${vis.length}${t.vagas?'/'+t.vagas:''})</h3><div class="pl">${inscritos}</div></div>${ed?'':selfCard(t)}${add}`;
 }
 function selfCard(t){
   if(!listaAberta(t))return'';
@@ -10559,14 +10566,14 @@ function fichaBar(t){
 /* sprite do presente: vem do itemdex/items.json (carregado uma vez). Helpers próprios: os das rolagens são privados do KPRol */
 const AM_RAW='https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/';
 const amNorm=n=>String(n||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-let amItens=null,amCarregando=false;
+let amItens=null,amCarregando=false,amNomes=[];
 /* "ARMOR FOSSIL" → "Armor Fossil"; siglas ficam em maiúsculas */
 const amTitulo=n=>String(n||'').toLowerCase().replace(/(^|[\s(\-])(\p{L})/gu,(m,a,l)=>a+l.toUpperCase()).replace(/\b(tm|tr|hm|xs|xl|pp|hp)\b/gi,x=>x.toUpperCase());
 function presenteImg(nome){
   if(!amItens){
     if(!amCarregando){amCarregando=true;
       fetch(AM_RAW+'itemdex/items.json',{cache:'no-cache'}).then(r=>r.ok?r.json():[]).catch(()=>[])
-        .then(L=>{amItens=new Map((Array.isArray(L)?L:[]).filter(i=>i&&i.name).map(i=>[amNorm(i.name),i.sprite]));render()})}
+        .then(L=>{amNomes=(Array.isArray(L)?L:[]).filter(i=>i&&i.name).map(i=>amTitulo(i.name));amItens=new Map((Array.isArray(L)?L:[]).filter(i=>i&&i.name).map(i=>[amNorm(i.name),i.sprite]));render()})}
     return'<span class="as-spr"></span>';
   }
   let sp=amItens.get(amNorm(nome))||'';
@@ -10585,7 +10592,7 @@ function amigoCard(t,ed){
     :`<p class="msg" style="margin:0 0 10px">${t.inscAte?'Sorteio automático quando as inscrições encerrarem, em '+esc(fmtData(t.inscAte))+' (precisa de 2 inscritos).':'Preencha "Inscrições até" no evento para o sorteio ser automático.'} Depois do sorteio ninguém entra nem sai.</p>
     ${ehInsc(t)?`<div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`:'<p class="msg" style="margin:0">Publique o evento para poder sortear.</p>'}`;
   else if(!sort)h+='<p class="msg" style="margin:0">O sorteio do amigo secreto ainda não foi feito.</p>';
-  if(ed)h+=`<label class="fl" style="margin-top:12px">Presentes do rolador (um por linha)<textarea class="in" id="am-pres" rows="6" style="width:100%;box-sizing:border-box;text-align:left">${esc((t.presentes||[]).join('\n'))}</textarea></label><div class="row"><button class="btn" onclick="salvarPresentes()">Salvar presentes</button></div>`;
+  if(ed)h+=presentesEditor(t);
   if(sort&&meus.length&&!amItens)presenteImg('');   /* carrega os itens antes, para o sprite já entrar na animação */
   if(sort&&meus.length)h+=`<style>.as-b{border:1.5px solid var(--border);border-radius:12px;overflow:hidden;margin-top:12px}
 .as-par{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr);align-items:center;gap:8px;padding:16px}
@@ -10616,9 +10623,9 @@ function amigoCard(t,ed){
 @media(prefers-reduced-motion:reduce){.as-an-par>*,.as-an-pres .as-spr,.as-an-pres>div{animation:none!important}.as-caixa,.as-fx{display:none}}
 .as-pe div{display:flex;flex-direction:column;gap:2px;min-width:0}.as-pe small{color:var(--muted)}.as-pe b{font-size:15px;color:var(--brand)}</style>`+meus.map(c=>{
     const r=S.amigoRev&&S.amigoRev[t.id+':'+c.id],ok=r&&r.at===sort.at,an=ok?r.anim:'';if(ok)delete r.anim;   /* anima uma vez só */
-    const pe=!ok?`<small>Revele para ver quem você tirou.</small><button class="btn p" onclick="verAmigo('${esc(c.id)}')">Revelar meu amigo secreto</button>`
+    const pe=!ok?`<small>Revele para ver quem você tirou.</small><button class="btn p" onclick="verAmigo('${esc(c.id)}')">Revelar meu Amigo Secreto</button>`
       :(r.presente?`<div class="as-pres${an?' as-an-pres':''}"><span class="as-cx">${presenteImg(r.presente)}${an?`<svg class="as-caixa" viewBox="0 0 64 64" aria-hidden="true"><g class="as-base"><path fill="#c0344a" d="M11 32h42v26H11z"/><path fill="#f2c14e" d="M28 32h8v26h-8z"/></g><g class="as-tampa"><path fill="#d94a5f" d="M8 23h48v10H8z"/><path fill="#f2c14e" d="M28 23h8v10h-8zM32 23c-4-10-16-10-13-3 2 4 8 4 13 3zm0 0c4-10 16-10 13-3-2 4-8 4-13 3z"/></g></svg>`:''}</span><div><small>Seu presente para dar</small><b>${esc(amTitulo(r.presente))}</b></div></div>`
-      :t.presentes?.length?`<div><small>Você só pode rolar uma vez.</small></div><button class="btn p" onclick="this.disabled=true;verAmigo('${esc(c.id)}',true)">Rolar presente</button>`
+      :t.presentes?.length?`<div><small>Você só pode rolar uma vez.</small></div><button class="btn p" onclick="this.disabled=true;verAmigo('${esc(c.id)}',true)">Rolar Presente</button>`
       :'<small>A lista de presentes ainda não foi cadastrada.</small>')+`<button class="btn" onclick="escondeAmigo('${esc(c.id)}')">Esconder</button>`;
     return`<div class="as-b"><div class="as-par"><div class="as-p">${lav(c)}<b>${esc(c.nome)}</b><small>Você</small></div>
       <svg class="as-seta" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="presenteia"><path d="M4 12h16M14 6l6 6-6 6"/></svg>
@@ -10632,12 +10639,70 @@ async function sortearAmigo(){
   if(!S.online)return toast('Servidor indisponível. Tente de novo mais tarde.');
   const t=S.cur;
   if(t.amigoSorteio)return;
+  const fora=t.part.filter(p=>S.off?.has(p.id));
+  if(fora.length){
+    if(!confirm('Personagens desativados serão removidos antes do sorteio: '+fora.map(p=>p.nome).join(', ')+'. Continuar?'))return;
+    mut(x=>{x.part=x.part.filter(p=>!S.off.has(p.id))});
+    await fila;
+    if(t.part.length<2)return toast('O amigo secreto precisa de pelo menos 2 participantes.');
+  }
   if(!confirm('Sortear o amigo secreto entre os '+t.part.length+' inscritos? É definitivo: ninguém mais entra nem sai, e o resultado fica secreto (nem você verá).'))return;
   try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id});setCur(j.evento);toList(S.cur);S.amigoRev={};toast('Amigo secreto sorteado!')}catch(e){toast(e.message)}
   render();
 }
 function encerrarAmigo(){if(!podeEditar(S.cur))return;if(!confirm('Encerrar o evento? Os players continuam podendo ver o próprio amigo secreto.'))return;mut(t=>{t.status='fim'})}
-function salvarPresentes(){const L=$('#am-pres').value.split('\n').map(x=>x.trim()).filter(Boolean);mut(t=>{t.presentes=L},()=>toast('Presentes salvos.'))}
+/* editor dos presentes: grade com sprites; a lista salva continua sendo um array de nomes (repetidos = várias cópias) */
+function amGrupos(L){
+  const m=new Map();
+  (L||[]).forEach(n=>{const k=amNorm(n),g=m.get(k);if(g)g.q++;else m.set(k,{nome:n,q:1})});
+  return[...m.values()];
+}
+function presentesEditor(t){
+  const L=t.presentes||[],G=amGrupos(L);
+  presenteImg('');   /* carrega o itemdex para os sprites e sugestões */
+  return`<style>.amp{margin-top:14px;border:1.5px solid var(--border);border-radius:12px;overflow:hidden}
+.amp-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;background:rgba(120,110,190,.07);border-bottom:1.5px solid var(--border)}
+.amp-top b{font:800 14px var(--font-title);color:var(--brand)}.amp-top small{color:var(--muted);margin-left:8px}
+.amp-add{display:flex;gap:8px;padding:12px 14px 0}.amp-add .in{flex:1;min-width:0;text-align:left;margin:0}
+.amp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;padding:12px 14px 14px;max-height:360px;overflow-y:auto}
+.amp-it{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 6px 8px;border:1.5px solid var(--border);border-radius:10px;background:var(--surface,#fff);text-align:center;min-width:0}
+.amp-it .as-spr,.amp-it span.as-spr{width:40px;height:40px;display:block;object-fit:contain;image-rendering:pixelated}
+.amp-it>b{font-size:12px;line-height:1.25;overflow-wrap:anywhere;color:var(--brand)}
+.amp-x,.amp-q button{border:0;background:none;cursor:pointer;color:var(--muted);font:700 15px/1 var(--font-body)}
+.amp-x{position:absolute;top:3px;right:3px;width:22px;height:22px;border-radius:50%}.amp-x:hover,.amp-x:focus-visible{background:#fdecec;color:#c03030}
+.amp-q{display:flex;align-items:center;gap:4px;margin-top:auto;font-size:12px;color:var(--muted)}.amp-q button{width:22px;height:22px;border-radius:6px}.amp-q button:hover{background:rgba(120,110,190,.15)}
+.amp-vazio{padding:22px 14px;text-align:center;color:var(--muted)}
+.amp-txt{padding:12px 14px 14px}.amp-txt textarea{width:100%;box-sizing:border-box;text-align:left;margin:0 0 8px}</style>
+<div class="amp"><div class="amp-top"><div><b>Presentes do rolador</b><small>${G.length} ${G.length===1?'item':'itens'}${L.length>G.length?' · '+L.length+' cópias':''}</small></div>
+<button type="button" class="btn" onclick="S.amTexto=!S.amTexto;render()">${S.amTexto?'Voltar para a grade':'Editar como texto'}</button></div>
+${S.amTexto?`<div class="amp-txt"><textarea class="in" id="am-pres" rows="14" aria-label="Presentes, um por linha">${esc(L.join('\n'))}</textarea><button type="button" class="btn p" onclick="salvarPresentes()">Salvar presentes</button></div>`
+:`<div class="amp-add"><input class="in" id="am-novo" list="am-dl" placeholder="Nome do item…" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();addPresente()}"><button type="button" class="btn p" onclick="addPresente()">Adicionar</button><datalist id="am-dl">${amNomes.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
+${G.length?`<div class="amp-grid" id="am-grid">${G.map((g,i)=>{const n=esc(amTitulo(g.nome));return`<div class="amp-it"><button type="button" class="amp-x" onclick="qtdPresente(${i},0)" aria-label="Remover ${n}" title="Remover">×</button>${presenteImg(g.nome)}<b>${n}</b><div class="amp-q"><button type="button" onclick="qtdPresente(${i},-1)" aria-label="Uma cópia a menos de ${n}" ${g.q<2?'disabled style="opacity:.3;cursor:default"':''}>−</button><span>×${g.q}</span><button type="button" onclick="qtdPresente(${i},1)" aria-label="Uma cópia a mais de ${n}">+</button></div></div>`}).join('')}</div>`
+:'<div class="amp-vazio">Nenhum presente ainda. Adicione o primeiro acima.</div>'}`}</div>`;
+}
+/* salva mantendo a posição da rolagem da grade */
+function mutPresentes(fn){
+  const y=$('#am-grid')?.scrollTop||0;
+  mut(fn);
+  const g=$('#am-grid');if(g)g.scrollTop=y;
+}
+function addPresente(){
+  const n=$('#am-novo').value.trim();if(!n)return;
+  mutPresentes(t=>{t.presentes=[...(t.presentes||[]),n]});
+  $('#am-novo')?.focus();
+}
+/* d = +1 / -1 cópia; 0 remove o item */
+function qtdPresente(i,d){
+  mutPresentes(t=>{
+    const L=[...(t.presentes||[])],g=amGrupos(L)[i];if(!g)return false;
+    const k=amNorm(g.nome);
+    if(d===0)t.presentes=L.filter(n=>amNorm(n)!==k);
+    else if(d>0){L.push(g.nome);t.presentes=L}
+    else if(g.q>1){L.splice(L.map(amNorm).lastIndexOf(k),1);t.presentes=L}
+    else return false;
+  });
+}
+function salvarPresentes(){const L=$('#am-pres').value.split('\n').map(x=>x.trim()).filter(Boolean);mut(t=>{t.presentes=L},()=>{S.amTexto=false;toast('Presentes salvos.')})}
 async function verAmigo(slug,rolar){
   const ses=sesF();
   if(!ses?.token)return toast('Sua sessão expirou. Entre no site novamente.');
