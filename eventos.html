@@ -10593,7 +10593,10 @@ function amigoCard(t,ed){
     :`<p class="msg" style="margin:0 0 10px">${t.inscAte?'Sorteio automático quando as inscrições encerrarem, em '+esc(fmtData(t.inscAte))+' (precisa de 2 inscritos).':'Preencha "Inscrições até" no evento para o sorteio ser automático.'} Depois do sorteio ninguém entra nem sai.</p>
     ${ehInsc(t)?`<div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`:'<p class="msg" style="margin:0">Publique o evento para poder sortear.</p>'}`;
   else if(!sort)h+='<p class="msg" style="margin:0">O sorteio do amigo secreto ainda não foi feito.</p>';
-  if(ed)h+=presentesEditor(t);
+  if(ed&&sort){   /* abas da organização: presentes / quem já rolou */
+    const rol=S.amAba==='rol';
+    h+=`<div class="tabs" style="margin-top:12px"><button class="tab ${rol?'':'on'}" onclick="S.amAba='';render()">Presentes</button><button class="tab ${rol?'on':''}" onclick="abrirRolaram()">Quem já rolou</button></div>`+(rol?rolaramAba(t):presentesEditor(t));
+  }else if(ed)h+=presentesEditor(t);
   if(sort&&meus.length&&!amItens)presenteImg('');   /* carrega os itens antes, para o sprite já entrar na animação */
   if(sort&&meus.length)h+=`<style>.as-b{border:1.5px solid var(--border);border-radius:12px;overflow:hidden;margin-top:12px}
 .as-par{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr);align-items:center;gap:8px;padding:16px}
@@ -10718,6 +10721,21 @@ async function verAmigo(slug,rolar){
   if(!ses?.token)return toast('Sua sessão expirou. Entre no site novamente.');
   try{const j=await apiPost({action:'evento_amigo_ver',token:ses.token,slug,evento:S.cur.id,rolar:!!rolar});(S.amigoRev=S.amigoRev||{})[S.cur.id+':'+slug]={amigo:j.amigo,presente:j.presente,at:j.at,anim:rolar?'pres':'par'}}catch(e){toast(e.message)}
   render();
+}
+async function abrirRolaram(){
+  const id=S.cur.id;S.amAba='rol';S.amRol={id,load:true};render();
+  try{const j=await admPost({action:'evento_amigo_status',evento:id});S.amRol={id,rolaram:j.rolaram}}catch(e){S.amRol={id,erro:e.message}}
+  render();
+}
+function rolaramAba(t){
+  const r=S.amRol;
+  if(!r||r.id!==t.id)return'<button class="btn" style="margin-top:10px" onclick="abrirRolaram()">Carregar</button>';
+  if(r.load)return'<p class="msg">Carregando…</p>';
+  const bt='<button class="btn" style="margin-top:10px" onclick="abrirRolaram()">Atualizar</button>';
+  if(r.erro)return`<p class="msg">${esc(r.erro)}</p>${bt}`;
+  const ja=new Set(r.rolaram),sim=t.part.filter(p=>ja.has(p.id)),nao=t.part.filter(p=>!ja.has(p.id));
+  const lista=(titulo,L)=>`<h4 style="margin:14px 0 6px">${titulo} (${L.length})</h4>`+(L.length?L.map(p=>`<div style="display:flex;align-items:center;gap:10px;padding:5px 0">${av(p)}<div><b>${esc(p.nome)}</b> <small style="color:var(--muted)">${esc(p.player||'')}</small></div></div>`).join(''):'<p class="msg" style="margin:0">Ninguém.</p>');
+  return`<p class="msg" style="margin:10px 0 0">${sim.length} de ${t.part.length} já rolaram.</p>${lista('Falta rolar',nao)}${lista('Já rolaram',sim)}${bt}`;
 }
 function escondeAmigo(slug){if(S.amigoRev)delete S.amigoRev[S.cur.id+':'+slug];render()}
 
