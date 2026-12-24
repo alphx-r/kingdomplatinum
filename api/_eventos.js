@@ -13,6 +13,7 @@
 //   POST { action:'evento_sair',      token, slug, evento, por }   (dono da ficha ou ADM)
 //   POST { action:'evento_amigo_sortear', evento, adm_nome+adm_senha | token+slug+por }   (ADM ou moderador do evento) sorteia e guarda CIFRADO; com `desfazer:true`, apaga o sorteio
 //   POST { action:'evento_amigo_ver',     token, slug, evento }   (dono da ficha) devolve SÓ o par daquela ficha
+//   POST { action:'evento_amigo_status',  evento, adm_nome+adm_senha | token+slug+por }   (ADM ou moderador do evento) devolve só quem já rolou
 //
 // Permissões:
 //  - ADM: nome + senha conferidos em admin_login. Edita qualquer evento, define `mods` e exclui.
@@ -553,6 +554,20 @@ async function sortearAmigo(b, res, sbRpc) {
   }, `evento: amigo secreto ${b.desfazer ? 'desfazer ' : ''}${id}`);
   return res.json({ ok: true, evento: saida });   // só dados públicos; o resultado do sorteio nunca sai daqui
 }
+// organização: só QUEM já rolou o presente; nunca o par nem o item
+async function statusAmigo(b, res, sbRpc) {
+  const org = await orgOk(b, sbRpc);
+  const id = String(b.evento || '');
+  if (!ID.test(id)) throw err(400, 'Evento inválido.');
+  const t = parse(await readFile(DIR + id + '.json'));
+  if (!t) throw err(404, 'Evento não encontrado.');
+  if (!org.adm && String(t.criador) !== org.pid && !(t.mods || []).map(String).includes(org.pid))
+    throw err(403, 'Você não tem permissão para ver este evento.');
+  if (t.formato !== 'amigo' || !t.amigoSorteio) throw err(409, 'O sorteio do amigo secreto ainda não foi feito.');
+  const s = decifra(await readFile(AMIGO + id + '.json'));
+  if (!s) throw err(409, 'Sorteio indisponível.');
+  return res.json({ ok: true, rolaram: Object.keys(s.pres || {}) });
+}
 async function verAmigo(b, res, sbRpc) {
   const f = await fichaDoToken(b, sbRpc);
   const id = String(b.evento);
@@ -590,6 +605,7 @@ async function acao(nome, b, res, sbRpc) {
   if (nome === 'evento_sair') return sair(b, res, sbRpc);
   if (nome === 'evento_obter') return obterAuth(b, res, sbRpc);
   if (nome === 'evento_amigo_sortear') return sortearAmigo(b, res, sbRpc);
+  if (nome === 'evento_amigo_status') return statusAmigo(b, res, sbRpc);
   if (nome === 'evento_amigo_ver') return verAmigo(b, res, sbRpc);
   throw err(400, 'Ação desconhecida.');
 }
