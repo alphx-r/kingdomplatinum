@@ -9993,9 +9993,11 @@ const realAdmin=()=>/[?&]org=1/.test(location.search)||(!!window.KPAdm&&['chefe'
 const meuId=()=>S.ses?.player_id??S.me?.id;
 const modListado=()=>!realAdmin()&&!!window.KPAdm&&KPAdm.papel()==='mod';   /* MOD deste site = kp_staff.mods.eventos */
 const isMod=()=>!!S.ses?.token&&modListado();
-const canEdit=()=>(realAdmin()||isMod())&&!S.preview;
+/* com o modo ADM ligado a página tem duas abas; na aba Player a pessoa é tratada como player comum */
+const visaoPlayer=()=>{try{return sessionStorage.getItem('kp_visao')==='player'}catch{return S.visao==='player'}};
+const canEdit=()=>(realAdmin()||isMod())&&!S.preview&&!visaoPlayer();
 /* moderador só edita evento que criou ou que o ADM atribuiu a ele */
-const podeEditar=t=>{if(S.preview)return false;if(realAdmin())return true;if(!isMod()||!t)return false;const id=String(meuId());return String(t.criador)===id||(Array.isArray(t.mods)&&t.mods.map(String).includes(id))};
+const podeEditar=t=>{if(S.preview||visaoPlayer())return false;if(realAdmin())return true;if(!isMod()||!t)return false;const id=String(meuId());return String(t.criador)===id||(Array.isArray(t.mods)&&t.mods.map(String).includes(id))};
 const KA='kp_evento_adm';
 const nP=t=>t.nPart??t.part?.length??0;
 const champNome=t=>t.champNome||(t.part&&P(t,t.champ)?.nome)||'';
@@ -10371,16 +10373,29 @@ function rolBotoes(){
   return fabs((t.status==='rascunho'?b('rolPublicar()','Publicar evento',1):(t.status==='fim'?b('rolReabrir()','Reabrir evento',1):b('rolEncerrar()','Encerrar evento'))+b('rolRascunho()','Voltar para rascunho'))+b('kpEvForm(S.rid)','Editar'));
 }
 /* página do evento: o código está no bloco KPRol, aqui mesmo */
+function abasVisao(){
+  if(S.preview||!(realAdmin()||isMod()))return'';
+  const p=visaoPlayer(),b=(v,l,on)=>`<button type="button" class="tab ${on?'on':''}" aria-pressed="${on}" onclick="setVisao('${v}')">${l}</button>`;
+  return`<div class="tabs" style="margin:14px 0">${b('player','Player',p)}${b('adm','ADM',!p)}</div>`;
+}
+function setVisao(v){
+  S.visao=v;S.criando=false;try{sessionStorage.setItem('kp_visao',v)}catch{}
+  if(v==='player'&&S.hf==='rascunho')S.hf='inscricao';
+  render();
+}
 function render(){
   hub();
   const box=$('#kp-rol');box.hidden=!S.rid;$('#app').style.paddingBottom=S.rid?'0':'';
   if(S.rid){
     if(box.dataset.s&&box.dataset.s!==S.rid)return location.reload();
     $('#app').innerHTML=rolBotoes();
+    /* evento com rolador: as abas entram logo abaixo do card de descrição */
+    const hd=document.getElementById('evento-header');
+    if(hd){let ab=document.getElementById('kp-abas');if(!ab){ab=document.createElement('div');ab.id='kp-abas';hd.after(ab)}ab.innerHTML=abasVisao()}
     if(!box.dataset.s){box.dataset.s=S.rid;KPRol.abrir(S.rid).catch(e=>{console.error(e);toast('Não foi possível abrir o evento.')})}
     return;
   }
-  $('#app').innerHTML=S.cur?detail(S.cur)+(S.cur.formato==='livre'&&S.cur.jog?`<details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Jogabilidade</summary><div style="white-space:pre-wrap;margin:10px 0 0">${S.cur.jog}</div></details>`:''):list();
+  $('#app').innerHTML=(S.cur?detail(S.cur)+(S.cur.formato==='livre'&&S.cur.jog?`<details class="card" style="margin-top:14px"><summary style="cursor:pointer;font-weight:700">Jogabilidade</summary><div style="white-space:pre-wrap;margin:10px 0 0">${S.cur.jog}</div></details>`:'')+(S.cur.formato==='livre'?abasVisao():''):abasVisao()+list());
   if(S.criando&&!S.cur)lk();
 }
 const QI={
@@ -10501,6 +10516,7 @@ function detail(t){
       <h1>${esc(t.nome)}</h1><div class="kpn-pills">${pills}</div>${t.desc?`<div class="kpn-desc">${t.desc}</div>`:''}
       ${jog?`<details class="kpn-jog"><summary><span class="kpn-jog-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="11" rx="5.5"></rect><line x1="7" y1="10.5" x2="7" y2="14.5"></line><line x1="5" y1="12.5" x2="9" y2="12.5"></line><circle cx="16" cy="10.5" r="1" fill="currentColor" stroke="none"></circle><circle cx="18.2" cy="13.5" r="1" fill="currentColor" stroke="none"></circle></svg></span><span class="kpn-jog-t"><b>Jogabilidade</b><small>Como participar e regras do evento</small></span></summary></details>`:''}</div>${jog?`<div class="kpn-jbody">${jog}</div>`:''}</div>
     ${fabs(g1+g2)}
+    ${abasVisao()}
     ${fichaBar(t)}
     ${amigoCard(t,ed)}${ehInsc(t)||livre?'':`<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${S.tab===k?'on':''}" onclick="S.tab='${k}';render()">${l}</button>`).join('')}</div>`}${champ}${body}`;
 }
@@ -10677,13 +10693,16 @@ function presentesEditor(t){
 .amp-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;background:rgba(120,110,190,.07);border-bottom:1.5px solid var(--border)}
 .amp-top b{font:800 14px var(--font-title);color:var(--brand)}.amp-top small{color:var(--muted);margin-left:8px}
 .amp-add{display:flex;gap:8px;padding:12px 14px 0}.amp-add .in{flex:1;min-width:0;text-align:left;margin:0}
-.amp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px;padding:12px 14px 14px;max-height:360px;overflow-y:auto}
-.amp-it{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 6px 8px;border:1.5px solid var(--border);border-radius:10px;background:var(--surface,#fff);text-align:center;min-width:0}
-.amp-it .as-spr,.amp-it span.as-spr{width:40px;height:40px;display:block;object-fit:contain;image-rendering:pixelated}
-.amp-it>b{font-size:12px;line-height:1.25;overflow-wrap:anywhere;color:var(--brand)}
+.amp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:10px;padding:14px}
+.amp-it{position:relative;display:grid;grid-template-columns:56px minmax(0,1fr);grid-template-rows:1fr auto;column-gap:12px;row-gap:6px;align-items:center;padding:10px 30px 10px 10px;border:1.5px solid var(--border);border-radius:14px;background:var(--surface,#fff);min-width:0;transition:border-color .15s,box-shadow .15s}
+.amp-it:hover{border-color:rgba(91,79,190,.55);box-shadow:0 4px 14px rgba(60,50,130,.12)}
+.amp-it .as-spr,.amp-it span.as-spr{grid-column:1;grid-row:1/3;width:56px;height:56px;box-sizing:border-box;padding:6px;display:block;object-fit:contain;image-rendering:pixelated;border-radius:12px;background:rgba(120,110,190,.12)}
+.amp-it>b{grid-column:2;grid-row:1;align-self:end;font-size:13px;line-height:1.25;overflow-wrap:anywhere;color:var(--brand)}
 .amp-x,.amp-q button{border:0;background:none;cursor:pointer;color:var(--muted);font:700 15px/1 var(--font-body)}
-.amp-x{position:absolute;top:3px;right:3px;width:22px;height:22px;border-radius:50%}.amp-x:hover,.amp-x:focus-visible{background:#fdecec;color:#c03030}
-.amp-q{display:flex;align-items:center;gap:4px;margin-top:auto;font-size:12px;color:var(--muted)}.amp-q button{width:22px;height:22px;border-radius:6px}.amp-q button:hover{background:rgba(120,110,190,.15)}
+.amp-x{position:absolute;top:5px;right:5px;width:22px;height:22px;border-radius:50%;opacity:.55}.amp-x:hover,.amp-x:focus-visible{opacity:1;background:#fdecec;color:#c03030}
+.amp-q{grid-column:2;grid-row:2;justify-self:start;align-self:start;display:flex;align-items:center;gap:2px;padding:2px;border-radius:99px;background:rgba(120,110,190,.1);font-size:12px;font-weight:800;color:var(--brand)}
+.amp-q span{min-width:28px;text-align:center}
+.amp-q button{width:24px;height:24px;border-radius:50%}.amp-q button:hover:not(:disabled){background:var(--surface,#fff)}
 .amp-vazio{padding:22px 14px;text-align:center;color:var(--muted)}
 .amp-txt{padding:12px 14px 14px}.amp-txt textarea{width:100%;box-sizing:border-box;text-align:left;margin:0 0 8px}</style>
 <div class="amp"><div class="amp-top"><div><b>Presentes do rolador</b><small>${G.length} ${G.length===1?'item':'itens'}${L.length>G.length?' · '+L.length+' cópias':''}</small></div>
