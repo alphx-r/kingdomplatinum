@@ -693,6 +693,8 @@ html body button[style*="background:var(--brand)"],
 html body button[style*="background: var(--brand)"],
 html body button[style*="background:var(--brand-mid)"],
 html body button[style*="background: var(--brand-mid)"]{background:linear-gradient(90deg,#4f3fa7,#4541a8)!important;color:#fff!important}
+/* dentro de uma loja: botão principal (Adicionar) no degradê da própria loja */
+html.kp-loja body .btn.p{background:linear-gradient(120deg,var(--brand),var(--brand-mid))!important;border-color:transparent}
 </style>
 </head>
 <body>
@@ -1009,7 +1011,7 @@ function mostrarBadge(){const b=$('nav-player-badge');if(!b)return;const ad=!!se
 /* API de fichas (mesma do fichário) */
 async function carregaLista(){if(!LST){const r=await fetch('/api/ficha-salvar?lista=1');if(!r.ok)throw new Error('HTTP '+r.status);LST=await r.json()}return LST}
 async function lerFicha(slug){const r=await fetch('/api/ficha-salvar?slug='+encodeURIComponent(slug)+'&_='+Date.now());if(r.status===404)return null;if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
-async function salvarFicha(x){const r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',token:ses.token,slug:x.slug,nome:x.nome,foto:x.foto||null,banner:x.banner||null,thumb:x.thumb||null,player_id:x.player_id??null,d:x.d})});const j=await r.json().catch(()=>null);if(!r.ok)throw new Error(j?.error||'HTTP '+r.status);return j}
+async function salvarFicha(x){const r=await fetch('/api/ficha-salvar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',token:ses.token,slug:x.slug,nome:x.nome,foto:x.foto||null,banner:x.banner||null,thumb:x.thumb||null,player_id:x.player_id??null,d:x.d,loja:x.loja})});const j=await r.json().catch(()=>null);if(!r.ok)throw new Error(j?.error||'HTTP '+r.status);return j}
 /* ids do player logado: da sessão da loja e, se faltar (sessão criada pelo login de admin do index, sem player_id), do player_session do index. Comparados como texto ("5" == 5). */
 function meusIds(){const ids=[];if(ses?.player_id!=null)ids.push(String(ses.player_id));try{const p=JSON.parse(localStorage.getItem('player_session'));if(p&&p.id!=null&&nrm(p.nome)===nrm(ses?.nome))ids.push(String(p.id))}catch{}return ids}
 function minhas(l){const me=nrm(ses.nome),ids=meusIds();return l.filter(x=>x&&x.desativada!=='true'&&(x.player_id!=null&&ids.length?ids.includes(String(x.player_id)):nrm(x.player)===me)).sort((a,b)=>String(a.nome||'').localeCompare(String(b.nome||'')))}
@@ -2061,8 +2063,11 @@ async function finaliza(){
   let bkPago=0;
   if(usaBk){const liq=gasto-ganho;if(liq!==0){const rb=await bankRpc(BKSEL,'banco_loja',{valor:liq,forma:BFP,cid:BFP==='debito'?BCID:'',tipo:liq>0?'Compra':'Venda',loja:chaveLoja(),loja_nome:LJ.nome});
    BK[BKSEL]=bankLer(rb);bkPago=liq;if(rb.total!=null)fr.d.dinheiro=fnum(rb.total)}}
-  let j;try{j=await salvarFicha({slug:fr.slug,nome:fr.nome,foto:fr.foto,banner:fr.banner,thumb:fr.thumb,player_id:fr.player_id,d:fr.d})}
+  /* sem conta em banco: o servidor debita/credita a ficha junto com a Bag */
+  const loja=!usaBk&&!mk&&gasto!==ganho?{valor:Math.round(gasto-ganho)}:undefined;
+  let j;try{j=await salvarFicha({loja,slug:fr.slug,nome:fr.nome,foto:fr.foto,banner:fr.banner,thumb:fr.thumb,player_id:fr.player_id,d:fr.d})}
   catch(e){if(bkPago){try{await bankRpc(BKSEL,'banco_loja',{valor:bkPago,forma:BFP,cid:BFP==='debito'?BCID:'',tipo:'Estorno',loja:chaveLoja(),loja_nome:LJ.nome,estorno:true})}catch{}}throw e}
+  if(loja&&j?.dinheiro!=null)fr.d.dinheiro=j.dinheiro;
   if(j){fr.foto=j.foto;fr.banner=j.banner;fr.thumb=j.thumb;fr.atualizado_em=j.atualizado_em}
   if(dsc>0&&CUP&&!CUP.item)try{await irpc('pokemart_cupom_usar',{p_codigo:CUP.codigo,p_loja:chaveLoja()})}catch{}
   F=fr;CB={};CS={};CUP=null;VCH={};busy=false;toast('Transação concluída');toggleCart(false);render()
