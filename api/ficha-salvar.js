@@ -726,7 +726,13 @@ module.exports = async (req, res) => {
     // é o banco (espelho) e a loja. Única exceção: o bônus inicial do Pokétch (1.000 C$, uma vez, com saldo zero).
     const exD = await lerEx(), dinAtual = exD && exD.d ? exD.d.dinheiro : undefined;
     let liberaDin = true, dinheiroIgnorado = false;
-    if (nDin(b.d.dinheiro) !== nDin(dinAtual)) {
+    // LOJA: manda só o valor líquido (positivo = compra, negativo = venda). O servidor faz a conta sobre o saldo gravado.
+    const loja = b.loja && Number.isSafeInteger(b.loja.valor) && b.loja.valor !== 0 ? b.loja.valor : null;
+    if (loja !== null) {
+      if (!exD) return res.status(404).json({ error: 'Ficha não encontrada.' });
+      liberaDin = false;
+      if (Array.isArray(b.mud)) b.mud = b.mud.filter(k => k !== 'dinheiro');
+    } else if (nDin(b.d.dinheiro) !== nDin(dinAtual)) {
       liberaDin = !!(await confereAdm(b.adm_nome, b.adm_senha));
       if (!liberaDin && exD && !exD.d.pkt_bonus && b.d.pkt_bonus === true && nDin(dinAtual) === 0 && nDin(b.d.dinheiro) === 1000) liberaDin = true;
       if (!liberaDin) {
@@ -837,6 +843,11 @@ module.exports = async (req, res) => {
       if (!liberaDin && cur0) {   // sem permissão: o dinheiro é o que está gravado NESTE commit (o banco pode ter mexido há pouco)
         fin = { ...fin, d: { ...fin.d } };
         if (cur0.d && cur0.d.dinheiro !== undefined) fin.d.dinheiro = cur0.d.dinheiro; else delete fin.d.dinheiro;
+        if (loja !== null) {   // item e dinheiro entram no MESMO commit
+          const novo = nDin(cur0.d && cur0.d.dinheiro) - loja;
+          if (novo < 0) throw Object.assign(new Error('Saldo insuficiente na ficha.'), { status: 409, code: 'saldo' });
+          fin.d.dinheiro = b.d.dinheiro = fmtDin(novo);
+        }
       }
       const ch = [{ path: `data/fichas/${slug}.json`, content: JSON.stringify(fin) }];
       // as 3 leituras são independentes: disparam juntas (antes eram em fila)
@@ -875,7 +886,7 @@ module.exports = async (req, res) => {
     try { await sbRpc('ficha_salvar', { p_token: token, p_slug: slug, p_nome: nome, p_foto: urlsFinal.foto, p_banner: urlsFinal.banner, p_d: mesclado ? mesclado.d : b.d }); }
     catch (e) { console.warn('ficha-salvar: espelho Supabase falhou:', e.message); }   // o GitHub é a fonte da verdade
 
-    return res.json({ ok: true, slug, foto: urlsFinal.foto, banner: urlsFinal.banner, thumb: urlsFinal.thumb, imagens, pk: pkUrls, atualizado_em, outros: mesclado ? mesclado.outros : undefined, player_id: ficha.player_id, player: (mesclado ? mesclado.d : b.d).player ?? '', dinheiro_ignorado: dinheiroIgnorado || undefined, dinheiro: dinheiroIgnorado ? ((mesclado ? mesclado.d : b.d).dinheiro ?? null) : undefined });
+    return res.json({ ok: true, slug, foto: urlsFinal.foto, banner: urlsFinal.banner, thumb: urlsFinal.thumb, imagens, pk: pkUrls, atualizado_em, outros: mesclado ? mesclado.outros : undefined, player_id: ficha.player_id, player: (mesclado ? mesclado.d : b.d).player ?? '', dinheiro_ignorado: dinheiroIgnorado || undefined, dinheiro: loja !== null ? b.d.dinheiro : dinheiroIgnorado ? ((mesclado ? mesclado.d : b.d).dinheiro ?? null) : undefined });
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message || 'Erro ao salvar.', code: e.code, campos: e.campos });
   }
