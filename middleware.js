@@ -21,6 +21,11 @@ const NPC_SUPA_URL = 'https://fatdzivyqipmcbzaiftc.supabase.co';
 const NPC_SUPA_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZhdGR6aXZ5cWlwbWNiemFpZnRjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI4NTMyNDAsImV4cCI6MjA5ODQyOTI0MH0.0SRPZt1RYSpEbPQazv7ttHJBZNDOyIax2YRO49bvpmE';
 
+// Eventos usam outro projeto Supabase (o mesmo do eventos.html; tabela eventos: slug, nome, descricao, imagem)
+const EV_SUPA_URL = 'https://ucbkodkjlbatttiuqjtv.supabase.co';
+const EV_SUPA_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVjYmtvZGtqbGJhdHR0aXVxanR2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc3NjExODcsImV4cCI6MjA5MzMzNzE4N30.a65MSk7m4DvgTw2pHXhaqMOOEpjTB_wPsXJUfvOGiG4';
+
 const SUFIXO = 'KPRPG';
 const NOME_SITE = 'PKMN Kingdom Platinum';
 
@@ -129,6 +134,40 @@ export default async function middleware(request) {
     const descNpc = (npc?.slogan || '').trim() || 'NPCdex';
     const imgNpc = npc?.foto && /^https?:\/\//i.test(npc.foto) ? npc.foto : FALLBACK_IMG;
     return resposta(htmlPreview(tituloNpc, descNpc, imgNpc, url.toString()));
+  }
+
+  // ── /eventos e /evento/:slug → "Nome do evento | KPRPG" ──
+  const me = caminho.match(/^\/eventos?(?:\.html)?(?:\/([\w-]+))?$/);
+  if (me) {
+    let ev = null;
+    if (me[1]) {
+      try {
+        const r = await fetch(
+          `${EV_SUPA_URL}/rest/v1/eventos?slug=eq.${encodeURIComponent(me[1])}&select=nome,descricao,imagem&limit=1`,
+          { headers: { apikey: EV_SUPA_KEY, Authorization: `Bearer ${EV_SUPA_KEY}` } }
+        );
+        const rows = await r.json();
+        ev = Array.isArray(rows) ? rows[0] : null;
+      } catch (e) {
+        // Supabase indisponível → prévia genérica
+      }
+    }
+
+    const texto = String(ev?.descricao || '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const descEv = texto.length > 200 ? `${texto.slice(0, 197)}...` : texto;
+    const foto = String(ev?.imagem || '').trim();
+
+    return resposta(htmlPreview(
+      ev?.nome ? `${ev.nome} | ${SUFIXO}` : `Eventos | ${SUFIXO}`,
+      descEv || 'Eventos do PKMN Kingdom Platinum.',
+      /^https?:\/\//i.test(foto) ? foto : FALLBACK_IMG,
+      url.toString()
+    ));
   }
 
   // ── /nationaldex/:slug → "POKÉMON — NationalDex | KPRPG" ──
