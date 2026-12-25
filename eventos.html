@@ -10605,13 +10605,13 @@ function amigoCard(t,ed){
   const sel=podeEditar(t)?null:fichaAtiva();   /* com o seletor de personagem na tela, mostra só o escolhido */
   const meus=(S.me&&S.ses?.token)?minhasF().filter(c=>ids.has(c.id)&&(podeEditar(t)||sel?.id===c.id)):[];
   let h='';
-  if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${t.part.length} participantes. O resultado fica cifrado no servidor: nem a organização o vê aqui.</p>${t.status==='andamento'?'<div class="row" style="margin-top:10px"><button class="btn d" onclick="desfazerSorteio()">Desfazer sorteio</button></div>':''}`
+  if(ed)h+=sort?`<p class="msg" style="margin:0">Sorteio realizado em ${fmtData(sort.at)} com ${t.part.length} participantes. O resultado fica cifrado no servidor: a organização só o vê se abrir a aba "Lista de presentes".</p>${t.status==='andamento'?'<div class="row" style="margin-top:10px"><button class="btn d" onclick="desfazerSorteio()">Desfazer sorteio</button></div>':''}`
     :`<p class="msg" style="margin:0 0 10px">${t.inscAte?'Sorteio automático quando as inscrições encerrarem, em '+esc(fmtData(t.inscAte))+' (precisa de 2 inscritos).':'Preencha "Inscrições até" no evento para o sorteio ser automático.'} Depois do sorteio ninguém entra nem sai.</p>
     ${ehInsc(t)?`<div class="row"><button class="btn a" onclick="sortearAmigo()" ${t.part.length<2?'disabled':''}>Sortear amigo secreto</button></div>`:'<p class="msg" style="margin:0">Publique o evento para poder sortear.</p>'}`;
   else if(!sort)h+='<p class="msg" style="margin:0">O sorteio do amigo secreto ainda não foi feito.</p>';
   if(ed&&sort){   /* abas da organização: presentes / quem já rolou */
-    const rol=S.amAba==='rol';
-    h+=`<div class="tabs" style="margin-top:12px"><button class="tab ${rol?'':'on'}" onclick="S.amAba='';render()">Presentes</button><button class="tab ${rol?'on':''}" onclick="abrirRolaram()">Quem já rolou</button></div>`+(rol?rolaramAba(t):presentesEditor(t));
+    const rol=S.amAba==='rol',lis=S.amAba==='lista';
+    h+=`<div class="tabs" style="margin-top:12px"><button class="tab ${rol||lis?'':'on'}" onclick="S.amAba='';render()">Presentes</button><button class="tab ${rol?'on':''}" onclick="abrirRolaram()">Quem já rolou</button><button class="tab ${lis?'on':''}" onclick="S.amAba='lista';render()">Lista de presentes</button></div>`+(lis?listaAmigoAba(t):rol?rolaramAba(t):presentesEditor(t));
   }else if(ed)h+=presentesEditor(t);
   if(sort&&meus.length&&!amItens)presenteImg('');   /* carrega os itens antes, para o sprite já entrar na animação */
   if(sort&&meus.length)h+=`<style>.as-b{border:1.5px solid var(--border);border-radius:12px;overflow:hidden;margin-top:12px}
@@ -10666,8 +10666,8 @@ async function sortearAmigo(){
     await fila;
     if(t.part.length<2)return toast('O amigo secreto precisa de pelo menos 2 participantes.');
   }
-  if(!confirm('Sortear o amigo secreto entre os '+t.part.length+' inscritos? É definitivo: ninguém mais entra nem sai, e o resultado fica secreto (nem você verá).'))return;
-  try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id});setCur(j.evento);toList(S.cur);S.amigoRev={};toast('Amigo secreto sorteado!')}catch(e){toast(e.message)}
+  if(!confirm('Sortear o amigo secreto entre os '+t.part.length+' inscritos? É definitivo: ninguém mais entra nem sai, e o resultado fica secreto (só aparece para a organização na aba "Lista de presentes").'))return;
+  try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id});setCur(j.evento);toList(S.cur);S.amigoRev={};S.amLista=null;toast('Amigo secreto sorteado!')}catch(e){toast(e.message)}
   render();
 }
 async function desfazerSorteio(){
@@ -10676,7 +10676,7 @@ async function desfazerSorteio(){
   const t=S.cur;
   if(!t.amigoSorteio)return;
   if(!confirm('Desfazer o sorteio? Todos os pares e presentes rolados serão apagados, mesmo os que os players já viram. As inscrições reabrem e um novo sorteio pode dar pares diferentes.'))return;
-  try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id,desfazer:true});setCur(j.evento);toList(S.cur);S.amigoRev={};toast(j.evento.inscAte?'Sorteio desfeito. Inscrições reabertas.':'Sorteio desfeito. Defina um novo prazo em Editar, se quiser.')}catch(e){toast(e.message)}
+  try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id,desfazer:true});setCur(j.evento);toList(S.cur);S.amigoRev={};S.amLista=null;toast(j.evento.inscAte?'Sorteio desfeito. Inscrições reabertas.':'Sorteio desfeito. Defina um novo prazo em Editar, se quiser.')}catch(e){toast(e.message)}
   render();
 }
 function encerrarAmigo(){if(!podeEditar(S.cur))return;if(!confirm('Encerrar o evento? Os players continuam podendo ver o próprio amigo secreto.'))return;mut(t=>{t.status='fim'})}
@@ -10772,6 +10772,95 @@ function rolaramAba(t){
 <div class="amr"><div class="amr-top"><div><b>Rolagem de presentes</b><small>${sim.length} de ${tot} já rolaram · ${pct}%</small></div>${bt}
 <div class="amr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div></div>
 ${grupo('falta','Falta rolar','Falta rolar',nao,'Todo mundo já rolou!')}${grupo('ok','Já rolaram','Já rolou',sim,'Ninguém rolou ainda.')}</div>`;
+}
+/* ───── Lista de presentes (organização): quem tirou quem + presente, com imagem para compartilhar ───── */
+async function abrirListaAmigo(){
+  const id=S.cur.id;S.amLista={id,load:true};render();
+  try{const j=await admPost({action:'evento_amigo_lista',evento:id});S.amLista={id,lista:j.lista,at:j.at}}catch(e){S.amLista={id,erro:e.message}}
+  render();
+}
+function esconderListaAmigo(){S.amLista=null;render()}
+/* linhas em ordem alfabética de quem dá; só vale a lista do sorteio atual */
+function amLinhas(t){
+  return(S.amLista?.lista||[]).map(x=>({a:PP(t,x.de),b:PP(t,x.para),presente:x.presente?amTitulo(x.presente):''}))
+    .filter(x=>x.a&&x.b).sort((x,y)=>String(x.a.nome).localeCompare(String(y.a.nome),'pt-BR'));
+}
+function listaAmigoAba(t){
+  const r=S.amLista;
+  if(!r||r.id!==t.id||(r.lista&&r.at!==t.amigoSorteio.at))return'<p class="msg" style="margin:12px 0 10px">Aqui aparece quem cada personagem tirou e o presente dele. Se você participa do sorteio, vai levar spoiler.</p><button type="button" class="btn p" onclick="abrirListaAmigo()">Mostrar lista</button>';
+  if(r.load)return'<p class="msg">Carregando…</p>';
+  if(r.erro)return`<p class="msg">${esc(r.erro)}</p><button type="button" class="btn" onclick="abrirListaAmigo()">Tentar de novo</button>`;
+  if(!amItens)presenteImg('');
+  const L=amLinhas(t),n=L.filter(x=>x.presente).length;
+  const quem=(p,rot)=>`<div class="aml-p">${av(p)}<div><small>${rot}</small><b>${esc(p.nome)}</b><small>${esc(p.player||'')}</small></div></div>`;
+  return`<style>.aml{margin-top:14px;border:1.5px solid var(--border);border-radius:12px;overflow:hidden}
+.aml-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;background:rgba(120,110,190,.07);border-bottom:1.5px solid var(--border)}
+.aml-top b{font:800 14px var(--font-title);color:var(--brand)}.aml-top small{color:var(--muted);margin-left:8px}
+.aml-bts{display:flex;gap:8px;flex-wrap:wrap}.aml-bts .btn{display:inline-flex;align-items:center;gap:6px}
+.aml-it{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:10px;padding:10px 14px}.aml-it+.aml-it{border-top:1.5px solid var(--border)}
+.aml-p{display:flex;align-items:center;gap:10px;min-width:0;overflow-wrap:anywhere}.aml-p>.av,.aml-p>.as-spr{flex:none}.aml-p>.as-spr{width:44px;height:44px;object-fit:contain;image-rendering:pixelated}.aml-p>div{display:flex;flex-direction:column;min-width:0}
+.aml-p b{font-size:13px;line-height:1.25;color:var(--brand)}.aml-p small{font-size:11px;color:var(--muted)}
+@media(max-width:620px){.aml-it{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.aml-it>:last-child{grid-column:1/-1;padding-top:8px;border-top:1px dashed var(--border)}}</style>
+<div class="aml"><div class="aml-top"><div><b>Lista de presentes</b><small>${n} de ${L.length} presentes rolados</small></div>
+<div class="aml-bts"><button type="button" class="btn p" onclick="compartilharListaAmigo()">${SVG_COMPARTILHAR} Compartilhar imagem</button><button type="button" class="btn" onclick="abrirListaAmigo()">Atualizar</button><button type="button" class="btn" onclick="esconderListaAmigo()">Esconder</button></div></div>
+${L.map(x=>`<div class="aml-it">${quem(x.a,'Quem dá')}${quem(x.b,'Tirou')}<div class="aml-p">${x.presente?presenteImg(x.presente):'<span class="as-spr"></span>'}<div><small>Presente</small><b>${x.presente?esc(x.presente):'Ainda não rolou'}</b></div></div></div>`).join('')||'<p class="msg" style="padding:14px;margin:0">Nenhum par encontrado.</p>'}</div>`;
+}
+function imgDesenharAmigo(t,T,L,fotos,sprites){
+  const W=1400,PAD=40,HH=54,RHt=84,GAP=24,w0=W-PAD*2,col=w0/3;
+  const H=IMG_HEAD+28+HH+L.length*RHt+GAP+40;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const c=cv.getContext('2d');
+  imgCabecalho(c,T,W,t);
+  const x0=PAD,y=IMG_HEAD+28,th=HH+L.length*RHt;
+  c.save();c.shadowColor='rgba(0,0,0,.16)';c.shadowBlur=14;c.shadowOffsetY=3;imgRR(c,x0,y,w0,th,12);c.fillStyle=T.surface;c.fill();c.restore();
+  c.save();imgRR(c,x0,y,w0,th,12);c.clip();
+  c.fillStyle=T.lvBg;c.fillRect(x0,y,w0,HH);
+  c.textAlign='left';c.textBaseline='middle';c.fillStyle=T.muted;c.font='800 15px Nunito,sans-serif';
+  ['QUEM DÁ','TIROU','PRESENTE'].forEach((h,i)=>c.fillText(h,x0+i*col+20,y+HH/2));
+  const texto=(nome,sub,tx,cy,mx,cor)=>{
+    c.textAlign='left';c.textBaseline='middle';c.fillStyle=cor;c.font='700 22px Nunito,sans-serif';
+    c.fillText(imgFit(c,nome,mx),tx,sub?cy-10:cy);
+    if(sub){c.fillStyle=T.muted;c.font='600 15px Nunito,sans-serif';c.fillText(imgFit(c,sub,mx),tx,cy+15)}
+  };
+  L.forEach((ln,i)=>{
+    const ry=y+HH+i*RHt,cy=ry+RHt/2;
+    if(i%2){c.fillStyle=T.surface2;c.fillRect(x0,ry,w0,RHt)}
+    c.fillStyle=T.border;c.fillRect(x0,ry,w0,1);
+    [ln.a,ln.b].forEach((p,k)=>{
+      const x=x0+k*col;
+      imgAv(c,T,p,x+20+28,cy,28,fotos.get(p.id));
+      texto(p.nome,p.player,x+20+56+14,cy,col-20-56-14-40,T.text);
+    });
+    /* seta entre quem dá e quem tirou */
+    const ax=x0+col-20;c.strokeStyle=T.accent;c.lineWidth=4;c.lineCap='round';c.lineJoin='round';
+    c.beginPath();c.moveTo(ax-14,cy);c.lineTo(ax+10,cy);c.moveTo(ax+1,cy-9);c.lineTo(ax+10,cy);c.lineTo(ax+1,cy+9);c.stroke();
+    const px=x0+2*col+20,sp=sprites.get(ln.presente);
+    if(sp&&sp.width){
+      const sc=Math.min(56/sp.width,56/sp.height),dw=sp.width*sc,dh=sp.height*sc;
+      c.imageSmoothingEnabled=false;c.drawImage(sp,px+(56-dw)/2,cy-dh/2,dw,dh);c.imageSmoothingEnabled=true;
+    }
+    if(ln.presente)texto(ln.presente,'',sp&&sp.width?px+70:px,cy,col-(sp&&sp.width?70:0)-40,T.brand);
+    else texto('Ainda não rolou','',px,cy,col-40,T.muted);
+  });
+  c.restore();
+  imgRR(c,x0,y,w0,th,12);c.strokeStyle=T.border;c.lineWidth=2;c.stroke();
+  imgRodape(c,T,W,H);return cv;
+}
+async function compartilharListaAmigo(){
+  const t=S.cur;if(!t||!S.amLista?.lista)return;
+  const L=amLinhas(t);
+  if(!L.length)return imgToast('Nenhum par para listar.');
+  try{await Promise.all(['700 26px Cinzel','600 16px Nunito','700 22px Nunito','800 16px Nunito'].map(f=>document.fonts.load(f)))}catch(_){}
+  const T=imgTema(),fotos=await imgFotos(t.part),sprites=new Map();
+  /* mesmo endereço do sprite que aparece na tela */
+  await Promise.all([...new Set(L.map(x=>x.presente).filter(Boolean))].map(async n=>{
+    const d=document.createElement('template');d.innerHTML=presenteImg(n);
+    sprites.set(n,await imgLoad(d.content.querySelector('img')?.getAttribute('src')));
+  }));
+  const toBlob=cv=>new Promise((ok,no)=>{try{cv.toBlob(b=>b?ok(b):no(new Error('vazio')),'image/png')}catch(err){no(err)}});
+  let blob;
+  try{blob=await toBlob(imgDesenharAmigo(t,T,L,fotos,sprites))}
+  catch(_){try{blob=await toBlob(imgDesenharAmigo(t,T,L,new Map(),new Map()))}catch(err){imgToast('Não foi possível gerar a imagem.');return}}   /* imagem bloqueada por CORS → sem fotos */
+  imgMostrarModal(blob,'amigo-secreto-'+(slug(t.nome)||'lista')+'.png',t.nome);
 }
 function escondeAmigo(slug){if(S.amigoRev)delete S.amigoRev[S.cur.id+':'+slug];render()}
 
@@ -11504,7 +11593,7 @@ async function add(id,pk){
   /* organizador pode passar do limite por player: só avisa */
   const lim=S.cur.porPlayer||1;
   if(c.pid!=null&&c.pid!=='admin'&&S.cur.part.filter(p=>String(p.pid)===String(c.pid)).length>=lim&&!S.cur.part.some(p=>p.id===id))toast(`Aviso: ${c.player||'este player'} passou do limite de ${lim} personagem(ns) neste evento.`);
-  if(S.cur.amigoSorteio)S.amigoRev={};
+  if(S.cur.amigoSorteio){S.amigoRev={};S.amLista=null}
   mut(t=>{if(!(listaAberta(t)||t.amigoSorteio&&t.status==='andamento')||t.part.some(p=>p.id===id))return false;t.part.push({...c,ranking:rk,...(pk?{pk}:{})})});
 }
 async function playerOp(action,slug,pk){
@@ -11520,7 +11609,7 @@ function sairEvento(id){
     if(!podeEditar(S.cur))return toast('O sorteio do amigo secreto já foi feito: não dá mais para sair.');
     if(S.cur.part.length<=2)return toast('O amigo secreto precisa de pelo menos 2 participantes.');
     if(!confirm('Remover do amigo secreto? Quem tinha tirado este personagem passa a ter o amigo dele.'))return;
-    S.amigoRev={};return mut(t=>{t.part=t.part.filter(x=>x.id!==id)});
+    S.amigoRev={};S.amLista=null;return mut(t=>{t.part=t.part.filter(x=>x.id!==id)});
   }
   if(!podeEditar(S.cur))return playerOp('evento_sair',id);
   if(!ehInsc(S.cur)&&!confirm('O evento já começou. Remover este participante e a pontuação dele?'))return;
