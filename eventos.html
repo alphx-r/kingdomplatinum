@@ -10679,6 +10679,14 @@ async function desfazerSorteio(){
   try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id,desfazer:true});setCur(j.evento);toList(S.cur);S.amigoRev={};S.amLista=null;toast(j.evento.inscAte?'Sorteio desfeito. Inscrições reabertas.':'Sorteio desfeito. Defina um novo prazo em Editar, se quiser.')}catch(e){toast(e.message)}
   render();
 }
+async function trocarPares(){
+  if(!podeEditar(S.cur))return;
+  const t=S.cur,a=$('#amt1').value,b=$('#amt2').value;
+  if(a===b)return toast('Escolha dois participantes diferentes.');
+  const nome=id=>PP(t,id)?.nome||id;
+  if(!confirm('Trocar quem '+nome(a)+' e '+nome(b)+' tiraram? Os presentes já rolados continuam com quem os rolou.'))return;
+  try{await fila;const j=await admPost({action:'evento_amigo_sortear',evento:t.id,trocar:[a,b]});setCur(j.evento);toList(S.cur);S.amigoRev={};toast('Pares trocados.');await abrirListaAmigo()}catch(e){toast(e.message)}
+}
 function encerrarAmigo(){if(!podeEditar(S.cur))return;if(!confirm('Encerrar o evento? Os players continuam podendo ver o próprio amigo secreto.'))return;mut(t=>{t.status='fim'})}
 /* editor dos presentes: grade com sprites; a lista salva continua sendo um array de nomes (repetidos = várias cópias) */
 function amGrupos(L){
@@ -10803,19 +10811,50 @@ function listaAmigoAba(t){
 @media(max-width:620px){.aml-it{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.aml-it>:last-child{grid-column:1/-1;padding-top:8px;border-top:1px dashed var(--border)}}</style>
 <div class="aml"><div class="aml-top"><div><b>Lista de presentes</b><small>${n} de ${L.length} presentes rolados</small></div>
 <div class="aml-bts"><button type="button" class="btn p" onclick="compartilharListaAmigo()">${SVG_COMPARTILHAR} Compartilhar imagem</button><button type="button" class="btn" onclick="abrirListaAmigo()">Atualizar</button><button type="button" class="btn" onclick="esconderListaAmigo()">Esconder</button></div></div>
+${t.status==='andamento'&&L.length>1?`<div class="row" style="padding:12px 14px;flex-wrap:wrap;border-bottom:1.5px solid var(--border)">${['amt1','amt2'].map((id,i)=>`<select class="in" id="${id}" aria-label="${i+1}º participante da troca">${L.map((x,k)=>`<option value="${esc(x.a.id)}" ${k===i?'selected':''}>${esc(x.a.nome)}</option>`).join('')}</select>`).join('')}<button type="button" class="btn" onclick="trocarPares()">Trocar quem tiraram</button></div>`:''}
 ${L.map(x=>`<div class="aml-it">${quem(x.a,'Quem dá')}${quem(x.b,'Tirou')}<div class="aml-p">${x.presente?presenteImg(x.presente):'<span class="as-spr"></span>'}<div><small>Presente</small><b>${x.presente?esc(x.presente):'Ainda não rolou'}</b></div></div></div>`).join('')||'<p class="msg" style="padding:14px;margin:0">Nenhum par encontrado.</p>'}</div>`;
 }
+const AM_HEAD=330;
+function imgCabAmigo(c,T,W,t,L){
+  const H=AM_HEAD,mid=W/2,ouro='#f2c14e';
+  c.fillStyle=T.bg;c.fillRect(0,0,W,c.canvas.height);
+  const g=c.createRadialGradient(mid,120,40,mid,120,800);g.addColorStop(0,'#a3182f');g.addColorStop(1,'#3d0714');
+  c.fillStyle=g;c.fillRect(0,0,W,H);
+  for(let i=0;i<110;i++){c.fillStyle='rgba(255,255,255,'+(.12+(i%5)*.08)+')';c.beginPath();c.arc((i*389+57)%W,(i*151+23)%H,1.5+i%4,0,7);c.fill()}
+  const caixa=(x,y,s,cor,fita,ang)=>{
+    c.save();c.translate(x,y);c.rotate(ang);
+    c.shadowColor='rgba(0,0,0,.35)';c.shadowBlur=18;c.shadowOffsetY=8;
+    c.fillStyle=cor;imgRR(c,-s/2,-s*.25,s,s*.75,8);c.fill();imgRR(c,-s*.56,-s*.42,s*1.12,s*.24,6);c.fill();
+    c.shadowColor='transparent';c.fillStyle=fita;c.fillRect(-s*.08,-s*.42,s*.16,s*.92);
+    c.strokeStyle=fita;c.lineWidth=s*.08;
+    [-1,1].forEach(d=>{c.beginPath();c.ellipse(d*s*.17,-s*.52,s*.17,s*.09,d*-.45,0,7);c.stroke()});
+    c.restore();
+  };
+  caixa(150,205,150,'#1f6b4f',ouro,-.12);caixa(265,250,86,ouro,'#c0344a',.14);
+  caixa(W-150,205,150,ouro,'#1f6b4f',.12);caixa(W-265,250,86,'#1f6b4f',ouro,-.14);
+  c.textAlign='center';c.textBaseline='middle';
+  c.fillStyle='#ffe3a3';c.font='600 22px Cinzel,serif';c.fillText('Kingdom Platinum',mid,50);
+  let fs=86;c.font='700 '+fs+'px Cinzel,serif';while(c.measureText(t.nome||'').width>W-700&&fs>30){fs--;c.font='700 '+fs+'px Cinzel,serif'}
+  c.save();c.shadowColor='rgba(0,0,0,.45)';c.shadowOffsetY=5;c.shadowBlur=8;c.fillStyle='#fff6dc';c.fillText(t.nome||'',mid,125);c.restore();
+  c.strokeStyle=ouro;c.lineWidth=2;c.beginPath();c.moveTo(mid-230,185);c.lineTo(mid-20,185);c.moveTo(mid+20,185);c.lineTo(mid+230,185);c.stroke();
+  c.fillStyle=ouro;c.save();c.translate(mid,185);c.rotate(Math.PI/4);c.fillRect(-7,-7,14,14);c.restore();
+  c.fillStyle='#ffffff';c.font='700 24px Nunito,sans-serif';c.fillText(imgFit(c,periodo(t)||'',W-700),mid,223);
+  const txt=L.length+' participantes, '+L.filter(x=>x.presente).length+' presentes';
+  c.font='800 21px Nunito,sans-serif';const w=c.measureText(txt).width+52;
+  imgRR(c,mid-w/2,255,w,42,21);c.fillStyle=ouro;c.fill();c.fillStyle='#4a0816';c.fillText(txt,mid,277);
+  c.fillStyle=ouro;c.fillRect(0,H-8,W,8);
+}
 function imgDesenharAmigo(t,T,L,fotos,sprites){
-  const W=1400,PAD=40,HH=54,RHt=84,GAP=24,w0=W-PAD*2,col=w0/3;
-  const H=IMG_HEAD+28+HH+L.length*RHt+GAP+40;
+  const W=1400,PAD=40,HH=54,GAP=24,fixo=AM_HEAD+32+HH+GAP+40,RHt=Math.min(96,(Math.max(1500,fixo+L.length*66)-fixo)/L.length),w0=W-PAD*2,col=w0/3;
+  const H=Math.max(1500,Math.round(fixo+L.length*RHt));   /* 1400 × 1500; só cresce com lista muito grande */
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;const c=cv.getContext('2d');
-  imgCabecalho(c,T,W,t);
-  const x0=PAD,y=IMG_HEAD+28,th=HH+L.length*RHt;
+  imgCabAmigo(c,T,W,t,L);
+  const x0=PAD,y=AM_HEAD+32,th=HH+L.length*RHt;
   c.save();c.shadowColor='rgba(0,0,0,.16)';c.shadowBlur=14;c.shadowOffsetY=3;imgRR(c,x0,y,w0,th,12);c.fillStyle=T.surface;c.fill();c.restore();
   c.save();imgRR(c,x0,y,w0,th,12);c.clip();
-  c.fillStyle=T.lvBg;c.fillRect(x0,y,w0,HH);
-  c.textAlign='left';c.textBaseline='middle';c.fillStyle=T.muted;c.font='800 15px Nunito,sans-serif';
-  ['QUEM DÁ','TIROU','PRESENTE'].forEach((h,i)=>c.fillText(h,x0+i*col+20,y+HH/2));
+  c.fillStyle='#7a1022';c.fillRect(x0,y,w0,HH);
+  c.textAlign='left';c.textBaseline='middle';c.fillStyle='#ffe3a3';c.font='800 17px Nunito,sans-serif';
+  ['Quem dá','Tirou','Presente'].forEach((h,i)=>c.fillText(h,x0+i*col+20,y+HH/2));
   const texto=(nome,sub,tx,cy,mx,cor)=>{
     c.textAlign='left';c.textBaseline='middle';c.fillStyle=cor;c.font='700 22px Nunito,sans-serif';
     c.fillText(imgFit(c,nome,mx),tx,sub?cy-10:cy);
@@ -10830,9 +10869,11 @@ function imgDesenharAmigo(t,T,L,fotos,sprites){
       imgAv(c,T,p,x+20+28,cy,28,fotos.get(p.id));
       texto(p.nome,p.player,x+20+56+14,cy,col-20-56-14-40,T.text);
     });
-    /* seta entre quem dá e quem tirou */
-    const ax=x0+col-20;c.strokeStyle=T.accent;c.lineWidth=4;c.lineCap='round';c.lineJoin='round';
-    c.beginPath();c.moveTo(ax-14,cy);c.lineTo(ax+10,cy);c.moveTo(ax+1,cy-9);c.lineTo(ax+10,cy);c.lineTo(ax+1,cy+9);c.stroke();
+    /* seta num selo dourado, e um brilho atrás do presente */
+    const ax=x0+col-22;c.fillStyle='#f2c14e';c.beginPath();c.arc(ax,cy,18,0,7);c.fill();
+    c.strokeStyle='#5c0a18';c.lineWidth=3.5;c.lineCap='round';c.lineJoin='round';
+    c.beginPath();c.moveTo(ax-8,cy);c.lineTo(ax+8,cy);c.moveTo(ax+1,cy-7);c.lineTo(ax+8,cy);c.lineTo(ax+1,cy+7);c.stroke();
+    c.fillStyle='rgba(242,193,78,.2)';c.beginPath();c.arc(x0+2*col+48,cy,34,0,7);c.fill();
     const px=x0+2*col+20,sp=sprites.get(ln.presente);
     if(sp&&sp.width){
       const sc=Math.min(56/sp.width,56/sp.height),dw=sp.width*sc,dh=sp.height*sc;
