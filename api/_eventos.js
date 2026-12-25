@@ -528,6 +528,21 @@ async function sortearAmigo(b, res, sbRpc) {
     if (!org.adm && String(t.criador) !== org.pid && !(t.mods || []).map(String).includes(org.pid))
       throw err(403, 'Você não tem permissão para editar este evento.');
     if (t.formato !== 'amigo') throw err(409, 'Este evento não é um amigo secreto.');
+    if (b.trocar) {   // troca entre si quem duas fichas tiraram; o resto do sorteio e os presentes ficam como estão
+      const [x, y] = Array.isArray(b.trocar) ? b.trocar.map(String) : [];
+      if (!t.amigoSorteio || t.status !== 'andamento') throw err(409, 'Só dá para trocar pares de um sorteio em andamento.');
+      const s = decifra(await readFile(AMIGO + id + '.json', parent));
+      if (!s || !s.par) throw err(409, 'Sorteio indisponível.');
+      if (x === y || !Object.hasOwn(s.par, x) || !Object.hasOwn(s.par, y)) throw err(400, 'Escolha dois participantes diferentes.');
+      if (s.par[x] === y || s.par[y] === x) throw err(409, 'Essa troca faria alguém tirar a si mesmo.');
+      [s.par[x], s.par[y]] = [s.par[y], s.par[x]];
+      t.at = Date.now(); saida = t;
+      return [
+        { path: AMIGO + id + '.json', content: cifra(s) },
+        { path: DIR + id + '.json', content: JSON.stringify(t) },
+        gravar(parseIdx(await readFile(IDX, parent)), t),
+      ];
+    }
     if (b.desfazer) {   // apaga o sorteio (pares e presentes rolados) e reabre as inscrições
       if (!t.amigoSorteio) throw err(409, 'Não há sorteio para desfazer.');
       if (t.status !== 'andamento') throw err(409, 'Só dá para desfazer o sorteio de um evento em andamento.');
@@ -552,7 +567,7 @@ async function sortearAmigo(b, res, sbRpc) {
       { path: DIR + id + '.json', content: JSON.stringify(t) },
       gravar(parseIdx(await readFile(IDX, parent)), t),
     ];
-  }, `evento: amigo secreto ${b.desfazer ? 'desfazer ' : ''}${id}`);
+  }, `evento: amigo secreto ${b.desfazer ? 'desfazer ' : b.trocar ? 'troca ' : ''}${id}`);
   return res.json({ ok: true, evento: saida });   // só dados públicos; o resultado do sorteio nunca sai daqui
 }
 // organização: só QUEM já rolou o presente; nunca o par nem o item
