@@ -3178,35 +3178,48 @@ setInterval(()=>{
  const p=alvo();if(p){vistos.add(f);abrir(p,f)}},1000);
 
 async function painel(){
- const d=document.createElement('dialog'),c='display:block;width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px;font:14px sans-serif',b='margin:4px 6px 0 0;padding:8px 14px;cursor:pointer';
- d.style.cssText='width:min(380px,92vw);border:2px solid #5b9bdc;border-radius:14px;padding:18px;background:#f7fbff;color:#17447e;font:14px sans-serif';
- d.innerHTML=`<h3 style="margin:0 0 12px">Presentes de Natal</h3><label>Ficha<select style="${c}" data-k="ficha"><option value="">Carregando...</option></select></label><label>Item<input style="${c}" data-k="item" list="kpn-itens" autocomplete="off"></label><datalist id="kpn-itens"></datalist><label>Especificação (opcional, o player vê)<input style="${c}" data-k="esp" maxlength="60" placeholder="Ex.: Egg de Eevee" autocomplete="off"></label><label>Quantidade<input style="${c}" data-k="qtd" type="number" min="1" value="1"></label><label>Bag<select style="${c}" data-k="bag">${BAGS.map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label><div data-k="st" aria-live="polite" style="min-height:2.6em"></div><button style="${b}" data-a="salvar">Salvar presente</button><button style="${b}" data-a="remover">Remover</button><button style="${b}" data-a="testar">Ver animação</button><button style="${b}" data-a="fechar">Fechar</button>`;
- document.body.appendChild(d);d.showModal();d.addEventListener('close',()=>d.remove());
- const q=k=>d.querySelector(`[data-k="${k}"]`),st=t=>q('st').textContent=t;
- let itens=new Map(),ocupado=false;
+ const d=document.createElement('dialog');d.id='kpp';
+ d.innerHTML=`<style>#kpp{width:min(900px,96vw);box-sizing:border-box;border:2px solid #5b9bdc;border-radius:14px;padding:16px;background:#f7fbff;color:#17447e;font:14px sans-serif}
+#kpp input,#kpp select,#kpp button{font:13px sans-serif;padding:7px;box-sizing:border-box;min-width:0}#kpp button{cursor:pointer}
+#kpp .l{max-height:58vh;overflow:auto;margin:10px 0}#kpp .r{display:grid;grid-template-columns:1.3fr 1.4fr 1.4fr 58px 1fr 34px;gap:6px;align-items:center;padding:8px 2px;border-top:1px solid #cfe0f5}
+#kpp .r small{display:block;color:#56789f}#kpp .r.m{background:#fff3cf}
+@media(max-width:640px){#kpp .r{grid-template-columns:1fr 1fr}}</style>
+<h3 style="margin:0 0 10px">Presentes de Natal</h3><input data-busca placeholder="Buscar ficha ou player" style="width:100%"><div class="l">Carregando...</div><datalist id="kpn-itens"></datalist><div data-st aria-live="polite" style="min-height:1.6em"></div><button data-a="salvar">Salvar tudo</button> <button data-a="fechar">Fechar</button>`;
+ document.body.appendChild(d);d.showModal();
+ let itens=new Map(),ocupado=false;const linhas=[],st=t=>d.querySelector('[data-st]').textContent=t;
+ d.addEventListener('close',()=>d.remove());d.addEventListener('cancel',e=>{if(ocupado)e.preventDefault()});
  const ler=async slug=>await lerFicha(slug)||(slug===PZ?{slug:PZ,nome:'PlayerZero',player_id:'zero',d:{player:'PlayerZero',classe:'ADM',time:[]}}:null);
- q('ficha').onchange=async()=>{const slug=q('ficha').value;q('item').value='';q('esp').value='';q('qtd').value=1;q('bag').value='item';st('');if(!slug)return;st('Lendo ficha...');
-  try{await plLoad();const F=await ler(slug);if(slug!==q('ficha').value)return;const g=F.d.natal;
-   if(g){q('item').value=g.item;q('esp').value=g.esp||'';q('qtd').value=g.qtd||1;q('bag').value=g.bag||'item'}
-   st(!g?'Sem presente.':slug===PZ?'Ficha de teste: recebe toda vez que abrir.':F.d[FLAG]?'Já recebeu. Salvar de novo libera mais um presente.':'Aguardando abrir. Só aparece na conta do player: '+(plNome(F.player_id)||F.player||(F.d&&F.d.player)||'nenhum player vinculado')+'.')}
-  catch(e){st('Erro ao ler a ficha: '+e.message)}};
- async function gravaConfig(remover){
-  const slug=q('ficha').value,it=itens.get(nk(q('item').value));
-  if(ocupado)return;if(!slug)return st('Escolha a ficha.');if(!remover&&!it)return st('Escolha um item da lista.');
-  if(f&&f.slug===slug&&ed)return st('Termine a edição desta ficha antes.');
-  ocupado=true;st('Salvando...');
-  try{const F=await ler(slug),velho=JSON.parse(JSON.stringify(F.d)),dd=F.d;
-   if(remover)delete dd.natal;else dd.natal={item:it.name,esp:q('esp').value.trim(),qtd:Math.max(1,parseInt(q('qtd').value)||1),bag:q('bag').value};
-   delete dd[FLAG];
-   await _sf({slug,nome:F.nome,foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d:dd,base:F.atualizado_em,motivo:remover?'Presente de Natal removido':'Presente de Natal definido: '+it.name,_F:{slug,_bd:velho,d:dd}});
-   st(remover?'Presente removido.':'Presente salvo.');if(f&&f.slug===slug)route()}
-  catch(e){st('Erro ao salvar: '+e.message)}
-  ocupado=false}
- d.onclick=e=>{const a=e.target.dataset.a;if(a==='fechar')d.close();if(a==='salvar')gravaConfig(false);if(a==='remover')gravaConfig(true);
-  if(a==='testar'){const it=itens.get(nk(q('item').value));if(!it)return st('Escolha um item da lista.');const n=parseInt(q('qtd').value)||1,esp=q('esp').value.trim();d.close();d.remove();abrir({item:it.name,esp,qtd:n},null)}};
- try{const[l,m]=await Promise.all([carregaLista(),ITL()]);itens=m;
-  q('ficha').innerHTML='<option value="">Escolha...</option><option value="'+PZ+'">PlayerZero (teste)</option>'+l.filter(x=>!isPZ(x)&&x.desativada!=='true').sort((a,b)=>a.nome.localeCompare(b.nome)).map(x=>`<option value="${esc(x.slug)}">${esc(x.nome)} (${esc(x.player||'sem player')})</option>`).join('');
-  d.querySelector('#kpn-itens').innerHTML=[...m.values()].map(x=>`<option value="${esc(x.name)}">`).join('')}
+ const val=l=>JSON.stringify(['item','esp','qtd','bag'].map(k=>l.c(k).value.trim()));
+ const marca=()=>{let n=0;linhas.forEach(l=>{const m=l.base!==null&&val(l)!==l.base;l.el.classList.toggle('m',m);n+=m});st(n?n+' ficha(s) com alteração para salvar.':'')};
+ const situacao=(l,F)=>{l.s.textContent=!F.d.natal?'':l.slug===PZ?'sem limite':F.d[FLAG]?'já recebeu':'aguardando abrir'};
+ function preenche(l,F){const g=F.d.natal||{};l.c('item').value=g.item||'';l.c('esp').value=g.esp||'';l.c('qtd').value=g.qtd||1;l.c('bag').value=g.bag||'item';l.base=val(l);l.el.querySelectorAll('input,select').forEach(e=>e.disabled=false);situacao(l,F)}
+ async function salvarTudo(){
+  if(ocupado)return;const muda=linhas.filter(l=>l.base!==null&&val(l)!==l.base);
+  if(!muda.length)return st('Nada para salvar.');
+  const ruim=muda.find(l=>l.c('item').value.trim()&&!itens.get(nk(l.c('item').value)));
+  if(ruim)return st('Item não encontrado em '+ruim.nome+': '+ruim.c('item').value);
+  if(f&&ed&&muda.some(l=>l.slug===f.slug))return st('Termine a edição da ficha aberta antes.');
+  ocupado=true;let erros=0,n=0;
+  for(const l of muda){st(`Salvando ${++n} de ${muda.length}...`);
+   try{const F=await ler(l.slug),velho=JSON.parse(JSON.stringify(F.d)),dd=F.d,it=itens.get(nk(l.c('item').value)),slug=l.slug;
+    if(it)dd.natal={item:it.name,esp:l.c('esp').value.trim(),qtd:Math.max(1,parseInt(l.c('qtd').value)||1),bag:l.c('bag').value};else delete dd.natal;
+    delete dd[FLAG];
+    await _sf({slug,nome:F.nome,foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d:dd,base:F.atualizado_em,motivo:it?'Presente de Natal definido: '+it.name:'Presente de Natal removido',_F:{slug,_bd:velho,d:dd}});
+    preenche(l,F);l.el.classList.remove('m')}
+   catch(e){erros++;l.s.textContent='erro: '+e.message}}
+  ocupado=false;st(erros?erros+' ficha(s) com erro. Clique em Salvar tudo para tentar de novo.':n+' ficha(s) salva(s).');
+  if(f&&muda.some(l=>l.slug===f.slug))route()}
+ d.oninput=e=>{if(e.target.matches('[data-busca]')){const t=junto(e.target.value);linhas.forEach(l=>l.el.hidden=!junto(l.nome+l.player).includes(t));linhas.forEach(l=>l.el.style.display=l.el.hidden?'none':'')}else marca()};
+ d.onclick=e=>{const a=e.target.dataset.a;if(a==='fechar'&&!ocupado)d.close();if(a==='salvar')salvarTudo();
+  if(a==='ver'){const l=linhas[e.target.dataset.i],it=itens.get(nk(l.c('item').value));if(!it)return st('Escolha um item da lista.');if(linhas.some(x=>x.base!==null&&val(x)!==x.base))return st('Salve as alterações antes de ver a animação.');const p={item:it.name,esp:l.c('esp').value.trim(),qtd:parseInt(l.c('qtd').value)||1};d.close();d.remove();abrir(p,null)}};
+ try{await plLoad();const[lista,m]=await Promise.all([carregaLista(),ITL()]);itens=m;
+  d.querySelector('#kpn-itens').innerHTML=[...m.values()].map(x=>`<option value="${esc(x.name)}">`).join('');
+  const todas=[{slug:PZ,nome:'PlayerZero',player:'teste'},...lista.filter(x=>!isPZ(x)&&x.desativada!=='true').sort((a,b)=>String(a.nome).localeCompare(String(b.nome)))];
+  const box=d.querySelector('.l'),bags=BAGS.map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('');box.textContent='';
+  todas.forEach((x,i)=>{const el=document.createElement('div');el.className='r';
+   el.innerHTML=`<div><b>${esc(x.nome)}</b><small>${esc(x.player||'sem player')}</small><small data-s>lendo...</small></div><input disabled data-k="item" list="kpn-itens" placeholder="Item" aria-label="Item"><input disabled data-k="esp" maxlength="60" placeholder="Especificação (opcional)" aria-label="Especificação"><input disabled data-k="qtd" type="number" min="1" value="1" aria-label="Quantidade"><select disabled data-k="bag" aria-label="Bag">${bags}</select><button data-a="ver" data-i="${i}" title="Ver animação" aria-label="Ver animação">▶</button>`;
+   box.appendChild(el);linhas.push({slug:x.slug,nome:String(x.nome),player:String(x.player||''),el,base:null,c:k=>el.querySelector(`[data-k="${k}"]`),s:el.querySelector('[data-s]')})});
+  let prox=0;await Promise.all([1,2,3,4].map(async()=>{while(prox<linhas.length&&d.isConnected){const l=linhas[prox++];try{preenche(l,await ler(l.slug))}catch(e){l.s.textContent='erro ao ler'}}}))}
  catch(e){st('Erro ao carregar: '+e.message)}}
 
 async function gravar(p,F){
@@ -3229,7 +3242,8 @@ const CSS=`#kpn{position:fixed;inset:0;width:100%;height:100%;max-width:none;max
 .kc .selo{top:78px;width:88px;background:#fff;border-radius:50%;padding:4px;box-shadow:0 3px 10px #17447e55}
 .kc .marca{bottom:56px;width:210px}.kc p{bottom:16px;margin:0;width:100%;font-size:18px}
 @keyframes kchega{from{transform:translate(70vw,-110%) rotate(35deg) scale(.2);opacity:0}}
-.kt{inset:0;background:radial-gradient(circle at 50% 40%,#2b5c9c,#081c3e 75%)}
+@keyframes kentra{from{opacity:0;transform:scale(1.08)}}
+.kt{animation:kentra 2.6s ease-out;inset:0;background:radial-gradient(circle at 50% 40%,#2b5c9c,#081c3e 75%)}
 .kt .ka{position:absolute;left:50%;bottom:14vh;height:68vh;max-width:94vw;transform:translateX(-50%);transition:opacity .5s,filter .5s}
 .kt.z .ka{opacity:.3;filter:blur(3px)}
 .kl{animation:kluz 1.4s ease-in-out infinite alternate}@keyframes kluz{to{opacity:.35}}
@@ -3271,13 +3285,15 @@ function abrir(p,F){
  const c=d.querySelector('canvas'),x=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;
  let forte=0,flocos=Array.from({length:700},()=>({x:Math.random(),y:Math.random(),r:1+Math.random()*4,v:.5+Math.random()}));
  (function neve(){if(!d.isConnected)return;x.clearRect(0,0,c.width,c.height);x.fillStyle='#fff';
-  const n=forte?700:60;for(let i=0;i<n;i++){const o=flocos[i];o.x=(o.x+(forte?.025:.0006)*o.v)%1;o.y=(o.y+(forte?.008:.0015)*o.v)%1;x.globalAlpha=.8;x.beginPath();x.arc(o.x*c.width,o.y*c.height,o.r*(forte?2:.8),0,7);x.fill()}
-  if(forte){x.globalAlpha=Math.max(0,1-Math.abs(performance.now()-forte-1100)/1100);x.fillRect(0,0,c.width,c.height)}
+  const tp=forte?(performance.now()-forte)/1000:9,sm=v=>{v=Math.min(1,Math.max(0,v));return v*v*(3-2*v)};
+  const k=sm(tp/1.5)*(1-sm((tp-2)/2.5)),n=60+640*k,vx=.0006+.022*k*k,vy=.0015+.006*k*k;
+  for(let i=0;i<n&&i<700;i++){const o=flocos[i];o.x=(o.x+vx*o.v)%1;o.y=(o.y+vy*o.v)%1;x.globalAlpha=.8*Math.min(1,(n-i)/60);x.beginPath();x.arc(o.x*c.width,o.y*c.height,o.r*(.8+1.2*k),0,7);x.fill()}
+  const branco=sm((tp-.5)/1.3)*(1-sm((tp-2)/2));if(branco>0){x.globalAlpha=branco;x.fillRect(0,0,c.width,c.height)}
   requestAnimationFrame(neve)})();
  const carta=d.querySelector('.kc');let foi=false;
  const nevasca=()=>{if(foi)return;foi=true;forte=performance.now();
-  carta.animate([{},{transform:'translate(40vw,-90%) rotate(50deg) scale(.1)',opacity:0}],{duration:1000,fill:'forwards'});
-  setTimeout(()=>{carta.remove();cena(d,p,F)},1100);setTimeout(()=>forte=0,2400)};
+  carta.animate([{},{transform:'translate(40vw,-90%) rotate(50deg) scale(.1)',opacity:0}],{duration:1500,easing:'ease-in',fill:'forwards'});
+  setTimeout(()=>{carta.remove();cena(d,p,F)},1900)};
  carta.onclick=carta.onkeydown=nevasca;setTimeout(nevasca,4500)}
 
 function cena(d,p,F){
