@@ -3159,28 +3159,31 @@ function alvo(){
  const g=f.d.natal;if(!g||!g.item)return null;
  if(isPZ(f))return pzOk()?g:null;
  if(f.d[FLAG])return null;
- const meu=ses.player_id!=null&&f.player_id!=null?String(ses.player_id)===String(f.player_id):nrm(f.player)===nrm(ses.nome);
+ /* mesma regra de dono da ficha, mas sem o passe de ADM: id do player ou, se a ficha não tem id válido, o nome */
+ const pid=f.player_id,semId=pid==null||pid==='',orfa=!semId&&PLN&&!PLN.has(String(pid))&&String(pid)!=='admin';
+ const nome=nrm(f.player||f.d.player);
+ const meu=(!semId&&ses.player_id!=null&&String(ses.player_id)===String(pid))||((semId||orfa||ses.player_id==null)&&!!nome&&nome===nrm(ses.nome));
  return meu?g:null}
 const bt=document.createElement('button');bt.type='button';bt.textContent='🎁 Presentes';bt.hidden=true;bt.onclick=painel;
 bt.style.cssText='position:fixed;right:18px;bottom:calc(90px + env(safe-area-inset-bottom,0px));z-index:900;padding:10px 16px;border-radius:99px;border:2px solid #5b9bdc;background:#f7fbff;color:#17447e;font:600 14px sans-serif;cursor:pointer';
 document.body.appendChild(bt);
 setInterval(()=>{
- bt.hidden=!(ses&&ses.token&&pzOk());
+ bt.hidden=!!parse()||!(ses&&ses.token&&pzOk()); /* só na lista, nunca dentro de uma ficha */
  if(aberto||document.getElementById('loading-overlay')||document.querySelector('dialog[open]'))return;
  const p=alvo();if(p){vistos.add(f);abrir(p,f)}},1000);
 
 async function painel(){
  const d=document.createElement('dialog'),c='display:block;width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px;font:14px sans-serif',b='margin:4px 6px 0 0;padding:8px 14px;cursor:pointer';
  d.style.cssText='width:min(380px,92vw);border:2px solid #5b9bdc;border-radius:14px;padding:18px;background:#f7fbff;color:#17447e;font:14px sans-serif';
- d.innerHTML=`<h3 style="margin:0 0 12px">Presentes de Natal</h3><label>Ficha<select style="${c}" data-k="ficha"><option value="">Carregando...</option></select></label><label>Item<input style="${c}" data-k="item" list="kpn-itens" autocomplete="off"></label><datalist id="kpn-itens"></datalist><label>Quantidade<input style="${c}" data-k="qtd" type="number" min="1" value="1"></label><label>Bag<select style="${c}" data-k="bag">${BAGS.map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label><div data-k="st" aria-live="polite" style="min-height:2.6em"></div><button style="${b}" data-a="salvar">Salvar presente</button><button style="${b}" data-a="remover">Remover</button><button style="${b}" data-a="testar">Ver animação</button><button style="${b}" data-a="fechar">Fechar</button>`;
+ d.innerHTML=`<h3 style="margin:0 0 12px">Presentes de Natal</h3><label>Ficha<select style="${c}" data-k="ficha"><option value="">Carregando...</option></select></label><label>Item<input style="${c}" data-k="item" list="kpn-itens" autocomplete="off"></label><datalist id="kpn-itens"></datalist><label>Especificação (opcional, o player vê)<input style="${c}" data-k="esp" maxlength="60" placeholder="Ex.: Egg de Eevee" autocomplete="off"></label><label>Quantidade<input style="${c}" data-k="qtd" type="number" min="1" value="1"></label><label>Bag<select style="${c}" data-k="bag">${BAGS.map(x=>`<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label><div data-k="st" aria-live="polite" style="min-height:2.6em"></div><button style="${b}" data-a="salvar">Salvar presente</button><button style="${b}" data-a="remover">Remover</button><button style="${b}" data-a="testar">Ver animação</button><button style="${b}" data-a="fechar">Fechar</button>`;
  document.body.appendChild(d);d.showModal();d.addEventListener('close',()=>d.remove());
  const q=k=>d.querySelector(`[data-k="${k}"]`),st=t=>q('st').textContent=t;
  let itens=new Map(),ocupado=false;
  const ler=async slug=>await lerFicha(slug)||(slug===PZ?{slug:PZ,nome:'PlayerZero',player_id:'zero',d:{player:'PlayerZero',classe:'ADM',time:[]}}:null);
- q('ficha').onchange=async()=>{const slug=q('ficha').value;q('item').value='';q('qtd').value=1;q('bag').value='item';st('');if(!slug)return;st('Lendo ficha...');
-  try{const F=await ler(slug);if(slug!==q('ficha').value)return;const g=F.d.natal;
-   if(g){q('item').value=g.item;q('qtd').value=g.qtd||1;q('bag').value=g.bag||'item'}
-   st(!g?'Sem presente.':slug===PZ?'Ficha de teste: recebe toda vez que abrir.':F.d[FLAG]?'Já recebeu. Salvar de novo libera mais um presente.':'Aguardando o player abrir.')}
+ q('ficha').onchange=async()=>{const slug=q('ficha').value;q('item').value='';q('esp').value='';q('qtd').value=1;q('bag').value='item';st('');if(!slug)return;st('Lendo ficha...');
+  try{await plLoad();const F=await ler(slug);if(slug!==q('ficha').value)return;const g=F.d.natal;
+   if(g){q('item').value=g.item;q('esp').value=g.esp||'';q('qtd').value=g.qtd||1;q('bag').value=g.bag||'item'}
+   st(!g?'Sem presente.':slug===PZ?'Ficha de teste: recebe toda vez que abrir.':F.d[FLAG]?'Já recebeu. Salvar de novo libera mais um presente.':'Aguardando abrir. Só aparece na conta do player: '+(plNome(F.player_id)||F.player||(F.d&&F.d.player)||'nenhum player vinculado')+'.')}
   catch(e){st('Erro ao ler a ficha: '+e.message)}};
  async function gravaConfig(remover){
   const slug=q('ficha').value,it=itens.get(nk(q('item').value));
@@ -3188,14 +3191,14 @@ async function painel(){
   if(f&&f.slug===slug&&ed)return st('Termine a edição desta ficha antes.');
   ocupado=true;st('Salvando...');
   try{const F=await ler(slug),velho=JSON.parse(JSON.stringify(F.d)),dd=F.d;
-   if(remover)delete dd.natal;else dd.natal={item:it.name,qtd:Math.max(1,parseInt(q('qtd').value)||1),bag:q('bag').value};
+   if(remover)delete dd.natal;else dd.natal={item:it.name,esp:q('esp').value.trim(),qtd:Math.max(1,parseInt(q('qtd').value)||1),bag:q('bag').value};
    delete dd[FLAG];
    await _sf({slug,nome:F.nome,foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d:dd,base:F.atualizado_em,motivo:remover?'Presente de Natal removido':'Presente de Natal definido: '+it.name,_F:{slug,_bd:velho,d:dd}});
    st(remover?'Presente removido.':'Presente salvo.');if(f&&f.slug===slug)route()}
   catch(e){st('Erro ao salvar: '+e.message)}
   ocupado=false}
  d.onclick=e=>{const a=e.target.dataset.a;if(a==='fechar')d.close();if(a==='salvar')gravaConfig(false);if(a==='remover')gravaConfig(true);
-  if(a==='testar'){const it=itens.get(nk(q('item').value));if(!it)return st('Escolha um item da lista.');const n=parseInt(q('qtd').value)||1;d.close();d.remove();abrir({item:it.name,qtd:n},null)}};
+  if(a==='testar'){const it=itens.get(nk(q('item').value));if(!it)return st('Escolha um item da lista.');const n=parseInt(q('qtd').value)||1,esp=q('esp').value.trim();d.close();d.remove();abrir({item:it.name,esp,qtd:n},null)}};
  try{const[l,m]=await Promise.all([carregaLista(),ITL()]);itens=m;
   q('ficha').innerHTML='<option value="">Escolha...</option><option value="'+PZ+'">PlayerZero (teste)</option>'+l.filter(x=>!isPZ(x)&&x.desativada!=='true').sort((a,b)=>a.nome.localeCompare(b.nome)).map(x=>`<option value="${esc(x.slug)}">${esc(x.nome)} (${esc(x.player||'sem player')})</option>`).join('');
   d.querySelector('#kpn-itens').innerHTML=[...m.values()].map(x=>`<option value="${esc(x.name)}">`).join('')}
@@ -3204,8 +3207,8 @@ async function painel(){
 async function gravar(p,F){
  const pz=isPZ(F);if(!pz&&F.d[FLAG])return;
  const antes=JSON.stringify(F.d.inventario||[]),inv=F.d.inventario=F.d.inventario||[],bag=p.bag||'item',q=p.qtd||1;
- const e=inv.find(x=>x&&nk(x.nome)===nk(p.item)&&bg(x)===bag);
- if(e)e.qtd=(parseInt(e.qtd)||1)+q;else inv.push({nome:p.item,qtd:q,bag});
+ const e=inv.find(x=>x&&nk(x.nome)===nk(p.item)&&bg(x)===bag&&(x.info||'')===(p.esp||''));
+ if(e)e.qtd=(parseInt(e.qtd)||1)+q;else inv.push({nome:p.item,qtd:q,bag,...(p.esp?{info:p.esp}:{})});
  if(!pz)F.d[FLAG]=true;
  try{aplicaSalvo(await salvarFicha({slug:F.slug,nome:F.nome,foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d:F.d,motivo:'Presente de Natal (Khione Post): '+p.item}),F);if(f===F)render()}
  catch(err){F.d.inventario=JSON.parse(antes);if(!pz)delete F.d[FLAG];throw err}}
@@ -3277,7 +3280,7 @@ function cena(d,p,F){
  t.innerHTML=arvore()+CAIXA+'<div class="ks"><div class="kh"><img alt=""></div></div><b class="kn"></b><div class="kx" aria-live="polite">Toque no presente</div>';
  d.insertBefore(t,d.querySelector('canvas'));
  const g=t.querySelector('#kg'),msg=t.querySelector('.kx'),laco=t.querySelector('.laco'),img=t.querySelector('.ks img');
- const titulo=t.querySelector('.kn'),dar=n=>titulo.textContent=n+((p.qtd||1)>1?' x'+p.qtd:'');
+ const titulo=t.querySelector('.kn'),dar=n=>{titulo.textContent=n+((p.qtd||1)>1?' x'+p.qtd:'');if(p.esp){const e=document.createElement('small');e.textContent=p.esp;e.style.cssText='display:block;font-size:.65em;font-weight:800';titulo.appendChild(e)}};
  /* amplia só em múltiplos inteiros, para o pixel art ficar nítido */
  img.onload=()=>{const w=img.naturalWidth,h=img.naturalHeight,n=Math.max(w,h),z=n<=96?Math.floor(96/n):96/n;img.style.width=w*z+'px';img.style.height=h*z+'px';img.style.imageRendering=z>1?'pixelated':'auto'};
  img.src=LOGO;img.alt=p.item;dar(p.item);
