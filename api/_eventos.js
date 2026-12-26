@@ -124,6 +124,26 @@ function cleanPart(p) {
   return o;
 }
 // prazo de inscrições: o campo vem de <input datetime-local> (sem fuso) → vale o horário de Brasília (UTC-3, sem horário de verão)
+// foto do inscrito = miniatura ATUAL da ficha (a gravada no evento é a do dia da inscrição). Cache curto p/ poupar o GitHub
+const fotoCache = new Map();
+async function fotoAtual(p) {
+  if (!p || !SLUG.test(p.id || '')) return p;
+  let c = fotoCache.get(p.id);
+  if (!c || Date.now() - c.em > 60000) {
+    try {
+      const f = parse(await readFile(`data/fichas/${p.id}.json`));
+      c = { em: Date.now(), foto: (f && (f.thumb || f.foto)) || '' };
+      fotoCache.set(p.id, c);
+    } catch (e) { return p; }   // falhou a leitura: fica a foto gravada
+  }
+  return /^https?:\/\//i.test(c.foto) ? { ...p, foto: c.foto } : p;
+}
+async function comFotos(t) {
+  if (!t || !Array.isArray(t.part)) return t;
+  const part = [];
+  for (let i = 0; i < t.part.length; i += 10) part.push(...await Promise.all(t.part.slice(i, i + 10).map(fotoAtual)));
+  return { ...t, part };
+}
 function prazoVencido(t) {
   const s = t && t.inscAte; if (!s) return false;
   const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + '-03:00');
@@ -353,8 +373,8 @@ async function obter(id, res) {
   if (txt == null) return res.status(404).json({ error: 'Evento não encontrado.' });
   // GET é anônimo: com pkVis falso o Pokémon dos inscritos não sai daqui (organizadores e o próprio player usam 'evento_obter')
   const t = parse(txt);
-  if (!t || t.pkVis || !(t.part || []).some(p => p.pk)) return res.status(200).send(txt);
-  return res.status(200).send(JSON.stringify(publico(t, null)));
+  if (!t) return res.status(200).send(txt);
+  return res.status(200).send(JSON.stringify(publico(await comFotos(t), null)));
 }
 // POST { action:'evento_obter', evento, adm_nome+adm_senha | token+slug }
 // organizador do evento (ADM, criador ou `mods`) recebe tudo; o player recebe só o próprio pk quando pkVis é falso
@@ -371,7 +391,8 @@ async function obterAuth(b, res, sbRpc) {
     if (await ehModerador(pid)) org = String(t.criador) === String(pid) || (t.mods || []).map(String).includes(String(pid));
   }
   if (t.status === 'rascunho' && !org) throw err(404, 'Evento não encontrado.');
-  return res.json(org ? t : publico(t, pid));
+  const atual = await comFotos(t);
+  return res.json(org ? atual : publico(atual, pid));
 }
 
 // ---------- ADM / moderador: criar / editar / renomear ----------
@@ -611,8 +632,9 @@ async function verAmigo(b, res, sbRpc) {
   if (ids.length !== s.ids.length || ids.some((x, i) => x !== s.ids[i])) throw err(409, 'Sorteio inconsistente com os inscritos. Fale com a organização.');
   const alvo = s.par[f.slug];
   if (!alvo) throw err(403, 'Esta ficha não participa do sorteio.');
-  const p = t.part.find(x => x.id === alvo);
+  let p = t.part.find(x => x.id === alvo);
   if (!p) throw err(409, 'Sorteio desatualizado. A organização precisa sortear de novo.');
+  p = await fotoAtual(p);
   // rolador: um presente por ficha, sorteado aqui e guardado cifrado junto com os pares
   if (b.rolar && !(s.pres && s.pres[f.slug])) {
     const lista = t.presentes || [];
@@ -629,6 +651,9 @@ async function verAmigo(b, res, sbRpc) {
 }
 
 async function acao(nome, b, res, sbRpc) {
+  // toda resposta que devolve o evento (salvar, inscrever, sair, sortear…) sai com as fotos atuais
+  const json = res.json.bind(res);
+  res.json = async corpo => json(corpo && corpo.evento ? { ...corpo, evento: await comFotos(corpo.evento) } : corpo);
   await migrar();
   if (nome === 'evento_salvar') return salvar(b, res, sbRpc);
   if (nome === 'evento_excluir') return excluir(b, res);
