@@ -1517,5 +1517,137 @@ window.addEventListener('beforeunload', e => {
 });
 
 </script>
+<style>
+#ab-presenca{display:none;align-items:center;gap:8px;flex-wrap:wrap;background:var(--accent-light);border:1.5px solid var(--accent);border-radius:var(--r);padding:10px 14px;margin-bottom:14px;font-size:12.5px;font-weight:700}
+#ab-presenca.show{display:flex}
+.pres-chip{display:inline-flex;align-items:center;gap:6px;background:var(--surface);border-radius:99px;padding:4px 10px}
+.pres-chip::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--green)}
+.pres-tag{flex-shrink:0;font-size:10.5px;font-weight:800;padding:3px 9px;border-radius:99px;background:var(--accent);color:#3d2a00}
+.pres-log{flex-basis:100%;font-weight:600;max-height:180px;overflow-y:auto}
+.pres-log div{padding:4px 0;border-top:1px solid rgba(0,0,0,.08);overflow-wrap:anywhere}
+.pres-nav{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;gap:6px;max-width:40%;overflow-x:auto;white-space:nowrap}
+.pres-pill{display:inline-flex;align-items:center;gap:8px;flex:none;background:#fff;color:var(--brand);border-radius:99px;padding:3px 12px 3px 3px;font-size:12px;font-weight:800}
+.pres-pill img{width:30px;height:30px;border-radius:50%;background:var(--accent-light);object-fit:cover;image-rendering:pixelated}
+@media(max-width:900px){.pres-nav{top:calc(100% + 6px);transform:translateX(-50%);max-width:94%}}
+.pres-pill{border:none;cursor:pointer;font-family:var(--font-body)}
+.pres-hist{display:none;position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:9600;width:min(420px,94vw);max-height:60vh;overflow-y:auto;background:var(--surface);border:1.5px solid var(--accent);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.25);padding:6px 14px;font-size:12.5px}
+.pres-hist.show{display:block}
+.pres-hist div{padding:8px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.pres-hist small{display:block;color:var(--muted);font-weight:700}
+.entry.em-uso{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-light)}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* ── Presença: mostra quem mais está no ADM e em qual habilidade ── */
+(function () {
+  if (!window.supabase) return;
+  const sb = window.supabase.createClient('https://ucbkodkjlbatttiuqjtv.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVjYmtvZGtqbGJhdHR0aXVxanR2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc3NjExODcsImV4cCI6MjA5MzMzNzE4N30.a65MSk7m4DvgTw2pHXhaqMOOEpjTB_wPsXJUfvOGiG4');
+  const eu = Math.random().toString(36).slice(2);
+  const canal = sb.channel('abilitydex-adm', { config: { presence: { key: eu } } });
+  const lista = document.getElementById('ab-list');
+  const barra = document.createElement('div'); barra.id = 'ab-presenca';
+  document.querySelector('.stats-bar').before(barra);
+  const pilulas = document.createElement('div'); pilulas.className = 'pres-nav';
+  document.querySelector('.nav').appendChild(pilulas);
+  // Pokémon "aleatório" sorteado pela sessão: não troca a cada atualização e aparece igual para todos
+  const sprite = k => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${[...k].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 1025 + 1}.png`;
+  let editando = null, pronto = false, aberto = null;
+  const svg = (d, cor, rotulo) => `<svg role="img" aria-label="${rotulo}" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="${cor}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:4px"><title>${rotulo}</title>${d}</svg>`;
+  const OK = '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>', ESPERA = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+  const LAPIS = '<path d="M4 20h4L19 9l-4-4L4 16z"/>';
+  const hist = [];   // o que eu editei nesta sessão
+  const painel = document.createElement('div'); painel.className = 'pres-hist';
+  document.body.appendChild(painel);
+  function atualizarHist() {
+    const pend = minhas(), hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    pend.forEach(i => {
+      const h = hist.find(x => x.n === i.n && !x.commit);
+      if (!h) hist.unshift({ ...i, hora, commit: false });
+      else if (h.t !== i.t || h.campos !== i.campos || h.texto !== i.texto) Object.assign(h, i, { hora });
+    });
+    for (let k = hist.length - 1; k >= 0; k--) if (!hist[k].commit && !pend.some(i => i.n === hist[k].n)) hist.splice(k, 1);   // desfeito
+    hist.splice(30);
+  }
+  function pintarHist() {
+    const v = aberto && canal.presenceState()[aberto];
+    painel.classList.toggle('show', !!v);
+    if (!v) return;
+    const o = v[v.length - 1];
+    painel.innerHTML = `<div><b>Histórico de ${chgEsc(capModo(o.nome, true))} nesta sessão</b></div>`
+      + ((o.historico || []).map(i => `<div><small>${i.hora} · ${i.commit ? svg(OK, 'var(--green-dark)', 'Commitado') : svg(ESPERA, 'var(--accent-dark)', 'Não commitado')}</small>${frase(i)}</div>`).join('') || '<div>Nenhuma edição ainda.</div>');
+  }
+  document.addEventListener('click', e => {
+    const p = e.target.closest('.pres-pill');
+    if (p) aberto = aberto === p.dataset.k ? null : p.dataset.k;
+    else if (!painel.contains(e.target)) aberto = null;
+    pintarHist();
+  });
+  const commits = [];
+  const ACAO = { add: 'criou', mod: 'editou', del: 'excluiu' };
+  // o que eu salvei e ainda não commitei
+  function minhas() {
+    const d = window.CHG_ADAPTER.get(), r = [];
+    if (d.noBase) return r;
+    ['add', 'mod', 'del'].forEach(t => d[t].forEach(x => {
+      const f = (x.diffs || x.fields || []), desc = f.find(c => c.label === 'Descrição');
+      r.push({ n: x.key, t, campos: f.map(c => c.label).join(', '), texto: desc ? String(desc.after || '').slice(0, 160) : '' });
+    }));
+    return r.slice(0, 40);
+  }
+  const frase = i => `${ACAO[i.t]} <b>${chgEsc(cap(i.n))}</b>${i.t === 'mod' ? ' (' + chgEsc(i.campos) + ')' : ''}${i.texto ? ': “' + chgEsc(i.texto) + '”' : ''}`;
+  const nome = () => (window.KPAdm && KPAdm.nome()) || 'Outro admin';
+  function pintar() {
+    const outros = Object.entries(canal.presenceState()).filter(([k]) => k !== eu).map(([, v]) => v[v.length - 1]);
+    pilulas.innerHTML = Object.entries(canal.presenceState()).filter(([k]) => k !== eu).map(([k, v]) => {
+      const o = v[v.length - 1];
+      return `<button type="button" class="pres-pill" data-k="${chgEsc(k)}"><img src="${sprite(k)}" alt="">${chgEsc(capModo(o.nome, true))}${o.editando ? ' - ' + chgEsc(capModo(o.editando, true)) : ''}</button>`;
+    }).join('');
+    pintarHist();
+    const linhas = commits.concat(outros.flatMap(o => (o.feitas || []).map(i => `${chgEsc(o.nome)} ${frase(i)} — ainda não commitado`)));
+    barra.classList.toggle('show', !!linhas.length);
+    barra.innerHTML = '<div class="pres-log">' + linhas.map(l => `<div>${l}</div>`).join('') + '</div>';
+    lista.querySelectorAll('.pres-tag').forEach(e => e.remove());
+    lista.querySelectorAll('.em-uso').forEach(e => e.classList.remove('em-uso'));
+    outros.forEach(o => {
+      const marca = (n, txt, dica) => {
+        const card = document.getElementById('ab-entry-' + n); if (!card) return;
+        card.classList.add('em-uso');
+        const tag = document.createElement('span'); tag.className = 'pres-tag'; tag.innerHTML = svg(LAPIS, 'currentColor', 'Edição') + chgEsc(txt); tag.title = dica || '';
+        card.querySelector('.chev').before(tag);
+      };
+      (o.feitas || []).forEach(i => marca(i.n, `${o.nome} ${ACAO[i.t]}`, i.campos + (i.texto ? ': ' + i.texto : '')));
+      if (o.editando) marca(o.editando, o.nome + ' editando');
+    });
+  }
+  const avisar = () => { atualizarHist(); if (pronto) canal.track({ nome: nome(), editando, feitas: minhas(), historico: hist }); };
+  const refresh = window.chgRefresh;
+  window.chgRefresh = function () { refresh(); avisar(); };
+  const vigiar = window.abVigiar;
+  window.abVigiar = function (antes, enviadas) {
+    vigiar(antes, enviadas);
+    const A = abPorNome(antes), M = abPorNome(enviadas);
+    const nomes = [...new Set([...Object.keys(A), ...Object.keys(M)])].filter(n => abStable(A[n]) !== abStable(M[n]));
+    hist.forEach(h => { if (nomes.includes(h.n)) h.commit = true; });
+    if (nomes.length && pronto) canal.send({ type: 'broadcast', event: 'commit', payload: { nome: nome(), nomes: nomes.slice(0, 40) } });
+  };
+  function marcar(e) {
+    const card = e.target.closest('.entry'); if (!card) return;
+    setTimeout(() => {
+      const n = card.id.slice('ab-entry-'.length);
+      const novo = card.classList.contains('open') ? n : (editando === n ? null : editando);
+      if (novo !== editando) { editando = novo; avisar(); }
+    }, 0);
+  }
+  lista.addEventListener('click', marcar);
+  lista.addEventListener('focusin', marcar);
+  new MutationObserver(pintar).observe(lista, { childList: true });
+  canal.on('presence', { event: 'sync' }, pintar)
+    .on('broadcast', { event: 'commit' }, ({ payload }) => {
+      commits.unshift(`${svg(OK, 'var(--green-dark)', 'Commitado')} ${chgEsc(payload.nome)} commitou: <b>${payload.nomes.map(n => chgEsc(cap(n))).join(', ')}</b>. Clique em Sincronizar para ver.`);
+      commits.splice(5); pintar();
+    })
+    .subscribe(st => { pronto = st === 'SUBSCRIBED'; avisar(); });
+})();
+</script>
 </body>
 </html>
