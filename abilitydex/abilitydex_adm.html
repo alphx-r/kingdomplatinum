@@ -648,6 +648,35 @@ async function abFetchRemote({ paraAbrir = false } = {}) {
   throw new Error(`Não consegui ler o ${AB_PATH} do GitHub (${erro}).`);
 }
 
+// Pendências guardadas no navegador: sobrevivem a falha no commit, recarga ou aba fechada.
+const AB_PEND_KEY = 'kp_ab_pendentes';
+function abGuardar() {
+  if (!ABJ.loaded || !ABB.base) return;
+  const igual = (a, b) => abStable(a && abStrip(a)) === abStable(b && abStrip(b));
+  const nomes = [...new Set([...Object.keys(ABB.base), ...Object.keys(S.ab.dbMap)])].filter(n => !igual(ABB.base[n], S.ab.dbMap[n]));
+  try {
+    if (!nomes.length) return localStorage.removeItem(AB_PEND_KEY);
+    localStorage.setItem(AB_PEND_KEY, JSON.stringify(nomes.map(n => ({ n, base: ABB.base[n] || null, local: S.ab.dbMap[n] || null }))));
+  } catch (e) { toast('Não consegui guardar as pendências no navegador. Não feche a aba antes de commitar.', 'err'); }
+}
+// Reaplica as pendências sobre o que está no GitHub agora (mantendo o que outros admins fizeram).
+function abRecuperar(rows) {
+  let pend = [];
+  try { pend = JSON.parse(localStorage.getItem(AB_PEND_KEY)) || []; } catch (e) {}
+  if (!pend.length) return;
+  const base = {}; rows.forEach(r => { base[r.name] = r; });
+  const local = { ...base };
+  pend.forEach(p => {
+    if (p.base) base[p.n] = p.base; else delete base[p.n];
+    if (p.local) local[p.n] = p.local; else delete local[p.n];
+  });
+  const res = abMerge3(base, local, rows, true);
+  const conflito = new Set(res.conflicts.map(c => c.name));
+  S.ab.dbMap = {}; res.rows.forEach(r => { S.ab.dbMap[r.name] = r; });
+  abSetBase(JSON.parse(JSON.stringify(rows)));
+  conflito.forEach(n => { if (base[n]) ABB.base[n] = base[n]; else delete ABB.base[n]; });   // conflito: o commit ainda vai perguntar
+}
+
 async function abEnsureLoaded() {
   if (ABJ.loaded) return;
   if (!_abjLoadP) {
@@ -656,6 +685,7 @@ async function abEnsureLoaded() {
       S.ab.dbMap = {};
       rows.forEach(r => { S.ab.dbMap[r.name] = r; });
       abSetBase(JSON.parse(JSON.stringify(rows)));
+      abRecuperar(rows);
       ABJ.loaded = true;
     })().finally(() => { _abjLoadP = null; });
   }
@@ -787,7 +817,7 @@ function toggleTitleCase() {
     const n = a.name, en = document.getElementById('ab-entry-' + n); if (!en) return;
     const t = en.querySelector('.entry-name'); if (t) t.textContent = cap(n);
     const inp = document.getElementById('ab-name-' + n);
-    if (inp && inp.value.trim() === capModo(n, antes)) inp.value = cap(n);   // só mexe no campo se ele não foi editado
+    if (inp && inp.value.trim() === capModo(n, antes)) inp.value = inp.defaultValue = cap(n);   // só mexe no campo se ele não foi editado
   });
   toast(AB_TITLE ? 'Nomes com a inicial de cada palavra maiúscula (ex.: Ball Fetch).' : 'Nomes no formato padrão (ex.: Ball fetch).', 'ok');
 }
@@ -923,6 +953,10 @@ function renderAbList() {
       : `<div class="empty-state"><div class="empty-icon">📭</div><div class="empty-title">Nenhuma habilidade no abilities.json ainda</div><div style="font-size:12px;color:var(--muted);margin-top:6px">Use o botão "📥 Importar da PokeAPI" acima para popular a lista.</div></div>`;
     return;
   }
+  // guarda o que está digitado e não salvo (e os cards abertos) antes de redesenhar
+  const abertos = [...con.querySelectorAll('.entry.open')].map(e => e.id);
+  const sujos = [...con.querySelectorAll('input, textarea')].filter(e => e.type === 'checkbox' ? e.checked !== e.defaultChecked : e.value !== e.defaultValue)
+    .map(e => ({ id: e.id, v: e.value, c: e.checked, antes: e.type === 'checkbox' ? e.defaultChecked : e.defaultValue }));
   con.innerHTML = items.map((item, i) => {
     const db = S.ab.dbMap[item.name] || {};
     const appr = !!db.approved;
@@ -965,6 +999,14 @@ function renderAbList() {
       </div>
     </div>`;
   }).join('');
+  abertos.forEach(id => document.getElementById(id)?.classList.add('open'));
+  const mudou = [];
+  sujos.forEach(x => {
+    const e = document.getElementById(x.id); if (!e) return;
+    if (e.type === 'checkbox') { if (e.defaultChecked !== x.antes) mudou.push(x.id); e.checked = x.c; }
+    else { if (e.defaultValue !== x.antes && e.defaultValue !== x.v) mudou.push(x.id); e.value = x.v; }
+  });
+  if (mudou.length) alert('Outro admin alterou um campo que você está editando e ainda não salvou. O seu texto foi mantido na tela: confira antes de salvar.');
 }
 
 function updateAbStats() {
@@ -1022,6 +1064,7 @@ async function saveAb(name, approve) {
     }
     // só grava a chave do tipo marcado; `alterada` (antiga) é removida
     const row = abUpsert({ name: newName, ab_desc, approved: approve, adaptada: adap ? true : undefined, original: orig ? true : undefined, alterada: undefined });
+    document.getElementById('ab-entry-' + name)?.querySelectorAll('input, textarea').forEach(e => { e.defaultValue = e.value; e.defaultChecked = e.checked; });
     if (newName !== name) {   // chave nova: redesenha a lista e mantém o card aberto
       S.ab.all = S.ab.all.filter(a => a.name !== name);
       if (!S.ab.all.find(a => a.name === newName)) S.ab.all.push({ name: newName });
@@ -1109,11 +1152,61 @@ async function importAbilitiesFromPokeapi() {
   }
 }
 
+/* ── Vigia contra commits simultâneos ──
+   Se outro admin gravar por cima (tinha lido o arquivo antes do meu commit), o valor que eu mudei volta ao antigo.
+   Guardo o que commitei por alguns minutos; se voltar, vira pendência de novo e é recommitado já mesclado. */
+const AB_VIGIA = new Map();
+let _abGravando = false, _abRetentativas = 0;
+const abCopia = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+function abPorNome(rows) { const m = {}; (rows || []).forEach(r => { m[r.name] = abStrip(r); }); return m; }
+function abVigiar(antesRows, enviadasRows) {
+  const A = abPorNome(antesRows), M = abPorNome(enviadasRows), ate = Date.now() + 180000;
+  for (const n of new Set([...Object.keys(A), ...Object.keys(M)])) {
+    const a = A[n], m = M[n];
+    if (abStable(a) === abStable(m)) continue;
+    if (!a || !m) { AB_VIGIA.set(n, { n, k: null, a: abCopia(a), m: abCopia(m), ate }); continue; }
+    for (const k of new Set([...Object.keys(a), ...Object.keys(m)]))
+      if (abStable(a[k]) !== abStable(m[k])) AB_VIGIA.set(n + '|' + k, { n, k, a: abCopia(a[k]), m: abCopia(m[k]), ate });
+  }
+}
+// Chamar ANTES de mesclar: devolve quantas alterações minhas foram desfeitas no GitHub e as repõe como pendentes.
+function abRepor(remoteRows) {
+  const R = abPorNome(remoteRows); let q = 0;
+  for (const [id, v] of AB_VIGIA) {
+    if (Date.now() > v.ate) { AB_VIGIA.delete(id); continue; }
+    const local = S.ab.dbMap[v.n] && abStrip(S.ab.dbMap[v.n]);
+    if (v.k === null) {
+      if (abStable(R[v.n]) !== abStable(v.a)) continue;
+      if (abStable(local) !== abStable(v.m) && abStable(local) !== abStable(v.a)) continue;   // já editei de novo
+      if (v.m) { S.ab.dbMap[v.n] = abCopia(v.m); delete ABB.base[v.n]; }
+      else { delete S.ab.dbMap[v.n]; ABB.base[v.n] = abCopia(v.a); }
+    } else {
+      if (!R[v.n] || abStable(R[v.n][v.k]) !== abStable(v.a) || !local || !ABB.base[v.n]) continue;
+      if (abStable(local[v.k]) !== abStable(v.m) && abStable(local[v.k]) !== abStable(v.a)) continue;
+      S.ab.dbMap[v.n] = { ...S.ab.dbMap[v.n], [v.k]: abCopia(v.m) };
+      ABB.base[v.n] = { ...ABB.base[v.n], [v.k]: abCopia(v.a) };
+    }
+    q++;
+  }
+  return q;
+}
+async function abConferir() {
+  if (_abGravando || _abSyncando || !AB_VIGIA.size) return;
+  let remote;
+  try { remote = await abFetchRemote(); } catch (e) { return; }
+  if (_abGravando || _abSyncando || !abRepor(remote)) return;
+  abRebuildList(); try { chgRefresh(); } catch (e) {}
+  if (_abRetentativas++ < 3) { toast('Outro admin gravou ao mesmo tempo. Juntando as duas edições…'); backupAbilitiesNow(true); }
+  else alert('Suas últimas alterações foram sobrescritas várias vezes. Elas continuam pendentes: combine com o outro admin e commite de novo.');
+}
+
 // Commita o abilities.json no repo alphx-r/kpfichas_db pela rota serverless /api/commit-abilities
 // (o token do GitHub fica só na Vercel). Antes de enviar, baixa o abilities.json atual e mescla com o que
 // outros admins já commitaram. Este é o ÚNICO ponto que grava — nada mais é salvo em lugar nenhum.
-async function backupAbilitiesNow() {
-  if (window.KPTimer && !KPTimer.confirmar('abilities')) return;
+async function backupAbilitiesNow(auto) {
+  if (_abGravando) return;
+  if (auto !== true) { if (window.KPTimer && !KPTimer.confirmar('abilities')) return; _abRetentativas = 0; }
+  _abGravando = true;
   const btn = document.getElementById('ab-backup-btn');
   const origLabel = btn?.innerHTML;
   if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Commitando…'; }
@@ -1125,10 +1218,12 @@ async function backupAbilitiesNow() {
     try { remote = await abFetchRemote(); }
     catch (e) { throw new Error(e.message + ' Nada foi gravado, para não sobrescrever o trabalho de outros admins.'); }
     // 2) mescla (3 vias) e aplica na memória — bloco síncrono, sem await no meio
+    abRepor(remote);
     const res = abMergePerguntando(remote);
     if (res.rows.length < remote.length - 25) throw new Error(`Segurança: o resultado teria ${res.rows.length} habilidades, mas o abilities.json no GitHub tem ${remote.length}. Recarregue a página antes de commitar para não apagar o trabalho de outros admins.`);
     S.ab.dbMap = {};
     res.rows.forEach(r => { S.ab.dbMap[r.name] = r; });
+    abSetBase(abCopia(remote));   // se o commit falhar, o que veio dos outros não conta como edição minha
     const puxou = res.notas.puxados.length + res.notas.apagadosPorOutros.length;
     // 3) commit
     const r = await fetch('/api/commit-abilities', {
@@ -1142,6 +1237,8 @@ async function backupAbilitiesNow() {
     kpCtSave(result);   // guarda o crachá (não pede a senha de novo por 30 dias)
     if (window.KPTimer) KPTimer.marcar('abilities');
     abSetBase(JSON.parse(JSON.stringify(res.rows)));   // o que foi commitado vira a nova base
+    abVigiar(remote, res.rows);
+    setTimeout(abConferir, 8000); setTimeout(abConferir, 40000);
     if (puxou) abRebuildList();
     // confere ONDE o servidor gravou e se as marcações Adaptada/Original chegaram ao GitHub
     let aviso = '';
@@ -1159,6 +1256,8 @@ async function backupAbilitiesNow() {
   } catch (e) {
     toast('Erro ao commitar abilities.json: ' + e.message, 'err');
   } finally {
+    _abGravando = false;
+    abGuardar(); try { chgRefresh(); } catch (e) {}
     if (btn) { btn.disabled = false; btn.innerHTML = origLabel; }
   }
 }
@@ -1167,7 +1266,7 @@ async function backupAbilitiesNow() {
 // Suas alterações pendentes são preservadas; o remoto atual vira a nova base.
 let _abSyncando = false;
 async function abSincronizar() {
-  if (_abSyncando) return;
+  if (_abSyncando || _abGravando) return;
   if (!ABJ.loaded) { toast('A lista de habilidades ainda não carregou — recarregue a página.', 'err'); return; }
   _abSyncando = true;
   const btn = document.getElementById('ab-sync-btn'), orig = btn ? btn.innerHTML : '';
@@ -1175,6 +1274,7 @@ async function abSincronizar() {
   try {
     const remote = await abFetchRemote();
     // mescla e aplica na memória — bloco síncrono, sem await no meio
+    abRepor(remote);
     const res = abMergePerguntando(remote);
     if (res.rows.length < remote.length - 25) throw new Error(`Segurança: o resultado teria ${res.rows.length} habilidades, mas o abilities.json no GitHub tem ${remote.length}. Recarregue a página para não perder o trabalho de outros admins.`);
     S.ab.dbMap = {};
@@ -1367,6 +1467,7 @@ function chgRenderFab(d) {
 function chgRefresh() {
   if (!window.CHG_ADAPTER) return;
   chgEnsureDom();
+  abGuardar();
   const d = chgData(), n = chgTotal(d);
   const el = document.getElementById('chg-nav-n');
   if (el) { el.textContent = n; el.classList.toggle('zero', !n); }
