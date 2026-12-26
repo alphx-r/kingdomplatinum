@@ -9959,7 +9959,7 @@ return{async abrir(slug){await carregarAba('roller');await iniciarPaginaEvento(s
 .kpn-ficha select{display:block;width:100%;margin-top:6px;padding:10px 14px;border:1.5px solid #dfe3f0;border-radius:10px;background:#fff;color:#1a1f2e;font-size:14px}
 .kpn-tit{display:block;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#6b7a99}
 .kpn-ps{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
-.kpn-p{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border:1.5px solid #dfe3f0;border-radius:999px;background:#fff;color:#1a1f2e;font-size:14px;font-weight:700;cursor:pointer}
+.kpn-p{display:inline-flex;flex:1 1 150px;justify-content:center;align-items:center;gap:8px;padding:6px 14px 6px 6px;border:1.5px solid #dfe3f0;border-radius:999px;background:#fff;color:#1a1f2e;font-size:14px;font-weight:700;cursor:pointer}
 .kpn-p[aria-pressed="true"]{border-color:#4f3fa7;box-shadow:0 0 0 1.5px #4f3fa7;background:#efecfb}
 .kpn-p .lav{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;width:32px;height:32px;min-width:32px;border-radius:50%;font-size:14px}
 .kpn-p .lav img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -10658,7 +10658,9 @@ function amigoCard(t,ed){
 @media(prefers-reduced-motion:reduce){.as-an-par>*,.as-an-pres .as-spr,.as-an-pres>div{animation:none!important}.as-caixa,.as-fx{display:none}}
 .as-pe div{display:flex;flex-direction:column;gap:2px;min-width:0}.as-pe small{color:var(--muted)}.as-pe b{font-size:15px;color:var(--brand)}</style>`+meus.map(c=>{
     const r=S.amigoRev&&S.amigoRev[t.id+':'+c.id],ok=r&&r.at===sort.at,an=ok?r.anim:'';if(ok)delete r.anim;   /* anima uma vez só */
-    const pe=!ok?`<small>Revele para ver quem você tirou.</small><button class="btn p" onclick="verAmigo('${esc(c.id)}')">Revelar meu Amigo Secreto</button>`
+    const k=t.id+':'+c.id,visto=!ok&&amVistos()[k]===sort.at;
+    if(visto&&!amBuscando.has(k)){amBuscando.add(k);setTimeout(()=>verAmigo(c.id))}
+    const pe=visto?'<small>Carregando seu par…</small>':!ok?`<small>Revele para ver quem você tirou.</small><button class="btn p" onclick="verAmigo('${esc(c.id)}')">Revelar meu Amigo Secreto</button>`
       :(r.presente?`<div class="as-pres${an?' as-an-pres':''}"><span class="as-cx">${presenteImg(r.presente)}${an?`<svg class="as-caixa" viewBox="0 0 64 64" aria-hidden="true"><g class="as-base"><path fill="#c0344a" d="M11 32h42v26H11z"/><path fill="#f2c14e" d="M28 32h8v26h-8z"/></g><g class="as-tampa"><path fill="#d94a5f" d="M8 23h48v10H8z"/><path fill="#f2c14e" d="M28 23h8v10h-8zM32 23c-4-10-16-10-13-3 2 4 8 4 13 3zm0 0c4-10 16-10 13-3-2 4-8 4-13 3z"/></g></svg>`:''}</span><div><small>Seu presente para dar</small><b>${esc(amTitulo(r.presente))}</b></div></div>`
       :t.presentes?.length?`<div><small>Você só pode rolar uma vez.</small></div><button class="btn p" onclick="this.disabled=true;verAmigo('${esc(c.id)}',true)">Rolar Presente</button>`
       :'<small>A lista de presentes ainda não foi cadastrada.</small>')+`<button class="btn" onclick="escondeAmigo('${esc(c.id)}')">Esconder</button>`;
@@ -10767,10 +10769,15 @@ function qtdPresente(i,d){
   });
 }
 function salvarPresentes(){const L=$('#am-pres').value.split('\n').map(x=>x.trim()).filter(Boolean);mut(t=>{t.presentes=L},()=>{S.amTexto=false;toast('Presentes salvos.')})}
+/* par revelado continua visível após recarregar, até clicar em Esconder. Guarda só a marca (nunca o par) */
+const amVistos=()=>{try{return JSON.parse(localStorage.getItem('kp_amigo_visto'))||{}}catch{return{}}};
+function amMarcar(k,at){const v=amVistos();if(at)v[k]=at;else delete v[k];try{localStorage.setItem('kp_amigo_visto',JSON.stringify(v))}catch{}}
+const amBuscando=new Set();
 async function verAmigo(slug,rolar){
   const ses=sesF();
   if(!ses?.token)return toast('Sua sessão expirou. Entre no site novamente.');
-  try{const j=await apiPost({action:'evento_amigo_ver',token:ses.token,slug,evento:S.cur.id,rolar:!!rolar});(S.amigoRev=S.amigoRev||{})[S.cur.id+':'+slug]={amigo:j.amigo,presente:j.presente,at:j.at,anim:rolar?'pres':'par'}}catch(e){toast(e.message)}
+  const ev=S.cur.id,k=ev+':'+slug,auto=amBuscando.has(k);
+  try{const j=await apiPost({action:'evento_amigo_ver',token:ses.token,slug,evento:ev,rolar:!!rolar});(S.amigoRev=S.amigoRev||{})[k]={amigo:j.amigo,presente:j.presente,at:j.at,anim:rolar?'pres':auto?'':'par'};amMarcar(k,j.at);amBuscando.delete(k)}catch(e){toast(e.message)}
   render();
 }
 async function abrirRolaram(){
@@ -10926,7 +10933,7 @@ async function compartilharListaAmigo(){
   catch(_){try{blob=await toBlob(imgDesenharAmigo(t,T,L,new Map(),new Map()))}catch(err){imgToast('Não foi possível gerar a imagem.');return}}   /* imagem bloqueada por CORS → sem fotos */
   imgMostrarModal(blob,'amigo-secreto-'+(slug(t.nome)||'lista')+'.png',t.nome);
 }
-function escondeAmigo(slug){if(S.amigoRev)delete S.amigoRev[S.cur.id+':'+slug];render()}
+function escondeAmigo(slug){amMarcar(S.cur.id+':'+slug);if(S.amigoRev)delete S.amigoRev[S.cur.id+':'+slug];render()}
 
 function trocarFicha(){
   const L=minhasF(),a=fichaAtiva(),ids=new Set((S.cur?.part||[]).map(p=>p.id)),d=$('#dlg');
