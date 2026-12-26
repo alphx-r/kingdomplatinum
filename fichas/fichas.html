@@ -8,8 +8,11 @@
 <style>html.kp-novato .nav-link:not([href="/fichas"]),html.kp-novato .nav-drop-item:not([href="/sistemas"]){display:none!important}.incu{display:flex;flex-wrap:wrap;gap:10px;padding:10px 12px}
 .incu-c{flex:1 1 0;min-width:260px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:6px 18px 6px 6px;border-radius:99px;background:#f7f7f7;border:1.5px solid var(--bd);color:#111}
 .incu-i{width:48px;height:48px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center}.incu-i img{max-width:38px;max-height:40px;object-fit:contain}
-.incu-t{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25;text-align:left}.incu-t b{font:800 13px var(--fb);text-transform:uppercase}.incu-t small{font-size:11px;opacity:.6}
-.incu-p{font:800 11px var(--fb);padding:4px 9px;border-radius:99px;background:#dff0d3;color:#356b1f;white-space:nowrap}.incu-b{display:flex;gap:6px}
+.incu-t{min-width:0;display:flex;flex-direction:column;line-height:1.25;text-align:left}.incu-t b{font:800 13px var(--fb);text-transform:uppercase}.incu-t small{font-size:11px;opacity:.6}
+.incu-b{display:flex;flex-wrap:wrap;gap:6px}
+.incu-g{flex:1 1 130px;display:flex;flex-direction:column;gap:5px;margin-left:6px}.incu-l{display:flex;justify-content:space-between;gap:8px;font-size:11px}.incu-l span{opacity:.6}.incu-l b{font:800 12px var(--fb);white-space:nowrap}
+.incu-bar{height:8px;border-radius:99px;background:#e4e4e4;overflow:hidden}.incu-bar i{display:block;height:100%;border-radius:99px;background:#7cbf5a;transition:width .25s}
+.incu-c.ok{border-color:#7cbf5a;background:#f1f9ec}.incu-c.ok .incu-l span{opacity:1;color:#356b1f;font-weight:700}
 @media(max-width:600px){.incu-c{flex-basis:100%;border-radius:18px}}
 </style>
 <script>(function(){try{var s=JSON.parse(localStorage.getItem('player_session')),n=localStorage.getItem('kp_novato');if(!(s&&s.nome&&n!=null&&String(s.id)===n))return;document.documentElement.classList.add('kp-novato');var p=location.pathname.replace(/\/+$/,'')||'/';if(!/^\/(fichas|sistemas|adm)(\/|$)/.test(p))location.replace('/sistemas');}catch(e){}})();</script>
@@ -1505,7 +1508,7 @@ const incTotal=d=>(d.inventario||[]).reduce((t,x)=>x&&nk(x.nome)==='incubator'?t
 const incMax=d=>/^(breeder|criador|criadora)$/i.test(String(d.classe||'').trim())?2:1;
 const incLivres=d=>Math.max(0,Math.min(incTotal(d),incMax(d))-(d.incubadora||[]).length);
 function incPut(d,K,i){const x=d[K]?.[i];if(!x||!eggOf(x.nome)||!incLivres(d))return false;(d.incubadora=d.incubadora||[]).push(x);d[K][i]={};return true}
-function incOut(d,j,esp){const x=d.incubadora?.[j];if(!x)return null;const s=eggSlot(d);if(!s)return null;const n={...x};if(esp){n.nome=esp;delete n.ball;delete n.gender}s.arr[s.i]=n;d.incubadora.splice(j,1);return s.onde}
+function incOut(d,j,esp){const x=d.incubadora?.[j];if(!x)return null;const s=eggSlot(d);if(!s)return null;const n={...x};if(esp){n.nome=esp;delete n.turnos;delete n.rar;delete n.ball;delete n.gender}s.arr[s.i]=n;d.incubadora.splice(j,1);return s.onde}
 function incubar(K,i){const x=f.d[K]?.[i];if(!x||!eggOf(x.nome))return;
  kpAsk('Colocar na incubadora?',x.nome+' continua no Time, sem ocupar vaga, e fica na incubadora até a eclosão. Os turnos para eclodir caem 5%.','Incubar').then(ok=>{if(!ok||f.d[K]?.[i]!==x||!incPut(f.d,K,i))return;render();toast(x.nome+' foi para a incubadora')})}
 function incNasce(j,esp){const onde=incOut(f.d,j,esp);if(!onde){toast('Libere um slot no Time ou na Box para a eclosão',3500);return}render();toast(esp+' nasceu → '+onde,3500)}
@@ -1514,8 +1517,15 @@ async function eclodir(j){const x=f.d.incubadora?.[j];if(!x)return;const e=eggOf
  if(!(await PKL()).length){toast('Lista de Pokémon indisponível');return}
  await plmOpen(x.nome);plPend.hatch=j;plmt.textContent='Qual Pokémon nasceu do '+x.nome+'?';plms.options[0].textContent='Selecione o Pokémon...'}
 function incTirar(j){const onde=incOut(f.d,j);if(!onde){toast('Não há slot livre no Time ou na Box');return}render();toast('Egg devolvido → '+onde)}
+/* eclosão: turnos (postagens) pela raridade do Egg; Starter, Mystery e de evento = 60. Na incubadora, 5% a menos (arredonda para baixo) */
+const EGG_T={common:['Comum',10],uncommon:['Incomum',20],rare:['Raro',30],ultrarare:['Raríssimo',40]};
+/* Mystery Egg pode ser de qualquer raridade (x.rar, definida pelo ADM); sem definir, vale Evento */
+const isMyst=x=>nk(eggOf(x.nome)?.base)==='mysteryegg';
+const incInfo=x=>{const[r,b]=EGG_T[isMyst(x)?x.rar:nk(eggOf(x.nome)?.base).replace(/egg$/,'')]||['Evento',60],tot=Math.floor(b*95/100),n=Math.max(0,parseInt(x.turnos)||0);return{r,tot,n,ok:n>=tot,pct:Math.min(100,Math.round(n/tot*100))}};
+function incRar(j,v){const x=f.d.incubadora?.[j];if(!x)return;if(v)x.rar=v;else delete x.rar;x.turnos=Math.min(incInfo(x).tot,parseInt(x.turnos)||0);render()}
+function incTurno(j,v){const x=f.d.incubadora?.[j];if(!x)return;x.turnos=Math.max(0,Math.min(incInfo(x).tot,(parseInt(x.turnos)||0)+v));render()}
 const INCU=()=>{const L=get('d.incubadora')||[];if(!L.length)return'';
- return`<div class="incu">${L.map((x,j)=>`<div class="incu-c"><span class="incu-i"><img data-n="${esc(x.nome)}" alt=""></span><span class="incu-t"><b>${esc(x.nome)}</b><small>Incubadora</small></span><span class="incu-p" title="5% a menos de turnos para eclodir">−5% turnos</span>${ed?`<span class="incu-b"><button type="button" class="btn2" onclick="eclodir(${j})">Eclodiu</button>${tagAdm()?`<button type="button" class="btn2" onclick="incTirar(${j})" title="Somente ADM">Retirar</button>`:''}</span>`:''}</div>`).join('')}</div>`};
+ return`<div class="incu">${L.map((x,j)=>{const t=incInfo(x);return`<div class="incu-c${t.ok?' ok':''}"><span class="incu-i"><img data-n="${esc(x.nome)}" alt=""></span><span class="incu-t"><b>${esc(x.nome)}</b><small>Incubadora · ${ed&&tagAdm()&&isMyst(x)?`<select aria-label="Raridade do Mystery Egg" onchange="incRar(${j},this.value)">${Object.entries(EGG_T).map(([v,[n]])=>`<option value="${v}"${x.rar===v?' selected':''}>${n}</option>`).join('')}<option value=""${EGG_T[x.rar]?'':' selected'}>Evento</option></select>`:t.r} · −5%</small></span><span class="incu-g"><span class="incu-l"><span>${t.ok?'Pronto para eclodir!':'Turnos'}</span><b>${t.n} / ${t.tot}</b></span><span class="incu-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${t.tot}" aria-valuenow="${t.n}"><i style="width:${t.pct}%"></i></span></span>${ed?`<span class="incu-b"><button type="button" class="btn2" aria-label="Tirar um turno" onclick="incTurno(${j},-1)">−1</button><button type="button" class="btn2" aria-label="Somar um turno" onclick="incTurno(${j},1)">+1</button><button type="button" class="btn2" onclick="eclodir(${j})">Eclodiu</button>${tagAdm()?`<button type="button" class="btn2" onclick="incTirar(${j})" title="Somente ADM">Retirar</button>`:''}</span>`:''}</div>`}).join('')}</div>`};
 function invNorm(){const a=f&&f.d&&f.d.inventario;if(!Array.isArray(a))return;
  const eg=eggMove(f.d);if(eg.length)setTimeout(()=>toast(eggMsg(eg),3500),0);
  for(const x of a)if(x&&x.economista&&x.ecQtd==null)x.ecQtd=parseInt(x.qtd)||1;
