@@ -1555,7 +1555,16 @@ window.addEventListener('beforeunload', e => {
 .pres-face{flex:none;width:34px;height:34px;border-radius:50%;overflow:hidden;background:var(--accent-light)}
 .pres-face img{display:block;width:100%;height:100%;object-fit:cover;image-rendering:pixelated}
 .pres-face.sem-retrato img{transform:scale(1.9) translateY(4%)}
-@media(max-width:700px){.pres-nav{position:absolute;left:8px;right:8px;top:calc(100% + 6px);margin:0;pointer-events:none}.pres-pill{pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.25)}}
+.pres-n,.pres-pill.pres-saiu{display:none}
+.nav .adm-player .pres-face{width:30px;height:30px;margin-right:6px}
+@media(max-width:700px){
+  .pres-nav{justify-content:safe flex-end;align-items:center;margin:0;padding:4px 2px;gap:4px}
+  .nav .pres-pill{position:relative;padding:2px;gap:0;background:none;border:none}
+  .nav .pres-pill.pres-saiu{display:inline-flex;opacity:.6}
+  .pres-nome{display:none}
+  .pres-n{display:block;position:absolute;top:-2px;right:-2px;min-width:17px;height:17px;padding:0 4px;border-radius:99px;background:var(--accent);color:#3d2a00;font-size:10px;font-weight:900;line-height:17px;text-align:center}
+  #kp-presenca.show{display:none}
+}
 .pres-hist{display:none;position:fixed;top:74px;left:50%;transform:translateX(-50%);z-index:9600;width:min(420px,94vw);max-height:60vh;overflow-y:auto;background:var(--surface);border:1.5px solid var(--accent);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.25);padding:6px 14px;font-size:12.5px}
 .pres-hist.show{display:block}
 .pres-hist div{padding:8px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
@@ -1596,7 +1605,10 @@ window.addEventListener('beforeunload', e => {
     img.onerror = null; img.parentNode.classList.add('sem-retrato');
     img.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${n}.png`;
   };
-  const rosto = k => { const n = numero(k); return `<span class="pres-face"><img alt="" src="https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/portrait/${String(n).padStart(4, '0')}/Normal.png" onerror="kpPresSemRetrato(this,${n})"></span>`; };
+  // Ícones fixos da equipe: Rayquaza, Zarude e Arceus. Quem não estiver aqui segue com o sorteado.
+  const FIXOS = { lucas: 384, jef: 893, ricky: 493 };
+  const fixo = quem => FIXOS[String(quem || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().split(/\s+/)[0]];
+  const rosto = (k, quem) => { const n = fixo(quem) || numero(k); return `<span class="pres-face"><img alt="" src="https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/portrait/${String(n).padStart(4, '0')}/Normal.png" onerror="kpPresSemRetrato(this,${n})"></span>`; };
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const titulo = s => String(s == null ? '' : s).replace(/-/g, ' ').replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase());
@@ -1612,6 +1624,9 @@ window.addEventListener('beforeunload', e => {
     }
     return n || 'Outro admin';
   };
+  // meu ícone, ao lado do switch
+  const conta = document.querySelector('.nav .adm-player');
+  if (conta && fixo(nome())) conta.insertAdjacentHTML('afterbegin', rosto(eu, nome()));
   const hist = [], commits = [];   // o que eu editei nesta sessão / commits dos outros
   let editando = null, pronto = false, aberto = null, gravando = 0, ultimo = '';
 
@@ -1646,13 +1661,24 @@ window.addEventListener('beforeunload', e => {
   }
 
   const outros = () => Object.entries(canal.presenceState()).filter(([k]) => k !== eu).map(([k, v]) => [k, v[v.length - 1]]);
+  // quem está no ADM + quem commitou e já saiu (no celular a pill é o único lugar que mostra o commit)
+  function grupos() {
+    const on = outros(), nomes = new Set(on.map(([, o]) => o.nome));
+    const fora = [...new Set(commits.map(c => c.nome))].filter(n => !nomes.has(n));
+    return on.concat(fora.map(n => {
+      const dele = commits.filter(c => c.nome === n);
+      return ['saiu:' + n, { nome: n, saiu: true, rosto: dele[0].k || n,
+        historico: dele.flatMap(c => c.nomes.map(x => ({ n: x, r: x, commit: true, hora: c.hora }))) }];
+    }));
+  }
   function pintarHist() {
-    const v = aberto && canal.presenceState()[aberto];
-    painel.classList.toggle('show', !!v);
-    if (!v) return;
-    const o = v[v.length - 1];
+    const g = aberto && grupos().find(([k]) => k === aberto);
+    painel.classList.toggle('show', !!g);
+    if (!g) return;
+    const o = g[1];
     painel.innerHTML = `<div><b>Histórico de ${esc(titulo(o.nome))} nesta sessão</b>${o.editando ? `<small>Editando agora: ${esc(titulo(o.rotulo || o.editando))}</small>` : ''}</div>`
-      + ((o.historico || []).map(i => `<div><small>${esc(i.hora)} · ${i.commit ? svg(OK, 'var(--green-dark)', 'Commitado') : svg(ESPERA, 'var(--accent-dark)', 'Não commitado')}</small>${frase(i)}</div>`).join('') || '<div>Nenhuma edição ainda.</div>');
+      + ((o.historico || []).map(i => `<div><small>${esc(i.hora)} · ${i.commit ? svg(OK, 'var(--green-dark)', 'Commitado') : svg(ESPERA, 'var(--accent-dark)', 'Não commitado')}</small>${i.t ? frase(i) : `commitou <b>${esc(titulo(i.r))}</b>`}</div>`).join('') || '<div>Nenhuma edição ainda.</div>')
+      + (commits.some(c => c.nome === o.nome) ? `<div><small>${CFG.depois}</small></div>` : '');
   }
   // Selos nos cards (e no editor aberto). Só mexe no DOM quando algo muda.
   function marcarCards() {
@@ -1678,9 +1704,13 @@ window.addEventListener('beforeunload', e => {
   }
   function pintar() {
     const os = outros();
-    pilulas.innerHTML = os.map(([k, o]) => `<button type="button" class="pres-pill" data-k="${esc(k)}" title="${o.editando ? 'Editando ' + esc(titulo(o.rotulo || o.editando)) : 'No ADM'}">${rosto(k)}${esc(titulo(o.nome))}</button>`).join('');
+    pilulas.innerHTML = grupos().map(([k, o]) => {
+      const n = new Set((o.historico || []).map(i => i.n)).size;
+      const dica = o.saiu ? 'Já saiu do ADM' : o.editando ? 'Editando ' + esc(titulo(o.rotulo || o.editando)) : 'No ADM';
+      return `<button type="button" class="pres-pill${o.saiu ? ' pres-saiu' : ''}" data-k="${esc(k)}" title="${dica}" aria-label="${esc(titulo(o.nome))}: ${n} atualizações">${rosto(o.rosto || k, o.nome)}<span class="pres-nome">${esc(titulo(o.nome))}</span>${n ? `<b class="pres-n">${n}</b>` : ''}</button>`;
+    }).join('');
     pintarHist();
-    const linhas = commits.concat(os.flatMap(([, o]) => (o.feitas || []).map(i => `${esc(o.nome)} ${frase(i)} — ainda não commitado`)));
+    const linhas = commits.map(c => c.html).concat(os.flatMap(([, o]) => (o.feitas || []).map(i => `${esc(o.nome)} ${frase(i)} — ainda não commitado`)));
     barra.classList.toggle('show', !!linhas.length);
     barra.innerHTML = '<div class="pres-log">' + linhas.map(l => `<div>${l}</div>`).join('') + '</div>';
     marcarCards();
@@ -1715,14 +1745,14 @@ window.addEventListener('beforeunload', e => {
       gravando--;
       const resta = new Set(minhas().map(i => i.n)), foi = antes.filter(i => !resta.has(i.n));
       hist.forEach(h => { if (foi.some(i => i.n === h.n)) h.commit = true; });
-      if (foi.length && pronto) canal.send({ type: 'broadcast', event: 'commit', payload: { nome: nome(), nomes: foi.map(i => i.r) } });
+      if (foi.length && pronto) canal.send({ type: 'broadcast', event: 'commit', payload: { k: eu, nome: nome(), nomes: foi.map(i => i.r) } });
       avisar();
     }
   };
 
   canal.on('presence', { event: 'sync' }, pintar)
     .on('broadcast', { event: 'commit' }, ({ payload }) => {
-      commits.unshift(`${svg(OK, 'var(--green-dark)', 'Commitado')} ${esc(payload.nome)} commitou: <b>${payload.nomes.map(n => esc(titulo(n))).join(', ')}</b>. ${CFG.depois}`);
+      commits.unshift({ nome: payload.nome, nomes: payload.nomes, k: payload.k, hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }), html: `${svg(OK, 'var(--green-dark)', 'Commitado')} ${esc(payload.nome)} commitou: <b>${payload.nomes.map(n => esc(titulo(n))).join(', ')}</b>. ${CFG.depois}` });
       commits.splice(5); pintar();
     })
     .subscribe(st => { pronto = st === 'SUBSCRIBED'; ultimo = ''; avisar(); });
