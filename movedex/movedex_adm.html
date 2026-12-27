@@ -1041,6 +1041,11 @@ html,body{min-height:100%;font-family:var(--font-body);color:var(--text);backgro
         <div class="field-lbl pt" style="margin-bottom:4px">Descrição</div>
         <textarea class="field-pt" id="nmv-desc" rows="5" placeholder="Descrição do efeito…" style="width:100%"></textarea>
       </div>
+      <div style="margin-bottom:12px">
+        <div class="field-lbl pt" style="margin-bottom:4px">Funcionamento do Movimento</div>
+        <textarea class="field-pt" id="nmv-func" rows="5" placeholder="Como o movimento funciona em interpretação…" style="width:100%"></textarea>
+        <div style="font-size:10.5px;color:var(--muted);margin-top:4px">Na Movedex, abre e fecha ao clicar em qualquer parte do retângulo do movimento. Vazio = o movimento não abre.</div>
+      </div>
       <label class="alt-row" style="margin-bottom:8px"><input type="checkbox" id="nmv-adaptada" onchange="if(this.checked)document.getElementById('nmv-original').checked=false"><span>Move adaptado<small>Existe no jogo, mas o RPG mudou o efeito.</small></span></label>
       <label class="alt-row" style="margin-bottom:12px"><input type="checkbox" id="nmv-original" checked onchange="if(this.checked)document.getElementById('nmv-adaptada').checked=false"><span>Move original (exclusivo do RPG)<small>Não existe no jogo, foi criado pelo RPG. Nenhum marcado = igual ao jogo.</small></span></label>
       <div class="modal-foot" style="padding:0;margin-top:8px">
@@ -1573,6 +1578,12 @@ function renderMvList() {
           <textarea class="field-pt${db.descricao?' filled':''}" id="mv-desc-${item.name}" rows="3" placeholder="Descrição do efeito…" style="width:100%" oninput="markFilled(this)">${db.descricao || ''}</textarea>
         </div>
 
+        <div class="mv-section-lbl">🎭 Funcionamento do Movimento</div>
+        <div class="field-row">
+          <textarea class="field-pt${db.funcionamento?' filled':''}" id="mv-func-${item.name}" rows="4" placeholder="Como o movimento funciona em interpretação…" style="width:100%" oninput="markFilled(this)">${kpAttr(db.funcionamento)}</textarea>
+          <div style="font-size:10.5px;color:var(--muted);margin-top:4px">Na Movedex, abre e fecha ao clicar em qualquer parte do retângulo do movimento. Vazio = o movimento não abre.</div>
+        </div>
+
         <div class="entry-foot">
           <span class="save-ind" id="mv-ind-${item.name}">✓ Salvo!</span>
           <button class="btn btn-warning btn-sm" onclick="saveMv('${item.name}',false)">💾 Salvar rascunho</button>
@@ -1595,6 +1606,7 @@ function mvToggleTmNumber(name) {
 async function saveMv(name, approve) {
   const item = S.mv.all.find(m => m.name === name) || {};
   const desc = document.getElementById(`mv-desc-${name}`)?.value.trim() || '';
+  const func = document.getElementById(`mv-func-${name}`)?.value.trim() || '';
   const type = (document.getElementById(`mv-type-${name}`)?.value || item.type || '').toLowerCase();
   const type2 = (document.getElementById(`mv-type2-${name}`)?.value || '').toLowerCase() || null;
   const damage_class = document.getElementById(`mv-cat-${name}`)?.value || item.damage_class || '';
@@ -1628,7 +1640,7 @@ async function saveMv(name, approve) {
       mvDelete(name);
       S.mv.dbMap[newName] = prev;
     }
-    const row = { name: newName, descricao: desc, type, type2, damage_class, power, accuracy, contest_style, is_tm, tm_number, approved: approve, updated_at: new Date().toISOString(), adaptada: adap ? true : undefined, original: orig ? true : undefined };   // só grava a chave do tipo marcado
+    const row = { name: newName, descricao: desc, funcionamento: func || undefined, type, type2, damage_class, power, accuracy, contest_style, is_tm, tm_number, approved: approve, updated_at: new Date().toISOString(), adaptada: adap ? true : undefined, original: orig ? true : undefined };   // só grava a chave do tipo marcado
     await mvUpsert(row);
         item.type = type; item.type2 = type2; item.damage_class = damage_class; item.power = power; item.accuracy = accuracy;
     if (newName !== name) {   // chave nova: redesenha a lista e mantém o card aberto
@@ -2004,6 +2016,7 @@ async function tmCriarItensManual() {
 async function saveNewMove(approve = true) {
   const name = document.getElementById('nmv-name').value.trim().toLowerCase().replace(/\s+/g, '-');
   const desc = document.getElementById('nmv-desc')?.value.trim() || '';
+  const func = document.getElementById('nmv-func')?.value.trim() || '';
   const type = document.getElementById('nmv-type').value.toLowerCase();
   const type2 = document.getElementById('nmv-type2')?.value.toLowerCase() || null;
   const damage_class = document.getElementById('nmv-cat').value;
@@ -2015,6 +2028,7 @@ async function saveNewMove(approve = true) {
   if (!name) { toast('Nome é obrigatório.', 'err'); return; }
   try {
     const row = { name, descricao: desc, type, type2, damage_class, power, accuracy, contest_style: contest_style||null, approved: !!approve, updated_at: new Date().toISOString() };
+    if (func) row.funcionamento = func;   // vazio não apaga o texto de um move que já existia
     if (!S.mv.dbMap[name]) {   // move novo: usa as caixas do formulário (se já existia, mantém o tipo que ele tem)
       const nOrig = !!document.getElementById('nmv-original')?.checked;
       const nAdap = !nOrig && !!document.getElementById('nmv-adaptada')?.checked;
@@ -2028,7 +2042,7 @@ async function saveNewMove(approve = true) {
     }
     applyMvFilter();
     closeModal('new-move-modal');
-    ['nmv-name','nmv-desc','nmv-power','nmv-acc'].forEach(f => { const el = document.getElementById(f); if (el) el.value = ''; });
+    ['nmv-name','nmv-desc','nmv-func','nmv-power','nmv-acc'].forEach(f => { const el = document.getElementById(f); if (el) el.value = ''; });
     document.getElementById('nmv-type').value = '';
     document.getElementById('nmv-type2').value = '';
     document.getElementById('nmv-cat').value = '';
@@ -2193,7 +2207,7 @@ function chgSoon() { clearTimeout(CHG.timer); CHG.timer = setTimeout(chgRefresh,
 
 /* ── Adaptador do MoveDex: compara o estado atual com o moves.json commitado no GitHub ── */
 const MVB = { base: null };
-const MV_FIELDS = [['descricao', 'Descrição'], ['type', 'Tipo'], ['type2', 'Tipo 2'], ['damage_class', 'Categoria'], ['power', 'Poder'], ['accuracy', 'Precisão'], ['contest_style', 'Contest style'], ['approved', 'Aprovado'], ['is_tm', 'É TM'], ['tm_number', 'Número da TM'], ['adaptada', 'Adaptado'], ['original', 'Original (exclusivo do RPG)']];
+const MV_FIELDS = [['descricao', 'Descrição'], ['funcionamento', 'Funcionamento do Movimento'], ['type', 'Tipo'], ['type2', 'Tipo 2'], ['damage_class', 'Categoria'], ['power', 'Poder'], ['accuracy', 'Precisão'], ['contest_style', 'Contest style'], ['approved', 'Aprovado'], ['is_tm', 'É TM'], ['tm_number', 'Número da TM'], ['adaptada', 'Adaptado'], ['original', 'Original (exclusivo do RPG)']];
 function mvPayload() {   // linhas completas (com campos extras), ordenadas por nome
   return Object.values(S.mv.dbMap).map(mvStrip).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }

@@ -405,6 +405,7 @@ html{
 .bio-shiny-lbl{font-size:9px;color:var(--accent);font-family:var(--font-title);letter-spacing:.3px}
 .bio-text{font-size:13px;color:var(--text);line-height:1.7}
 .bio-text strong{color:var(--brand)}
+.sobre-text{padding:16px 20px;font-size:13px;color:var(--text);line-height:1.7;white-space:pre-line;overflow-wrap:anywhere}
 
 /* Evo chain */
 .evo-chain{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;padding:20px}
@@ -1391,9 +1392,31 @@ function buildStatsGridHtml(statFields,TT){
   </div>`;
 }
 
-// Monta o conteúdo (texto + biomas) da seção "Biology" — usado tanto no
+// Monta o conteúdo (texto + biomas) da seção "Pokédex" — usado tanto no
 // primeiro render quanto ao trocar de forma, já que cada forma pode ter
 // sua própria descrição/biomas (ex: cada estilo de Oricorio).
+// ── Biology (campo `sobre` do pokemon.json: na forma base ou dentro de formas_alt[i]) ──
+// Seção própria logo abaixo do texto da Pokédex; sem texto cadastrado, não aparece.
+function sobreTextoHtml(t){
+  return transfEsc(String(t||'').trim());
+}
+function sobreSectionHtml(pfx,texto,TT){
+  const html=sobreTextoHtml(texto);
+  return `<div class="section" style="border-color:${TT.mid}40${html?'':';display:none'}" id="${pfx}-sobre-section">
+    <div class="sec-header" style="background:${TT.dark}" id="${pfx}-sobre-header"><div class="sec-title">Biology</div></div>
+    <div class="sec-body"><div class="sobre-text" id="${pfx}-sobre-body">${html}</div></div>
+  </div>`;
+}
+function sobreAtualizar(pfx,texto,TT){
+  const sec=document.getElementById(`${pfx}-sobre-section`);
+  if(!sec) return;
+  const html=sobreTextoHtml(texto);
+  document.getElementById(`${pfx}-sobre-body`).innerHTML=html;
+  document.getElementById(`${pfx}-sobre-header`).style.background=TT.dark;
+  sec.style.borderColor=TT.mid+'40';
+  sec.style.display=html?'':'none';
+}
+
 function buildBioBodyHtml(bioText,biomas,label,types,genus,TT,sazonal,afinidade){
   let html='';
   if(bioText){
@@ -3011,7 +3034,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
   const temSazonal=sazonalTemComportamentoNaoNormal(p.sazonal);
   const bioBodyInner=buildBioBodyHtml(bioText,p.biomas,label,tipos,genus,TT,p.sazonal,p.afinidade_biomas);
   const bioHtml=`<div class="section" style="border-color:${TT.mid}40${(bioText||temBiomas||temSazonal)?'':';display:none'}" id="rpg-bio-section">
-    <div class="sec-header" style="background:${TT.dark}" id="rpg-bio-header"><div class="sec-title">Biology</div></div>
+    <div class="sec-header" style="background:${TT.dark}" id="rpg-bio-header"><div class="sec-title">Pokédex</div></div>
     <div class="sec-body" id="rpg-bio-body">${bioBodyInner}</div>
   </div>`;
 
@@ -3198,7 +3221,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
     hp:statFields.hp, attack:statFields.attack, defense:statFields.defense,
     'special-attack':statFields['special-attack'], 'special-defense':statFields['special-defense'], speed:statFields.speed,
     moves:{level:levelMoves, tm:tmMoves, egg:eggMoves},
-    bio:bioText, biomas:p.biomas||null, sazonal:p.sazonal||null, evolucoes:p.evolucoes||null,
+    bio:bioText, sobre:p.sobre||'', biomas:p.biomas||null, sazonal:p.sazonal||null, evolucoes:p.evolucoes||null,
     locomocao:p.locomocao||null, transformacoes:p.transformacoes||null
   }];
   if(p.formas_alt&&p.formas_alt.length){
@@ -3227,7 +3250,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
         sprite:f.sprite, sprite_shiny:f.sprite_shiny,
         hp:f.hp, attack:f.atk, defense:f.def,
         'special-attack':f.spa, 'special-defense':f.spd, speed:f.spe,
-        moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
+        moves:fMoves, bio:f.bio||'', sobre:f.sobre||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
         height:f.height||null, weight:f.weight||null,
         genero:f.genero||null, classification:f.classification||null, egg_group:f.egg_group||null,
         evolucoes:f.evolucoes||null, locomocao:f.locomocao||null, transformacoes:f.transformacoes||null
@@ -3306,6 +3329,8 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
   </div>
 
   ${bioHtml}
+
+  ${sobreSectionHtml('rpg',p.sobre,TT)}
 
   <div class="section" style="border-color:${TT.mid}40;${evoChainHtml?'':'display:none'}" id="rpg-evo-section">
     <div class="sec-header" style="background:${TT.dark}" id="rpg-evo-header"><div class="sec-title">Evolutionary Chain</div></div>
@@ -3448,6 +3473,7 @@ async function renderRpgDetail(p, container, navToken, initialFormIdx){
     if(bioSectionEl){ bioSectionEl.style.display=hasBio?'':'none'; bioSectionEl.style.borderColor=fTT.mid+'40'; }
     if(bioBodyEl) bioBodyEl.innerHTML=hasBio?buildBioBodyHtml(f.bio,f.biomas,formDisplayName(f.nome),fTypes,genus,fTT,f.sazonal,p.afinidade_biomas):'';
     if(bioHeaderEl) bioHeaderEl.style.background=fTT.dark;
+    sobreAtualizar('rpg',f.sobre,fTT);
 
     ['rpg-mv-level','rpg-mv-tm','rpg-mv-egg'].forEach(elId=>{
       const el=document.getElementById(elId);
@@ -3848,7 +3874,7 @@ async function renderDetail(p,s,container,navToken){
     'special-defense':p.stats.find(st=>st.stat.name==='special-defense')?.base_stat,
     speed:p.stats.find(st=>st.stat.name==='speed')?.base_stat,
     moves:{level:levelMoves, tm:tmMoves, egg:eggMoves},
-    bio:flavorText, biomas:dbBiomasOfficial||null, sazonal:dbSazonalOfficial||null, evolucoes:dbRec?.evolucoes||null,
+    bio:flavorText, sobre:dbRec?.sobre||'', biomas:dbBiomasOfficial||null, sazonal:dbSazonalOfficial||null, evolucoes:dbRec?.evolucoes||null,
     classification:dbRec?.classification||null, transformacoes:dbRec?.transformacoes||null
   }];
   if(dbRec?.formas_alt&&dbRec.formas_alt.length){
@@ -3866,7 +3892,7 @@ async function renderDetail(p,s,container,navToken){
         sprite:f.sprite, sprite_shiny:f.sprite_shiny,
         hp:f.hp, attack:f.atk, defense:f.def,
         'special-attack':f.spa, 'special-defense':f.spd, speed:f.spe,
-        moves:fMoves, bio:f.bio||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
+        moves:fMoves, bio:f.bio||'', sobre:f.sobre||'', biomas:f.biomas||null, sazonal:f.sazonal||null,
         evolucoes:f.evolucoes||null, classification:f.classification||null, transformacoes:f.transformacoes||null
       });
     }
@@ -3964,12 +3990,14 @@ async function renderDetail(p,s,container,navToken){
   </div>
 
   ${(flavorText||(dbBiomasOfficial&&dbBiomasOfficial.length)||sazonalTemComportamentoNaoNormal(dbSazonalOfficial))?`<div class="section" style="border-color:${TT.mid}40" id="official-bio-section">
-    <div class="sec-header" style="background:${TT.dark}" id="official-bio-header"><div class="sec-title">Biology</div></div>
+    <div class="sec-header" style="background:${TT.dark}" id="official-bio-header"><div class="sec-title">Pokédex</div></div>
     <div class="sec-body" id="official-bio-body">${buildBioBodyHtml(flavorText,dbBiomasOfficial,cap(_nm),types,genus,TT,dbSazonalOfficial,dbAfinidadeOfficial)}</div>
   </div>`:`<div class="section" style="border-color:${TT.mid}40;display:none" id="official-bio-section">
-    <div class="sec-header" style="background:${TT.dark}" id="official-bio-header"><div class="sec-title">Biology</div></div>
+    <div class="sec-header" style="background:${TT.dark}" id="official-bio-header"><div class="sec-title">Pokédex</div></div>
     <div class="sec-body" id="official-bio-body"></div>
   </div>`}
+
+  ${sobreSectionHtml('official',dbRec?.sobre,TT)}
 
   <div class="section" style="border-color:${TT.mid}40;${initialEvoHtml?'':'display:none'}" id="official-evo-section">
     <div class="sec-header" style="background:${TT.dark}" id="official-evo-header"><div class="sec-title">Evolutionary Chain</div></div>
@@ -4106,6 +4134,7 @@ async function renderDetail(p,s,container,navToken){
     if(bioSectionEl){ bioSectionEl.style.display=hasBio?'':'none'; bioSectionEl.style.borderColor=fTT.mid+'40'; }
     if(bioBodyEl) bioBodyEl.innerHTML=hasBio?buildBioBodyHtml(f.bio,f.biomas,formDisplayName(f.nome),fTypes,fGenus,fTT,f.sazonal,dbAfinidadeOfficial):'';
     if(bioHeaderEl) bioHeaderEl.style.background=fTT.dark;
+    sobreAtualizar('official',f.sobre,fTT);
 
     ['mv-level','mv-tm','mv-egg'].forEach(elId=>{
       const el=document.getElementById(elId);
