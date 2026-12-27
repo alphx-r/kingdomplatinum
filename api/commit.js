@@ -113,7 +113,7 @@ async function adminOk(email) {
 }
 
 // Cria/atualiza UM arquivo via Contents API. conteudo: { texto } (utf8) ou { base64 }.
-async function putArquivo(token, path, conteudo, mensagem, { pularSeIgual = false, api = API, branch = BRANCH } = {}) {
+async function putArquivo(token, path, conteudo, mensagem, { pularSeIgual = false, api = API, branch = BRANCH, baseSha = null } = {}) {
   const url = `${api}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
   const H = ghHeaders(token);
   let sha, antigo = null;
@@ -126,6 +126,9 @@ async function putArquivo(token, path, conteudo, mensagem, { pularSeIgual = fals
     throw new HttpErr(502, `GitHub respondeu HTTP ${cur.status} ao ler ${path}`);
   }
   if (pularSeIgual && conteudo.texto != null && antigo === conteudo.texto) return { unchanged: true };
+  // baseSha = versão que o ADM leu e mesclou. Se alguém commitou depois disso, NÃO grava: o ADM mescla de novo.
+  // (o PUT abaixo leva o mesmo sha, então o GitHub também recusa se mudar entre esta conferência e a gravação)
+  if (baseSha && sha && sha !== baseSha) throw new HttpErr(412, 'remoto_mudou: outro admin gravou agora, nada foi sobrescrito.');
   const b64 = conteudo.base64 != null ? conteudo.base64 : Buffer.from(conteudo.texto, 'utf8').toString('base64');
   const put = await fetch(url, {
     method: 'PUT',
@@ -143,7 +146,7 @@ async function hAbilities(token, body) {
   if (!Array.isArray(abilities)) throw new HttpErr(400, 'Payload inválido: esperado { abilities: [...] }.');
   const T = alvoJson('abilities', token);
   const r = await putArquivo(T.token, 'abilitydex/abilities.json', { texto: JSON.stringify(abilities, null, 2) },
-    `chore: atualiza abilities.json (${abilities.length} habilidades) via abilitydex_adm`, { api: T.api, branch: T.branch });
+    `chore: atualiza abilities.json (${abilities.length} habilidades) via abilitydex_adm`, { api: T.api, branch: T.branch, baseSha: body.baseSha });
   return { ok: true, commitSha: r.commitSha, htmlUrl: r.htmlUrl };
 }
 
@@ -153,7 +156,7 @@ async function hMoves(token, body) {
   if (!Array.isArray(moves)) throw new HttpErr(400, 'Payload inválido: esperado { moves: [...] }.');
   const T = alvoJson('moves', token);
   const r = await putArquivo(T.token, 'movedex/moves.json', { texto: JSON.stringify(moves, null, 2) },
-    `chore: atualiza moves.json (${moves.length} moves) via movedex_adm`, { api: T.api, branch: T.branch });
+    `chore: atualiza moves.json (${moves.length} moves) via movedex_adm`, { api: T.api, branch: T.branch, baseSha: body.baseSha });
   return { ok: true, commitSha: r.commitSha, htmlUrl: r.htmlUrl };
 }
 
@@ -224,7 +227,7 @@ async function hItems(token, body) {
   // 2) items.json no repo de dados
   const T = alvoJson('items', token);
   const r = await putArquivo(T.token, FILE, { texto: JSON.stringify(items, null, 2) },
-    `chore: atualiza ${FILE} (${items.length} itens, ${images.length} imagens) via itemdex_adm`, { pularSeIgual: true, api: T.api, branch: T.branch });
+    `chore: atualiza ${FILE} (${items.length} itens, ${images.length} imagens) via itemdex_adm`, { pularSeIgual: true, api: T.api, branch: T.branch, baseSha: body.baseSha });
   if (r.unchanged && !commitImg) return { ok: true, unchanged: true };
   return { ok: true, commitSha: r.commitSha || commitImg, imagensCommit: commitImg };
 }
