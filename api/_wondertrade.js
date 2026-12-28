@@ -151,6 +151,12 @@ async function copiaFoto(url) {
   return { path, content: buf, url: `${base}/${path}` };
 }
 
+// como o Pokémon aparece no histórico da ficha
+const rot = x => {
+  const extra = [x.level && `Lv ${x.level}`, x.item && `item: ${x.item}`, x.ot && `OT ${x.ot}`].filter(Boolean).join(', ');
+  return (x.apelido ? `${x.apelido} (${x.nome})` : x.nome) + (extra ? ` [${extra}]` : '');
+};
+
 // ctx = { donoOk, sbRpc, indexEntry, parseIdx, sortIdx }
 exports.acao = async (action, b, res, ctx) => {
   const { token, slug } = b;
@@ -170,7 +176,7 @@ exports.acao = async (action, b, res, ctx) => {
     const [tf, te, ti] = await Promise.all([readFile(caminho, parent), readFile(ARQ, parent), readFile('data/index.json', parent)]);
     if (tf == null) throw erro('Ficha não encontrada.', 404);
     const f = JSON.parse(tf), d = f.d = f.d || {}, E = ler(te), idx = ctx.parseIdx(ti);
-    let mudouE = false, hist = null, extra = {};
+    let mudouE = false, hist = null, aviso = null, extra = {};
     const ch = [];
 
     if (action === 'wt_depositar') {
@@ -182,7 +188,11 @@ exports.acao = async (action, b, res, ctx) => {
       const dono = String(f.player_id ?? slug);
       const { pk, de, origem } = sortearPara(x, dex, teste ? [] : E.pool.filter(p => p.dono !== dono));
       const onde = (K === 'time' ? 'Time ' : 'Box ') + (i + 1);
-      if (origem) { E.pool.splice(E.pool.indexOf(origem), 1); mudouE = true; }
+      if (origem) {
+        E.pool.splice(E.pool.indexOf(origem), 1); mudouE = true;
+        const to = await readFile(`data/fichas/${origem.slug}.json`, parent);   // avisa também quem tinha enviado
+        if (to) aviso = { f: JSON.parse(to), txt: `Wonder Trade: ${rot(origem.pk)} foi recebido por ${f.nome}` };
+      }
       if (!teste) {
         const env = { ...x, ot: x.ot || f.nome };   // vai com item, nível e apelido
         if (foto) { env.foto = foto.url; ch.push({ path: foto.path, content: foto.content }); }
@@ -192,7 +202,7 @@ exports.acao = async (action, b, res, ctx) => {
         mudouE = true;
       }
       d[K][i] = pk;   // o novo entra no lugar do que saiu
-      hist = `Wonder Trade: enviou ${x.apelido ? x.apelido + ' (' + x.nome + ')' : x.nome} e recebeu ${pk.nome} (${onde})`;
+      hist = [`Wonder Trade: enviou ${rot(x)}, que estava em ${onde}`, `Wonder Trade: recebeu ${rot(pk)} de ${de}, em ${onde}`];
       extra = { recebido: { pk, de, onde } };
     }
     if (action === 'wt_cancelar') {
@@ -201,7 +211,7 @@ exports.acao = async (action, b, res, ctx) => {
       const onde = guardar(d, p.pk);
       if (!onde) throw erro('Time e Box cheios. Libere um espaço primeiro.');
       E.fila.splice(E.fila.indexOf(t), 1); E.pool.splice(E.pool.indexOf(p), 1);
-      mudouE = true; hist = `Cancelou o Wonder Trade de ${p.pk.nome} (${onde})`;
+      mudouE = true; hist = [`Wonder Trade: cancelou o envio de ${rot(p.pk)}, devolvido em ${onde}`];
     }
     if (action === 'wt_receber') {
       const t = E.fila.find(y => y.id === b.id && y.slug === slug);
@@ -209,7 +219,7 @@ exports.acao = async (action, b, res, ctx) => {
       const onde = guardar(d, t.veio.pk);
       if (!onde) throw erro('Time e Box cheios. Libere um espaço primeiro.');
       E.fila.splice(E.fila.indexOf(t), 1);
-      mudouE = true; hist = `Recebeu ${t.veio.pk.nome} de ${t.veio.de} pelo Wonder Trade (${onde})`;
+      mudouE = true; hist = [`Wonder Trade: recebeu ${rot(t.veio.pk)} de ${t.veio.de}, em ${onde}`];
       extra = { recebido: { pk: t.veio.pk, de: t.veio.de, onde } };
     }
     if (casar(E)) mudouE = true;
@@ -218,7 +228,9 @@ exports.acao = async (action, b, res, ctx) => {
       f.atualizado_em = new Date().toISOString();
       ch.push({ path: caminho, content: JSON.stringify(f) });
       try {
-        const h = await mudancaHist(readFile, parent, entradas(f, b.por, [{ cat: 'pokemon', txt: hist }]).map(e => ({ ...e, auto: true })));
+        const linhas = (ficha, por, txts) => entradas(ficha, por, txts.map(txt => ({ cat: 'pokemon', txt })));
+        const todas = [...linhas(f, b.por, hist), ...(aviso ? linhas(aviso.f, 'Wonder Trade', [aviso.txt]) : [])];
+        const h = await mudancaHist(readFile, parent, todas.map(e => ({ ...e, auto: true })));
         if (h) ch.push(h);
       } catch (e) { console.warn('wondertrade: histórico falhou:', e.message); }
       const novo = idx.filter(x => x.slug !== slug); novo.push(ctx.indexEntry(f));
