@@ -8,7 +8,7 @@ const { carregaEvo, entradas, mudancaHist } = require('./_historico');
 
 // ---- REGRAS (ajuste aqui) ----
 // chance (%) de cada raridade voltar; o que sobra é comum ou incomum (meio a meio)
-const CHANCES = { 3: { 3: 50 }, 4: { 4: 20, 3: 15 } };   // 3 = raro, 4 = raríssimo
+const CHANCES = { 3: { 3: 50 }, 4: { 4: 30, 3: 40 } };   // 3 = raro, 4 = raríssimo
 const SEM_RARIDADE = 3;     // Pokémon sem encontro cadastrado conta como raro
 const EXTRA_LENDARIOS = []; // lendários de Nendo (nomes)
 const EXTRA_STARTERS = [];  // iniciais de Nendo (nomes, linha inteira)
