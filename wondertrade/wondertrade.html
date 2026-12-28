@@ -118,6 +118,9 @@ h1{letter-spacing:2px;background:linear-gradient(90deg,#fff,var(--ciano),#fff) 0
   100%{transform:translateX(22px);z-index:1}
 }
 @media (prefers-reduced-motion:reduce){.orbita i{transform:translateX(-16px)}.orbita i+i{transform:translateX(16px)}}
+.rotulos{display:grid;grid-template-columns:1fr 40px 1fr;text-align:center;font-size:12px;color:var(--mudo);margin-top:6px}.rotulos span:last-child{grid-column:3}
+#corpo{grid-template-columns:minmax(0,1fr)}
+[data-f=achou] .cena{display:none}[data-f=achou] .fim{display:flex;flex-direction:column;align-items:center;gap:20px}
 </style>
 </head>
 <body>
@@ -263,8 +266,16 @@ function voo(volta) {
     if (!calmo) requestAnimationFrame(passo);
   })();
 })();
+// aviso de troca encontrada: a chegada só começa quando o player toca em Verificar
+function encontrada() {
+  fx.dataset.f = 'achou';
+  fx.querySelector('.legenda').textContent = 'Troca encontrada!';
+  const f = fx.querySelector('.fim');
+  f.innerHTML = '<div class="orbita"><i></i><i></i></div><button class="go" data-v>Verificar</button>';
+  return new Promise(r => { f.querySelector('[data-v]').onclick = () => { f.innerHTML = ''; r(); }; });
+}
 function final(html) { fx.dataset.f = 'fim'; fx.querySelector('.legenda').textContent = ''; fx.querySelector('.fim').innerHTML = html + '<button class="go">Continuar</button>'; }
-fx.onclick = e => { if (e.target.closest('button')) fx.close(); };
+fx.onclick = e => { if (e.target.closest('button:not([data-v])')) fx.close(); };
 async function partida(p) {
   fx.querySelector('.fim').innerHTML = '';
   await fase('scan', 'Escaneando ' + (p.apelido || p.nome), 1600, p);
@@ -287,6 +298,7 @@ async function fazer(action, extra, envio) {
     const j = await p;
     if (envio) await voo(false);
     desenha();
+    if (envio && j.recebido) await encontrada();
     if (j.recebido) await chegada(j.recebido);
     else if (envio) final('<h3>Transferência concluída</h3><p>Aguardando outro treinador.</p>');
   }
@@ -304,11 +316,9 @@ function desenha() {
   $('corpo').innerHTML = !temPoketch ? '<p class="painel">Este personagem não tem o <b>Pokétch</b>. Adicione o item na Bag da ficha para usar o Wonder Trade.</p>' : `
   <section class="painel"><div class="topo"><h2>Escolha quem vai partir</h2><div class="abas">${['time', 'box'].map(k => `<button data-a="aba" data-k="${k}" class="${k === aba ? 'on' : ''}">${k === 'time' ? 'Time' : 'Box'} ${lista(k).length}</button>`).join('')}</div></div>
     <div class="caixa">${l.map(o => `<button class="slot${sel && sel.k === o.k && sel.i === o.i ? ' on' : ''}" data-a="sel" data-k="${o.k}" data-i="${o.i}" title="${nome(o.x)}">${img(o.x)}<span>${esc(o.x.apelido || o.x.nome)}</span></button>`).join('') || '<small>Nenhum Pokémon aqui.</small>'}</div></section>
-  <div class="lado">
-    <section class="painel"><div class="palco"><div class="pedestal">${x ? img(x) : ''}</div><div class="seta">⇄</div><div class="pedestal"><span class="misterio">?</span></div></div>
-      <div class="ficha-pk">${x ? `<b>${nome(x)}</b><small>${info(x) || '&nbsp;'}</small>` : '<b>Ninguém escolhido</b><small>Toque em um Pokémon</small>'}</div>
-      <button class="go enviar" data-a="enviar"${x ? '' : ' disabled'}>Enviar para a troca</button></section>
-    <section class="painel"><div class="topo"><h2>Minhas trocas</h2><small>${estado.noDeposito} no depósito</small></div>${estado.minhas.map(t => `<div class="linha">${img(t.enviado)}<div>${nome(t.enviado)}<small>${t.pronto ? 'Alguém chegou para você!' : t.aindaNoDeposito ? 'Esperando outro treinador' : 'Já partiu. O seu vem logo'}</small></div>${t.pronto ? `<button class="go" data-a="receber" data-id="${esc(t.id)}">Abrir</button>` : t.aindaNoDeposito ? `<button data-a="cancelar" data-id="${esc(t.id)}">Cancelar</button>` : ''}</div>`).join('') || '<small>Nenhuma troca em andamento.</small>'}</section>
+  <div class="lado"${estado.minhas.length ? '' : ' hidden'}>
+    
+    ${estado.minhas.length ? `<section class="painel"><div class="topo"><h2>Trocas antigas</h2></div>${estado.minhas.map(t => `<div class="linha">${img(t.enviado)}<div>${nome(t.enviado)}<small>${t.pronto ? 'Alguém chegou para você!' : t.aindaNoDeposito ? 'Esperando outro treinador' : 'Já partiu. O seu vem logo'}</small></div>${t.pronto ? `<button class="go" data-a="receber" data-id="${esc(t.id)}">Abrir</button>` : t.aindaNoDeposito ? `<button data-a="cancelar" data-id="${esc(t.id)}">Cancelar</button>` : ''}</div>`).join('') || '<small>Nenhuma troca em andamento.</small>'}</section>` : ''}
   </div>`;
   pinta($('corpo'));
 }
@@ -318,11 +328,11 @@ $('corpo').onclick = e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
   const a = b.dataset.a;
   if (a === 'aba') { aba = b.dataset.k; return desenha(); }
-  if (a === 'sel') { sel = { k: b.dataset.k, i: +b.dataset.i }; desenha(); if (innerWidth <= 860) document.querySelector('.enviar').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
   if (a === 'receber') return fazer('wt_receber', { id: b.dataset.id });
   if (a === 'cancelar') return fazer('wt_cancelar', { id: b.dataset.id });
+  sel = { k: b.dataset.k, i: +b.dataset.i };
   const x = ficha.d[sel.k][sel.i];
-  abre(`${img(x)}<h3>Enviar ${nome(x)}?</h3><p>${x.item ? `O item <b>${esc(x.item)}</b> vai junto. ` : ''}Se outro treinador já tiver recebido, não dá para desfazer.</p><div class="acoes"><button data-a="fechar">Voltar</button><button class="go" data-a="confirmar">Enviar</button></div>`);
+  abre(`${img(x)}<h3>Enviar ${nome(x)}?</h3><p>Você recebe outro Pokémon na hora. A troca não pode ser desfeita.${x.item ? ` O item <b>${esc(x.item)}</b> vai junto.` : ''}</p><div class="acoes"><button data-a="fechar">Voltar</button><button class="go" data-a="confirmar">Enviar</button></div>`);
   $('dlg').dataset.envio = JSON.stringify({ k: sel.k, i: sel.i, nome: x.nome });
 };
 $('dlg').onclick = e => {

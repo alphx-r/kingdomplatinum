@@ -1,19 +1,20 @@
 // Wonder Trade do Pokétch (arquivo com "_" não conta como função na Vercel)
-// data/wondertrade.json -> { pool:[{id,dono,slug,de,pk,em}], fila:[{id,dono,slug,ovo,em,veio?}] }
-//   pool = Pokémon depositados esperando um novo treinador; fila = quem tem um Pokémon a receber.
-// Cada depósito cria 1 item na pool e 1 lugar na fila. Cada ação só altera a ficha de quem pediu,
-// e a ficha + o depósito entram no MESMO commit (não duplica nem some Pokémon).
+// O envio devolve na hora um Pokémon sorteado pela raridade do enviado. O enviado vai, com o item, para o depósito
+// e outro player pode recebê-lo; sem um compatível no depósito, o sistema gera um novo.
+// data/wondertrade.json -> { pool, fila } (fila = só trocas antigas)
 const crypto = require('crypto');
 const { REPO, BRANCH, readFile, commit } = require('./_gh');
 const { carregaEvo, entradas, mudancaHist } = require('./_historico');
 
 // ---- REGRAS (ajuste aqui) ----
-const CHANCE_OVO = 0.03;   // chance de um depósito poder voltar como Egg
-const MAX_ESPERA = 3;      // trocas pendentes por ficha
+// chance (%) de cada raridade voltar; o que sobra é comum ou incomum (meio a meio)
+const CHANCES = { 3: { 3: 50 }, 4: { 4: 20, 3: 15 } };   // 3 = raro, 4 = raríssimo
+const SEM_RARIDADE = 3;     // Pokémon sem encontro cadastrado conta como raro
 const EXTRA_LENDARIOS = []; // lendários de Nendo (nomes)
 const EXTRA_STARTERS = [];  // iniciais de Nendo (nomes, linha inteira)
 
 const ARQ = 'data/wondertrade.json';
+const POKEDEX = 'https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/pokemon.json';
 const nk = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const LENDARIOS = new Set(`articuno zapdos moltres mewtwo mew raikou entei suicune lugia hooh celebi regirock regice registeel latias latios
 kyogre groudon rayquaza jirachi deoxys uxie mesprit azelf dialga palkia heatran regigigas giratina cresselia phione manaphy darkrai shaymin arceus
@@ -51,9 +52,60 @@ function bloqueio(x) {
   return null;
 }
 
-const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [] }; } catch { return { pool: [], fila: [] }; } };
+// ---- raridade e sorteio ----
+const NIVEL = { comum: 1, incomum: 2, raro: 3, rarissimo: 4 };
+const RAR_EGG = ['common', 'uncommon', 'rare', 'ultrarare'];
+const REG = { alola: 'a', galar: 'g', hisui: 'h', paldea: 'p', nendo: 'n' };
+const chaves = n => {   // "(A) Raichu" = "Raichu Alola"
+  const m = String(n || '').match(/^(.*?)[\s(-]+(alola|galar|hisui|paldea|nendo)\b/i);
+  return m ? [nk(n), REG[m[2].toLowerCase()] + nk(m[1])] : [nk(n)];
+};
+// média das raridades de todos os encontros ("ausente" não conta); 0 = sem dado
+const media = p => {
+  const v = (p.encontros_local || []).flatMap(l => (l.regras || []).map(r => NIVEL[nk(r.raridade)])).filter(Boolean);
+  return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : 0;
+};
+let cache = null;
+async function pokedex() {
+  if (cache && Date.now() - cache.t < 600000) return cache;
+  const r = await fetch(POKEDEX);
+  if (!r.ok) throw erro('Não consegui consultar a Pokédex. Tente de novo.', 502);
+  const j = await r.json(), l = Array.isArray(j) ? j : j.pokemons || j.results || [];
+  const nivel = new Map(), lista = [];
+  for (const p of l) {
+    const nome = p.name || p.nome, n = media(p);
+    if (!nome || !n) continue;
+    chaves(nome).forEach(k => nivel.set(k, n));
+    if (p.approved !== false && !temEspecie(nome, LENDARIOS) && !temEspecie(nome, STARTERS)) lista.push({ nome, n });
+  }
+  return cache = { t: Date.now(), nivel, lista };
+}
 const sorteia = a => a[crypto.randomInt(a.length)];
-// entrega, em ordem de chegada, um Pokémon de OUTRO player para cada lugar da fila que ainda espera
+function raridadeDe(x, dex) {
+  const ovo = eggOf(x.nome);
+  return chaves(ovo ? ovo.esp : x.nome).map(k => dex.nivel.get(k)).find(Boolean)
+    || (ovo && RAR_EGG.indexOf(x.rar || nk(ovo.base).replace(/egg$/, '')) + 1) || SEM_RARIDADE;
+}
+// devolve { pk, de, origem }: origem = item do depósito usado, ou undefined se o Pokémon foi gerado
+function sortearPara(x, dex, pool) {
+  const ovo = eggOf(x.nome), n = raridadeDe(x, dex);
+  let r = crypto.randomInt(100), alvo = 0;
+  for (const [tier, pct] of Object.entries(CHANCES[n] || {})) { if (r < pct) { alvo = +tier; break; } r -= pct; }
+  alvo = alvo || 1 + crypto.randomInt(2);
+  // primeiro, um Pokémon de outro player: mesma raridade e nível entre o enviado e +10
+  const nv = y => parseInt(y.level) || 1;
+  const reais = pool.filter(p => !!eggOf(p.pk.nome) === !!ovo && raridadeDe(p.pk, dex) === alvo && (ovo || (nv(p.pk) >= nv(x) && nv(p.pk) <= nv(x) + 10)));
+  if (reais.length) { const p = sorteia(reais); return { pk: p.pk, de: p.de, origem: p }; }
+  const cand = dex.lista.filter(p => p.n === alvo);
+  if (!cand.length) throw erro('Nenhum Pokémon disponível para o sorteio.', 500);
+  const nome = sorteia(cand).nome;
+  const pk = ovo ? { nome: `Mystery Egg (${nome})`, rar: RAR_EGG[alvo - 1], turnos: 0 } : { nome };
+  if (!ovo && x.level) pk.level = String(Math.min(100, (parseInt(x.level) || 1) + crypto.randomInt(11)));   // até +10 níveis
+  return { pk: { ...pk, ot: 'Wonder Trade' }, de: 'Wonder Trade' };
+}
+
+const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [] }; } catch { return { pool: [], fila: [] }; } };
+// trocas antigas: entrega um Pokémon de OUTRO player para cada lugar da fila que ainda espera
 function casar(E) {
   let mudou = false;
   for (const t of E.fila) {
@@ -69,13 +121,9 @@ function casar(E) {
   }
   return mudou;
 }
-// o que o navegador pode ver (o Pokémon que vem fica em segredo até abrir)
 const resumo = (E, slug) => ({
   noDeposito: E.pool.length,
-  minhas: E.fila.filter(t => t.slug === slug).map(t => {
-    const meu = E.pool.find(p => p.id === t.id);
-    return { id: t.id, pronto: !!t.veio, enviado: t.pk, aindaNoDeposito: !!meu, em: t.em };
-  }),
+  minhas: E.fila.filter(t => t.slug === slug).map(t => ({ id: t.id, pronto: !!t.veio, enviado: t.pk, aindaNoDeposito: E.pool.some(p => p.id === t.id), em: t.em })),
 });
 
 // 1º slot vazio do time; senão da box (mesma conta de capacidade da ficha)
@@ -112,8 +160,8 @@ exports.acao = async (action, b, res, ctx) => {
   if (!(f0.d.inventario || []).some(x => x && /^poke?tch/.test(nk(x.nome)))) throw erro('Esta ficha não tem Pokétch.');
 
   const K = b.k === 'box' ? 'box' : 'time', i = Number(b.i);
-  let foto = null;
-  if (action === 'wt_depositar') foto = await copiaFoto(f0.d[K]?.[i]?.foto);
+  const dex = action === 'wt_depositar' ? await pokedex() : null;
+  const foto = dex ? await copiaFoto(f0.d[K]?.[i]?.foto) : null;
   if (action !== 'wt_estado') await carregaEvo().catch(() => {});
 
   const caminho = `data/fichas/${slug}.json`;
@@ -122,11 +170,7 @@ exports.acao = async (action, b, res, ctx) => {
     const [tf, te, ti] = await Promise.all([readFile(caminho, parent), readFile(ARQ, parent), readFile('data/index.json', parent)]);
     if (tf == null) throw erro('Ficha não encontrada.', 404);
     const f = JSON.parse(tf), d = f.d = f.d || {}, E = ler(te), idx = ctx.parseIdx(ti);
-    // fichas excluídas ou desativadas saem da fila (o que ela depositou continua no depósito)
-    const ativas = new Set(idx.filter(e => e.desativada !== 'true').map(e => e.slug));
-    const antes = E.fila.length;
-    E.fila = E.fila.filter(t => t.veio || ativas.has(t.slug));
-    let mudouE = E.fila.length !== antes, hist = null, extra = {};
+    let mudouE = false, hist = null, extra = {};
     const ch = [];
 
     if (action === 'wt_depositar') {
@@ -134,17 +178,22 @@ exports.acao = async (action, b, res, ctx) => {
       if (!x || x.nome !== b.nome) throw erro('Esse slot mudou. Recarregue a ficha.');
       const motivo = bloqueio(x);
       if (motivo) throw erro(motivo);
-      if (E.fila.filter(t => t.slug === slug).length >= MAX_ESPERA) throw erro(`Você já tem ${MAX_ESPERA} trocas em andamento.`);
-      if (K === 'time' && !eggOf(x.nome) && !(d.time || []).some((y, j) => j !== i && y && y.nome && !eggOf(y.nome))) throw erro('O time não pode ficar sem nenhum Pokémon.');
-      const pk = { ...x, ot: x.ot || f.nome };
-      if (foto) { pk.foto = foto.url; ch.push({ path: foto.path, content: foto.content }); }
-      delete pk.origem;
-      if (eggOf(pk.nome)) pk.turnos = 0;
-      d[K][i] = {};
-      const id = crypto.randomUUID(), em = new Date().toISOString(), dono = String(f.player_id ?? slug);
-      E.pool.push({ id, dono, slug, de: f.nome, pk, em });
-      E.fila.push({ id, dono, slug, ovo: crypto.randomInt(10000) < CHANCE_OVO * 10000, em, pk: { nome: pk.nome, apelido: pk.apelido || '', foto: pk.foto || '', feature: pk.feature || '', item: pk.item || '' } });
-      mudouE = true; hist = `Enviou ${pk.apelido ? pk.apelido + ' (' + pk.nome + ')' : pk.nome} ao Wonder Trade`;
+      const teste = slug === 'playerzero';   // ficha de teste não mexe no depósito dos players
+      const dono = String(f.player_id ?? slug);
+      const { pk, de, origem } = sortearPara(x, dex, teste ? [] : E.pool.filter(p => p.dono !== dono));
+      const onde = (K === 'time' ? 'Time ' : 'Box ') + (i + 1);
+      if (origem) { E.pool.splice(E.pool.indexOf(origem), 1); mudouE = true; }
+      if (!teste) {
+        const env = { ...x, ot: x.ot || f.nome };   // vai com item, nível e apelido
+        if (foto) { env.foto = foto.url; ch.push({ path: foto.path, content: foto.content }); }
+        delete env.origem;
+        if (eggOf(env.nome)) env.turnos = 0;
+        E.pool.push({ id: crypto.randomUUID(), dono, slug, de: f.nome, pk: env, em: new Date().toISOString() });
+        mudouE = true;
+      }
+      d[K][i] = pk;   // o novo entra no lugar do que saiu
+      hist = `Wonder Trade: enviou ${x.apelido ? x.apelido + ' (' + x.nome + ')' : x.nome} e recebeu ${pk.nome} (${onde})`;
+      extra = { recebido: { pk, de, onde } };
     }
     if (action === 'wt_cancelar') {
       const t = E.fila.find(y => y.id === b.id && y.slug === slug), p = E.pool.find(y => y.id === b.id);
