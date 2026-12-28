@@ -19,6 +19,7 @@ const PV = require('./_provas');     // Provas de Valor (página editável) em J
 const MP = require('./_mapa');       // Mapa de Nendo: rede de rotas e viagens em JSON (data/mapa/...)
 const LC = require('./_locais');     // Cadastro único de locais (data/locais.json)
 const KH = require('./_khionepost'); // cartas ao Papai Noel em JSON (data/khionepost/...)
+const WT = require('./_wondertrade'); // Wonder Trade do Pokétch (data/wondertrade.json)
 // Uma função só (plano Hobby da Vercel: máx. 12 funções):
 //   GET  /api/ficha-salvar?lista=1      -> data/index.json
 //   GET  /api/ficha-salvar?slug=zach    -> data/fichas/zach.json
@@ -527,6 +528,8 @@ module.exports = async (req, res) => {
     });   // painel banco.html (chave BANCO_ADM_KEY)
     if (!token || typeof token !== 'string') return res.status(401).json({ error: 'Sessão ausente.' });
     if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(slug || '')) return res.status(400).json({ error: 'Slug inválido.' });
+
+    if (/^wt_/.test(action)) return await WT.acao(action, b, res, { donoOk, sbRpc, indexEntry, parseIdx, sortIdx });
 
     if (/^banco_/.test(action)) return await bancoAcao(action, b, token, slug, res);   // Chrysos Bank / Banco de Nendo (token da ficha)
 

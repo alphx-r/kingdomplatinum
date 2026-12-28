@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wonder Trade | Kingdom Platinum</title>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;font:500 14px/1.45 Nunito,system-ui,sans-serif;color:#eaf4ff;background:radial-gradient(circle at 50% 0,#2b6ca3,#122b55 45%,#0a1230) fixed}
+main{max-width:860px;margin:0 auto;padding:20px 14px 60px}
+h1{font:700 clamp(26px,6vw,40px) Cinzel,serif;text-align:center;margin:8px 0 0;letter-spacing:2px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:1.5px;margin:30px 0 10px;color:#9fd8ff}
+.sub{text-align:center;opacity:.8;margin:2px 0}
+.top{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+a.link,select,button{font:800 13px Nunito,system-ui;border-radius:22px;border:2px solid #9fd8ff66;background:#ffffff12;color:#fff;padding:7px 15px;cursor:pointer;text-decoration:none}
+select option{color:#000}
+button:disabled{opacity:.45;cursor:default}
+button.go{background:#9fd08c;border-color:#9fd08c;color:#163012}
+.portal{width:170px;height:170px;margin:22px auto 8px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#9fd8ff,#2b6ca3,#9fd08c,#2b6ca3,#9fd8ff);animation:gira 9s linear infinite;box-shadow:0 0 50px #6fc4ff77}
+.ball{width:136px;height:136px;border-radius:50%;border:6px solid #111a33;background:linear-gradient(#e84b4b 0 46%,#111a33 46% 54%,#f4f4f4 54%);position:relative}
+.ball:after{content:"";position:absolute;inset:0;margin:auto;width:30px;height:30px;border-radius:50%;background:#fff;border:6px solid #111a33}
+@keyframes gira{to{transform:rotate(360deg)}}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.card{background:#ffffff14;border:1.5px solid #ffffff26;border-radius:18px;padding:12px 8px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px}
+.card.pronto{border-color:#ffd86b;box-shadow:0 0 22px #ffd86b66}
+.card img,.egg{width:88px;height:88px;object-fit:contain}
+.egg{width:64px;height:82px;margin:3px 12px;border-radius:50% 50% 50% 50%/62% 62% 38% 38%;background:radial-gradient(circle at 30% 60%,#7cc98a 0 9px,#0000 10px),radial-gradient(circle at 70% 35%,#7cc98a 0 7px,#0000 8px),#f7f1dc}
+.card b{font-size:14px;overflow-wrap:anywhere}
+.card small{opacity:.75;font-size:11.5px}
+.card button{margin-top:auto}
+.vazio{opacity:.65}
+#erro{background:#7a1f33;border-radius:14px;padding:10px 14px;text-align:center}
+dialog{border:3px solid #9fd8ff;border-radius:24px;background:#132a52;color:#fff;width:min(340px,92vw);text-align:center;padding:22px}
+dialog::backdrop{background:#040a1ccc}
+dialog img,dialog .egg{width:150px;height:150px;object-fit:contain;animation:chega .8s cubic-bezier(.2,1.5,.4,1)}
+dialog .egg{width:110px;height:140px;margin:5px auto}
+dialog .acoes{display:flex;gap:8px;justify-content:center}
+@keyframes chega{from{transform:scale(0) rotate(-200deg)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<script src="/nav.js" data-badge="auto"></script>
+<main>
+  <h1>Wonder Trade</h1>
+  <p class="sub">Envie um Pokémon. Outro treinador aparece do outro lado.</p>
+  <div class="top"><select id="quem" hidden aria-label="Personagem"></select><a class="link" id="voltar" href="/fichas">← Ficha</a></div>
+  <div class="portal" aria-hidden="true"><div class="ball"></div></div>
+  <p class="sub" id="deposito"></p>
+  <p id="erro" role="alert" hidden></p>
+  <div id="corpo"><p class="sub">Conectando...</p></div>
+</main>
+<dialog id="dlg"></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const nk = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+let ses = null; try { ses = JSON.parse(localStorage.getItem('kp_ficha_sessao')); } catch {}
+let slug = new URLSearchParams(location.search).get('ficha') || '', ficha = null, estado = null, ocupado = false;
+
+/* ---- sprites (pokemon.json, o mesmo das fichas) ---- */
+const SPR = new Map(), REG = { alola: 'a', galar: 'g', hisui: 'h', paldea: 'p', nendo: 'n' };
+const chaves = n => {   // "(A) Raichu" = "Raichu Alola" = "Raichu (Alola Form)"
+  const m = String(n || '').match(/^(.*?)[\s(-]+(alola|galar|hisui|paldea|nendo)\b/i);
+  return m ? [nk(n), REG[m[2].toLowerCase()] + nk(m[1])] : [nk(n)];
+};
+const poe = (n, p) => { if (n && p.sprite) chaves(n).forEach(k => { if (!SPR.has(k)) SPR.set(k, [p.sprite, p.sprite_shiny || p.sprite]); }); };
+const sprites = fetch('https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/pokemon.json').then(r => r.json()).then(d => {
+  const l = Array.isArray(d) ? d : d.pokemons || d.results || [];
+  l.forEach(p => poe(p.name || p.nome, p));
+  l.forEach(p => (Array.isArray(p.formas_alt) ? p.formas_alt : []).forEach(x => x && poe(x.nome || x.name, x)));
+  l.forEach(p => { const n = String(p.name || p.nome || ''); if (/^\(N\)/.test(n)) poe(n.slice(3).trim(), p); });   // fakemon de Nendo sem o prefixo
+}).catch(() => {});
+
+const shiny = p => /^shiny$/i.test(p.feature || '') || (!p.feature && !!p.shiny);
+const eEgg = p => /egg(\s*\(.*\))?$/i.test(p.nome || '') && !/^lucky/i.test(p.nome);
+const img = p => p.foto ? `<img src="${esc(p.foto)}" alt="">` : eEgg(p) ? '<div class="egg"></div>' : `<img data-n="${esc(p.nome)}"${shiny(p) ? ' data-sh="1"' : ''} alt="">`;
+const nome = p => esc(p.apelido ? `${p.apelido} (${p.nome})` : p.nome);
+const info = p => [p.level && 'Lv ' + p.level, shiny(p) && '✨ Shiny', p.item && '🎒 ' + p.item, p.ot && 'OT ' + p.ot].filter(Boolean).map(esc).join(' · ');
+const pinta = raiz => sprites.then(() => raiz.querySelectorAll('img[data-n]').forEach(i => {
+  const s = chaves(i.dataset.n).map(k => SPR.get(k)).find(Boolean);
+  if (s) i.src = s[i.dataset.sh ? 1 : 0];
+}));
+
+async function lerJson(url) {
+  const r = await fetch(url, { cache: 'no-store' }), j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.error || 'HTTP ' + r.status);
+  return j;
+}
+async function api(action, extra) {
+  const r = await fetch('/api/ficha-salvar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, token: ses.token, slug, por: ses.nome, ...extra }) });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.error || 'HTTP ' + r.status);
+  if (j.ficha) Object.assign(ficha.d, { time: j.ficha.time, box: j.ficha.box, inventario: j.ficha.inventario });
+  return estado = j;
+}
+const falha = e => { $('erro').textContent = e.message; $('erro').hidden = false; };
+async function fazer(action, extra) {
+  if (ocupado) return;
+  ocupado = true; $('erro').hidden = true;
+  document.querySelectorAll('#corpo button').forEach(b => b.disabled = true);
+  try { const j = await api(action, extra); desenha(); if (j.recebido) revelar(j.recebido); }
+  catch (e) { falha(e); if (estado) desenha(); else $('corpo').innerHTML = ''; }
+  finally { ocupado = false; }
+}
+
+function desenha() {
+  const meus = ['time', 'box'].flatMap(k => (ficha.d[k] || []).map((x, i) => ({ k, i, x })).filter(o => o.x && o.x.nome));
+  $('deposito').innerHTML = `<b>${estado.noDeposito}</b> Pokémon no depósito`;
+  $('corpo').innerHTML = `<h2>Minhas trocas</h2>` + (estado.minhas.length ? `<div class="grid">${estado.minhas.map(t =>
+      `<div class="card${t.pronto ? ' pronto' : ''}">${img(t.enviado)}<b>${nome(t.enviado)}</b><small>${t.pronto ? 'Alguém chegou para você!' : t.aindaNoDeposito ? 'Esperando outro treinador' : 'Já partiu. O seu vem logo'}</small>${t.pronto ? `<button class="go" data-a="receber" data-id="${esc(t.id)}">Abrir</button>` : t.aindaNoDeposito ? `<button data-a="cancelar" data-id="${esc(t.id)}">Cancelar</button>` : ''}</div>`).join('')}</div>` : '<p class="vazio">Nenhuma troca em andamento.</p>')
+    + ['time', 'box'].map(k => { const l = meus.filter(o => o.k === k); return l.length ? `<h2>Enviar do ${k === 'time' ? 'Time' : 'PC (Box)'}</h2><div class="grid">${l.map(({ i, x }) => `<div class="card">${img(x)}<b>${nome(x)}</b><small>${info(x)}</small><button data-a="enviar" data-k="${k}" data-i="${i}">Enviar</button></div>`).join('')}</div>` : ''; }).join('');
+  pinta($('corpo'));
+}
+function abre(html) { const d = $('dlg'); d.innerHTML = html; d.showModal(); pinta(d); }
+const revelar = ({ pk, de, onde }) => abre(`${img(pk)}<h3>${nome(pk)}</h3><p>Enviado por <b>${esc(de)}</b><br>${info(pk)}<br>Foi para: ${esc(onde)}</p><button class="go" data-a="fechar">Continuar</button>`);
+
+$('corpo').onclick = e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const a = b.dataset.a;
+  if (a === 'receber') return fazer('wt_receber', { id: b.dataset.id });
+  if (a === 'cancelar') return fazer('wt_cancelar', { id: b.dataset.id });
+  const k = b.dataset.k, i = +b.dataset.i, x = ficha.d[k][i];
+  abre(`${img(x)}<h3>Enviar ${nome(x)}?</h3><p>${x.item ? `O item <b>${esc(x.item)}</b> vai junto. ` : ''}Se outro treinador já tiver recebido, não dá para desfazer.</p><div class="acoes"><button data-a="fechar">Voltar</button><button class="go" data-a="confirmar">Enviar</button></div>`);
+  $('dlg').dataset.envio = JSON.stringify({ k, i, nome: x.nome });
+};
+$('dlg').onclick = e => {
+  const a = e.target.closest('button[data-a]')?.dataset.a; if (!a) return;
+  $('dlg').close();
+  if (a === 'confirmar') fazer('wt_depositar', JSON.parse($('dlg').dataset.envio));
+};
+
+async function abrirFicha() {
+  ficha = await lerJson('/api/ficha-salvar?slug=' + encodeURIComponent(slug) + '&_=' + Date.now());
+  ficha.d = ficha.d || {};
+  $('voltar').href = '/fichas/' + encodeURIComponent(slug);
+  estado = null; $('deposito').textContent = ''; $('corpo').innerHTML = '<p class="sub">Conectando...</p>';
+  await fazer('wt_estado');
+}
+(async () => {
+  if (!ses?.token) { $('corpo').innerHTML = '<p class="sub">Entre na sua conta em <a class="link" href="/fichas">Fichas</a> para usar o Wonder Trade.</p>'; return; }
+  try {
+    const minhas = (await lerJson('/api/ficha-salvar?lista=1&_=' + Date.now())).filter(x => x.desativada !== 'true' && String(x.player_id) === String(ses.player_id));
+    if (!slug) slug = minhas[0]?.slug || '';
+    if (!slug) throw new Error('Você ainda não tem uma ficha.');
+    if (minhas.length > 1 && minhas.some(x => x.slug === slug)) {
+      const q = $('quem'); q.hidden = false;
+      q.innerHTML = minhas.map(x => `<option value="${esc(x.slug)}"${x.slug === slug ? ' selected' : ''}>${esc(x.nome)}</option>`).join('');
+      q.onchange = () => { slug = q.value; history.replaceState(null, '', '?ficha=' + slug); $('erro').hidden = true; abrirFicha().catch(falha); };
+    }
+    await abrirFicha();
+  } catch (e) { $('corpo').innerHTML = ''; falha(e); }
+})();
+</script>
+</body>
+</html>
