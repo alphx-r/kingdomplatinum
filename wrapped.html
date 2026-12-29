@@ -115,6 +115,7 @@ dialog[open]{display:grid;place-items:center}
 #cena .cats span:nth-child(1){animation-delay:1.80s}#cena .cats span:nth-child(2){animation-delay:2.15s}#cena .cats span:nth-child(3){animation-delay:2.50s}#cena .cats span:nth-child(4){animation-delay:2.85s}#cena .cats span:nth-child(5){animation-delay:3.20s}#cena .cats span:nth-child(6){animation-delay:3.55s}#cena .cats span:nth-child(7){animation-delay:3.90s}
 @keyframes pula{from{opacity:0;transform:scale(.3)}to{opacity:1;transform:none}}
 #som svg{display:block;width:18px;height:18px;margin:1px 0;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.caixa{padding:5px 14px;border:2px dashed currentColor;border-radius:99px;font-weight:700;font-size:14px}
 @keyframes gira{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
 </style>
@@ -142,10 +143,10 @@ const ANO = +new URLSearchParams(location.search).get('ano') || agora.getFullYea
 const ANO_RPG = ANO + 10;
 
 /* ---- sprites (o mesmo pokemon.json das fichas) ---- */
-const SPR = new Map();
+const SPR = new Map(), DEX = new Map();
 const sprites = fetch('https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/pokemon.json').then(r => r.json()).then(d => {
   const l = Array.isArray(d) ? d : d.pokemons || d.results || [];
-  l.forEach(p => p.sprite && SPR.set(nk(p.name || p.nome), p.sprite));
+  l.forEach(p => { DEX.set(nk(p.name || p.nome), p); if (p.sprite) SPR.set(nk(p.name || p.nome), p.sprite); });
 }).catch(() => {});
 const KPDB = 'https://raw.githubusercontent.com/alphx-r/kpfichas_db/main', ITENS = new Map();
 const itens = fetch(KPDB + '/itemdex/items.json').then(r => r.json()).then(l => l.forEach(x => x.sprite && ITENS.set(nk(x.name), /^https?:/.test(x.sprite) ? x.sprite : KPDB + x.sprite))).catch(() => {});
@@ -193,6 +194,20 @@ function calcular(entradas) {
   }
   r.totalCapturas = [...r.capturas.values()].reduce((a, b) => a + Math.max(0, b), 0);
   return r;
+}
+
+/* ---- bancos: saldo de hoje (conta + caixinhas) ---- */
+const BANCOS = { chrysos: 'Chrysos Bank', nendo: 'Banco de Nendo' };
+async function bancos(slug) {
+  const l = await Promise.all(Object.entries(BANCOS).map(async ([id, nome]) => {
+    const r = await fetch(`${KPDB}/data/bank/${id}/${encodeURIComponent(slug)}.json`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    if (r.status === 404) return null;   // sem conta nesse banco
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const c = await r.json();
+    const caixas = c.caixinhas || [];
+    return [nome, (+c.saldo || 0) + caixas.reduce((t, x) => t + (+x.saldo || 0), 0), caixas];
+  }));
+  return l.filter(x => x && (x[1] > 0 || x[2].length)).sort((a, b) => b[1] - a[1]);
 }
 
 async function historico(slug, passo) {
@@ -295,7 +310,7 @@ const CORES = [
   ['#17171a', '#d9202a', '#d4a72c', '#fff']    // Luxury Ball
 ];
 const BOLAS = ['poke', 'great', 'ultra', 'premier', 'master', 'safari', 'luxury'];   // mesma ordem de CORES
-const img = nome => `<img class="spr" data-n="${esc(nome)}" alt="">`;
+const img = (nome, cry) => `<img class="spr" data-n="${esc(nome)}"${cry ? ' data-cry' : ''} alt="">`;
 const lista = (l, unidade, comImg) => `<ol class="top">${l.map(([nome, q], i) => `<li><em>${i + 1}</em>${comImg ? `<img data-n="${esc(nome)}" alt="">` : ''}<span>${esc(nome)}</span><small>${n(q)}${unidade}</small></li>`).join('')}</ol>`;
 const listaItens = l => `<ol class="top">${l.map(([nome, q], k) => `<li><em>${k + 1}</em><b class="ic">${esc(nome[0])}<img data-item="${esc(nome)}" alt=""></b><span>${esc(nome)}</span><small>${n(q)}×</small></li>`).join('')}</ol>`;
 const olho = t => `<p class="olho">${t}</p>`, tit = t => `<h2 class="tit">${t}</h2>`, num = v => `<b class="num" data-num="${v}">${n(v)}</b>`;
@@ -316,7 +331,7 @@ function montar(r, ficha) {
     c.push(tit('Quem mais cruzou o seu caminho') + lista(ranking(v.especies), '×', true));
     const local = ranking(v.locais, 1)[0];
     if (local) c.push(olho('Seu lugar favorito foi') + tit(esc(local[0])) + olho(`${n(local[1])} rolagens por lá`));
-    if (v.raros || v.rarissimos.length) c.push(olho('Encontros raros') + num(v.raros) + olho(`e ${n(v.rarissimos.length)} raríssimos`) + (v.rarissimos.length ? img(v.rarissimos.at(-1)) + olho(`O último raríssimo: ${esc(v.rarissimos.at(-1))}`) : ''));
+    if (v.raros || v.rarissimos.length) c.push(olho('Encontros raros') + num(v.raros) + olho(`e ${n(v.rarissimos.length)} raríssimos`) + (v.rarissimos.length ? img(v.rarissimos.at(-1), true) + olho(`O último raríssimo: ${esc(v.rarissimos.at(-1))}`) : ''));
     if (v.shinies.length) c.push(olho('E brilharam para você') + num(v.shinies.length) + tit('✨ Shiny') + olho(v.shinies.slice(-6).map(esc).join(' · ')));
   }
   fecha(0);
@@ -332,10 +347,12 @@ function montar(r, ficha) {
   if (r.enviado || r.recebido) c.push(olho('Transferências enviadas') + cs(r.enviado) + olho('Transferências recebidas') + cs(r.recebido));
   if (r.ajusteMais || r.ajusteMenos) c.push(olho('Ajustes que somaram') + cs(r.ajusteMais) + olho('Ajustes que tiraram') + cs(r.ajusteMenos));
   if (r.emprestimo) c.push(olho('Empréstimos contratados') + cs(r.emprestimo));
+  const bc = r.bancos || [];
+  if (bc.length) c.push(olho('Hoje você guarda dinheiro em') + bc.map(([nome, v, caixas]) => olho(nome) + cs(v) + caixas.map(x => `<p class="caixa">Caixinha ${esc(x.nome)}: C$ ${n(+x.saldo || 0)}</p>`).join('')).join('') + olho(bc.length === 1 ? `Só no ${bc[0][0]}` : bc[0][1] === bc[1][1] ? 'Metade em cada um' : `Onde você guarda mais: ${bc[0][0]}`));
   fecha(2);
   c.push(olho('Sua ficha registrou') + num(r.total) + tit('atualizações neste ano'));
   const par = ranking(r.parceiros, 1)[0];
-  if (par) c.push(olho('Quem mais passou pela sua ficha') + img(par[0]) + tit(esc(par[0])) + olho(`Seu parceiro do ano, com ${n(par[1])} atualizações`));
+  if (par) c.push(olho('Quem mais passou pela sua ficha') + img(par[0], true) + tit(esc(par[0])) + olho(`Seu parceiro do ano, com ${n(par[1])} atualizações`));
   if (r.evolucoes.length) { const [de, para] = r.evolucoes[r.evolucoes.length - 1]; c.push(olho('Evoluções no ano') + num(r.evolucoes.length) + img(para) + olho(`A última: ${esc(de)} → ${esc(para)}`)); }
   if (r.golpes) c.push(olho('Seu time aprendeu') + num(r.golpes) + tit('golpes novos'));
   if (r.conquistas.length) c.push(olho('Conquistas desbloqueadas') + num(r.conquistas.length) + olho(r.conquistas.slice(-6).map(esc).join(' · ')));
@@ -404,8 +421,8 @@ function arrumar() {
 /* ---- player de stories: toque à direita avança, à esquerda volta, segurar pausa ---- */
 const show = $('show');
 
-/* ---- som: tudo sintetizado aqui (música e efeitos originais, sem arquivos) ---- */
-let audio, saida, relogio, passoMusica = 0, proxima = 0, mudo = false;
+/* ---- som: tudo sintetizado aqui (efeitos originais, sem arquivos) ---- */
+let audio, saida, mudo = false;
 try { mudo = localStorage.getItem('kp_wrapped_mudo') === '1'; } catch {}
 function ligarAudio() {   // chamar dentro de um clique
   try {
@@ -421,69 +438,52 @@ function nota(midi, quando, dura, tipo = 'square', volume = .05) {
   g.gain.setValueAtTime(volume, quando); g.gain.exponentialRampToValueAtTime(.001, quando + dura);
   o.connect(g).connect(saida); o.start(quando); o.stop(quando + dura);
 }
-const efeito = (notas, intervalo, tipo, volume) => audio && notas.forEach((m, k) => nota(m, audio.currentTime + k * intervalo, intervalo * 2.5, tipo, volume));
-// tema original no estilo dos RPGs de Game Boy: marcha com 2 ondas de pulso, baixo triangular e caixa
-const PASSO = .107;   // semicolcheia, 140 bpm
-const ondas = {};
-function pulso(midi, quando, dura, volume, largura = .25) {   // o timbre do Game Boy
-  if (!ondas[largura]) {
-    const re = new Float32Array(32), im = new Float32Array(32);
-    for (let k = 1; k < 32; k++) { re[k] = Math.sin(2 * Math.PI * k * largura) / k; im[k] = (1 - Math.cos(2 * Math.PI * k * largura)) / k; }
-    ondas[largura] = audio.createPeriodicWave(re, im);
-  }
-  const o = audio.createOscillator(), g = audio.createGain();
-  o.setPeriodicWave(ondas[largura]); o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
-  g.gain.setValueAtTime(volume, quando); g.gain.setValueAtTime(volume * .7, quando + dura * .7); g.gain.linearRampToValueAtTime(0, quando + dura);
-  o.connect(g).connect(saida); o.start(quando); o.stop(quando + dura);
+// cries do repositório PokeAPI/cries. Sem cry próprio (fakemon), usa o de um Pokémon de corpo parecido
+const numero = p => +String(p.id).replace(/\D/g, '');
+const oficial = p => p && !p.is_fakemon && !String(p.id).startsWith('N') && numero(p) >= 1 && numero(p) <= 1025;
+// parente de corpo de cada fakemon (id do pokemon.json -> nº na Pokédex nacional)
+const PARENTE = {N0070:427,N396:698,N0086:708,N0085:585,N0007:116,N0087:709,N0010:283,N0002:417,N0001:819,N0009:230,N0008:116,N446:143,N0004:216,N0161:755,N0281:746,N0189:9,N0190:9,N0005:217,N0280:750,N0397:699,N0071:815,N0003:820,N0006:217,N0011:41,N0282:750,N0255:331,N0012:742,N0013:743,N0014:682,N0015:669,N0016:627,N0017:628,N0030:660,N0018:636,N0019:11,N0020:49,N0021:627,N0023:628,N0024:227,N0022:628,S001:58,N0025:415,N0026:632,N0027:213,N0028:427,N0029:428,N0031:115,N0032:115,N0033:831,N0034:128,S0002:722,S0003:656,N0035:440,N0036:761,N0037:763,N0038:533,N0039:534,N0040:355,N0041:429,N0442:53,N0042:155,N0043:156,N0044:157,N0045:318,N0046:319,N0047:313,N0048:608,N0049:416,N0050:585,N0051:523,N10000:182};
+function idDoCry(nome) {
+  const p = DEX.get(nk(nome));
+  if (oficial(p)) return numero(p);
+  if (p && PARENTE[p.id]) return PARENTE[p.id];
+  // fakemon novo, ainda fora da tabela: o mais parecido em egg group e tamanho
+  const grupo = x => String(x?.egg_group || '').split(',')[0].trim();
+  const dist = x => (grupo(x) === grupo(p) ? 0 : 10) + Math.abs(Math.log((+x.height || 1) / (+p?.height || 1))) + Math.abs(Math.log((+x.weight || 20) / (+p?.weight || 20))) / 3;
+  const perto = [...DEX.values()].filter(oficial).sort((a, b) => dist(a) - dist(b))[0];
+  return perto ? numero(perto) : 0;
 }
-// [nota, duração em semicolcheias]; 0 = pausa; cada linha é um compasso
-const MELODIA = [
-  [72,3],[67,1],[72,2],[76,2],[79,6],[76,2],
-  [81,3],[79,1],[77,2],[81,2],[79,8],
-  [77,3],[76,1],[74,2],[77,2],[76,3],[74,1],[72,2],[76,2],
-  [74,4],[69,2],[71,2],[74,6],[67,2],
-  [72,3],[67,1],[72,2],[76,2],[79,4],[84,4],
-  [83,3],[81,1],[79,2],[81,2],[76,6],[79,2],
-  [80,3],[80,1],[80,2],[79,2],[80,4],[84,4],
-  [82,3],[82,1],[82,2],[81,2],[86,8]];
-const ACORDES = [[48,4],[53,4],[50,3],[55,4],[48,4],[45,3],[56,4],[58,4]];   // raiz e terça
-const NOTAS = []; { let p = 0; for (const [m, d] of MELODIA) { NOTAS[p] = [m, d]; p += d; } }
-let chiado;
-function bateria(quando, dura, volume, corte) {
-  if (!chiado) {
-    chiado = audio.createBuffer(1, audio.sampleRate * .2, audio.sampleRate);
-    const d = chiado.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
-  }
-  const f = audio.createBufferSource(), filtro = audio.createBiquadFilter(), g = audio.createGain();
-  f.buffer = chiado; filtro.type = 'highpass'; filtro.frequency.value = corte;
-  g.gain.setValueAtTime(volume, quando); g.gain.exponentialRampToValueAtTime(.001, quando + dura);
-  f.connect(filtro).connect(g).connect(saida); f.start(quando); f.stop(quando + dura);
-}
-function tocarMusica() {
-  pararMusica(); if (!audio) return;
-  // fanfarra em tercinas, depois o tema em repetição
-  const ja = audio.currentTime + .05, t3 = PASSO * 4 / 3;
-  [[67,0],[67,1],[67,2],[72,3],[76,6],[79,9]].forEach(([m, q], k) => {
-    const d = k < 3 ? t3 * .8 : k === 5 ? .7 : t3 * 2.6;
-    pulso(m, ja + q * t3, d, .05, .5); pulso(m - (k < 3 ? 5 : 4), ja + q * t3, d, .025);
-  });
-  passoMusica = 0; proxima = ja + 12 * t3 + PASSO * 4;
-  relogio = setInterval(() => {
-    proxima = Math.max(proxima, audio.currentTime);
-    while (proxima < audio.currentTime + .3) {
-      const k = passoMusica++ % (ACORDES.length * 16), t = k % 16, [raiz, terca] = ACORDES[Math.floor(k / 16)];
-      const [m, d] = NOTAS[k] || [];
-      if (m) pulso(m, proxima, d * PASSO * .9, .045);
-      pulso(raiz + 12 + [0, terca, 7, terca][k % 4], proxima, PASSO * .6, .013, .125);   // arpejo
-      if (t % 4 === 0) nota(raiz - (t % 8 ? 5 : 0), proxima, .2, 'triangle', .14);
-      if (t % 4 === 2) nota(raiz + 12, proxima, .1, 'triangle', .07);
-      if (t % 4 === 0) bateria(proxima, .1, t % 8 ? .06 : .03, 1800);
-      if (t === 14 || t === 15 || t % 4 === 3) bateria(proxima, .04, .02, 3000);
-      proxima += PASSO;
+const cries = new Map();
+let vozAtual;
+function calarCry() { try { vozAtual?.stop(); } catch {} vozAtual = null; }
+async function tocarCry(nome, cena) {
+  if (!audio) return;
+  try {
+    await sprites;
+    if (!cries.has(nome)) {
+      const id = idDoCry(nome); if (!id) return;
+      const r = await fetch(`https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/${id}.ogg`);
+      if (!r.ok) return;
+      cries.set(nome, await audio.decodeAudioData(await r.arrayBuffer()));
     }
-  }, 60);
+    if (i !== cena || !show.open) return;
+    calarCry();
+    const f = audio.createBufferSource(), g = audio.createGain();
+    f.buffer = cries.get(nome); g.gain.value = .35;
+    f.connect(g).connect(saida); f.start(); vozAtual = f;
+  } catch {}
 }
-function pararMusica() { clearInterval(relogio); }
+// caixa registradora: "tchi" + duas moedas
+function somDinheiro() {
+  if (!audio) return;
+  const t = audio.currentTime, buf = audio.createBuffer(1, audio.sampleRate * .09, audio.sampleRate), d = buf.getChannelData(0);
+  for (let k = 0; k < d.length; k++) d[k] = (Math.random() * 2 - 1) * (1 - k / d.length);
+  const f = audio.createBufferSource(), g = audio.createGain();
+  f.buffer = buf; g.gain.value = .12; f.connect(g).connect(saida); f.start(t);
+  nota(83, t + .09, .09, 'square', .06); nota(88, t + .17, .45, 'square', .06);
+  [100, 103, 107].forEach((m, k) => nota(m, t + .2 + k * .06, .25, 'sine', .07));
+}
+const efeito = (notas, intervalo, tipo, volume) => audio && notas.forEach((m, k) => nota(m, audio.currentTime + k * intervalo, intervalo * 2.5, tipo, volume));
 const FALANTE = '<path d="M4 9v6h4l5 4V5L8 9z" style="fill:#fff"/>';
 const SVG_SOM = `<svg viewBox="0 0 24 24" aria-hidden="true">${FALANTE}<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>`;
 const SVG_MUDO = `<svg viewBox="0 0 24 24" aria-hidden="true">${FALANTE}<path d="m16 9 6 6m0-6-6 6"/></svg>`;
@@ -542,7 +542,11 @@ function ir(k) {
   sprites.then(() => $('cena').querySelectorAll('img[data-n]').forEach(im => { const s = SPR.get(nk(im.dataset.n)); if (s) im.src = s; else im.hidden = true; }));
   itens.then(() => $('cena').querySelectorAll('img[data-item]').forEach(im => { const u = ITENS.get(nk(im.dataset.item)); if (u) im.src = u; }));
   cartao(atual.r, atual.ficha);
-  if ($('cena').textContent.includes('Shiny')) efeito([88, 92, 95, 100, 95, 100], .09, 'sine', .12);
+  calarCry();
+  const comCry = $('cena').querySelector('img[data-cry]');
+  if (comCry) tocarCry(comCry.dataset.n, k);
+  if (cenas.cats[i] === 'Monetário') somDinheiro();
+  else if ($('cena').textContent.includes('Shiny')) efeito([88, 92, 95, 100, 95, 100], .09, 'sine', .12);
   else if ($('cena').querySelector('canvas')) efeito([72, 76, 79, 84], .12, 'square', .06);
   cancelAnimationFrame(quadro);
   let passado = 0, ultimoTique = 0;
@@ -569,7 +573,7 @@ $('tela').onpointerup = e => {
 };
 show.onkeydown = e => { if (e.key === 'ArrowRight') mudar(i + 1); if (e.key === 'ArrowLeft') mudar(i - 1); };
 deitado.addEventListener('change', () => { if (show.open) ir(i); });
-show.onclose = () => { cancelAnimationFrame(quadro); pararMusica(); sairTelaCheia(); };
+show.onclose = () => { calarCry(); cancelAnimationFrame(quadro); sairTelaCheia(); };
 $('fechar').onclick = () => show.close();
 $('cena').addEventListener('animationstart', e => {
   if (!e.target.matches('.cats span')) return;
@@ -597,8 +601,8 @@ function carregar(ficha) {
   if (item) return item;
   item = { feitos: 0, falhou: false, aviso: () => {} };
   const passo = () => { item.feitos++; item.aviso(); };
-  item.dados = Promise.all([historico(ficha.slug, passo), rolagens(ficha.nome).catch(() => { item.falhou = true; return []; }).then(x => { passo(); return x; }), pokegram(ficha).catch(() => { item.semPg = true; return null; }).then(x => { passo(); return x; })]);
-  item.dados.then(() => { if (item.falhou || item.semPg) cache.delete(ficha.slug); }, () => cache.delete(ficha.slug));
+  item.dados = Promise.all([historico(ficha.slug, passo), rolagens(ficha.nome).catch(() => { item.falhou = true; return []; }).then(x => { passo(); return x; }), pokegram(ficha).catch(() => { item.semPg = true; return null; }).then(x => { passo(); return x; }), bancos(ficha.slug).catch(() => { item.semBanco = true; return []; })]);
+  item.dados.then(() => { if (item.falhou || item.semPg || item.semBanco) cache.delete(ficha.slug); }, () => cache.delete(ficha.slug));
   cache.set(ficha.slug, item);
   return item;
 }
@@ -612,13 +616,13 @@ async function abrir(ficha) {
   item.aviso = () => { barra.value = item.feitos; };
   item.aviso(); tela.hidden = false;
   try {
-    const [entradas, rows, perfilPg] = await item.dados, falhou = item.falhou;
+    const [entradas, rows, perfilPg, contas] = await item.dados, falhou = item.falhou;
     tela.hidden = true;
     if (!entradas.length && !rows.length) { sairTelaCheia(); $('aviso').textContent = `${ficha.nome} ainda não tem registros em ${ANO_RPG}.`; return; }
-    atual = { r: { ...calcular(entradas), vistos: calcularRolagens(rows), pg: perfilPg }, ficha };
+    atual = { r: { ...calcular(entradas), vistos: calcularRolagens(rows), pg: perfilPg, bancos: contas }, ficha };
     cenas = montar(atual.r, ficha);
     $('aviso').textContent = falhou ? 'As rolagens não carregaram agora: o resumo está sem os Pokémon encontrados.' : `Seu ano de ${ANO_RPG} está pronto.`;
-    await telaCheia; pausado = false; show.showModal(); ir(0); tocarMusica();
+    await telaCheia; pausado = false; show.showModal(); ir(0);
   } catch (e) { tela.hidden = true; sairTelaCheia(); $('aviso').textContent = 'Não consegui carregar o histórico. Tente de novo.'; }
 }
 
