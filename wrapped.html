@@ -24,7 +24,7 @@ main>p{margin:14px 0 28px;font-weight:700;font-size:19px;text-wrap:balance}
 .per .nome{grid-area:nome;align-self:center;min-width:0;font:700 21px/1.15 "Chakra Petch",sans-serif;overflow-wrap:anywhere}
 .per .nome small{display:block;margin-top:2px;font:500 13px "Exo 2",sans-serif;color:#55555c}
 @media (min-width:760px){
-  #quem{flex-direction:row;justify-content:safe center;align-items:stretch;gap:18px;overflow-x:auto;padding:10px 4px}
+  #quem{flex-direction:row;justify-content:safe center;align-items:stretch;gap:18px;overflow-x:auto;overflow-y:hidden;padding:10px 4px 16px}
   #quem .per{flex:0 0 190px;display:flex;flex-direction:column;gap:8px;padding:9px;text-align:center;transition:transform .2s,box-shadow .2s}
   #quem .per:hover,#quem .per:focus-visible{transform:translateY(-8px);box-shadow:0 14px 0 #0004}
   .per .foto{width:100%;height:auto;aspect-ratio:1;font-size:70px}
@@ -422,18 +422,32 @@ function nota(midi, quando, dura, tipo = 'square', volume = .05) {
   o.connect(g).connect(saida); o.start(quando); o.stop(quando + dura);
 }
 const efeito = (notas, intervalo, tipo, volume) => audio && notas.forEach((m, k) => nota(m, audio.currentTime + k * intervalo, intervalo * 2.5, tipo, volume));
-// chiptune original: semicolcheias, 8 compassos de 16; 0 = pausa
-const PASSO = .098;   // ~153 bpm
+// tema original no estilo dos RPGs de Game Boy: marcha com 2 ondas de pulso, baixo triangular e caixa
+const PASSO = .107;   // semicolcheia, 140 bpm
+const ondas = {};
+function pulso(midi, quando, dura, volume, largura = .25) {   // o timbre do Game Boy
+  if (!ondas[largura]) {
+    const re = new Float32Array(32), im = new Float32Array(32);
+    for (let k = 1; k < 32; k++) { re[k] = Math.sin(2 * Math.PI * k * largura) / k; im[k] = (1 - Math.cos(2 * Math.PI * k * largura)) / k; }
+    ondas[largura] = audio.createPeriodicWave(re, im);
+  }
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.setPeriodicWave(ondas[largura]); o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+  g.gain.setValueAtTime(volume, quando); g.gain.setValueAtTime(volume * .7, quando + dura * .7); g.gain.linearRampToValueAtTime(0, quando + dura);
+  o.connect(g).connect(saida); o.start(quando); o.stop(quando + dura);
+}
+// [nota, duração em semicolcheias]; 0 = pausa; cada linha é um compasso
 const MELODIA = [
-  79,0,79,84, 0,84,88,0, 86,84,0,79, 81,0,84,0,
-  81,0,81,86, 0,86,89,0, 88,86,0,81, 83,0,86,0,
-  88,0,86,88, 91,0,88,0, 84,0,88,91, 93,0,91,0,
-  89,88,86,0, 84,86,88,0, 86,0,83,0, 79,81,83,86,
-  84,0,0,79, 84,0,88,0, 91,0,88,84, 88,91,96,0,
-  93,0,89,0, 86,89,93,0, 91,0,88,0, 84,88,91,0,
-  89,0,93,0, 96,93,89,0, 88,0,91,0, 95,91,88,0,
-  86,88,89,91, 93,95,96,98, 96,0,91,0, 96,0,0,0];
-const BAIXO = [48, 50, 45, 43, 48, 41, 40, 43];
+  [72,3],[67,1],[72,2],[76,2],[79,6],[76,2],
+  [81,3],[79,1],[77,2],[81,2],[79,8],
+  [77,3],[76,1],[74,2],[77,2],[76,3],[74,1],[72,2],[76,2],
+  [74,4],[69,2],[71,2],[74,6],[67,2],
+  [72,3],[67,1],[72,2],[76,2],[79,4],[84,4],
+  [83,3],[81,1],[79,2],[81,2],[76,6],[79,2],
+  [80,3],[80,1],[80,2],[79,2],[80,4],[84,4],
+  [82,3],[82,1],[82,2],[81,2],[86,8]];
+const ACORDES = [[48,4],[53,4],[50,3],[55,4],[48,4],[45,3],[56,4],[58,4]];   // raiz e terça
+const NOTAS = []; { let p = 0; for (const [m, d] of MELODIA) { NOTAS[p] = [m, d]; p += d; } }
 let chiado;
 function bateria(quando, dura, volume, corte) {
   if (!chiado) {
@@ -447,20 +461,24 @@ function bateria(quando, dura, volume, corte) {
 }
 function tocarMusica() {
   pararMusica(); if (!audio) return;
-  // fanfarra de abertura, depois o tema em repetição
-  const ja = audio.currentTime + .05;
-  [67,72,76,79,0,76,79].forEach((m, k) => { if (m) { nota(m + 12, ja + k * PASSO, k === 6 ? .5 : .11, 'square', .04); nota(m + 5, ja + k * PASSO, k === 6 ? .5 : .11, 'square', .02); } });
-  passoMusica = 0; proxima = ja + 12 * PASSO;
+  // fanfarra em tercinas, depois o tema em repetição
+  const ja = audio.currentTime + .05, t3 = PASSO * 4 / 3;
+  [[67,0],[67,1],[67,2],[72,3],[76,6],[79,9]].forEach(([m, q], k) => {
+    const d = k < 3 ? t3 * .8 : k === 5 ? .7 : t3 * 2.6;
+    pulso(m, ja + q * t3, d, .05, .5); pulso(m - (k < 3 ? 5 : 4), ja + q * t3, d, .025);
+  });
+  passoMusica = 0; proxima = ja + 12 * t3 + PASSO * 4;
   relogio = setInterval(() => {
     proxima = Math.max(proxima, audio.currentTime);
     while (proxima < audio.currentTime + .3) {
-      const k = passoMusica++ % MELODIA.length, raiz = BAIXO[Math.floor(k / 16)], t = k % 16;
-      if (MELODIA[k]) nota(MELODIA[k], proxima, .13, 'square', .032);
-      if (t % 2 === 0) nota(raiz + (t % 4 ? 12 : 0), proxima, .14, 'triangle', .11);
-      if (t % 4 === 2) [12, 16, 19].forEach((x, j) => nota(raiz + 12 + (raiz % 12 === 2 || raiz % 12 === 9 || raiz % 12 === 4 ? [12,15,19][j] : x), proxima + j * .025, .07, 'square', .012));
-      if (t % 8 === 0) nota(36, proxima, .12, 'triangle', .2);
-      if (t % 8 === 4) bateria(proxima, .12, .07, 1500);
-      else if (t % 2 === 0) bateria(proxima, .04, .025, 7000);
+      const k = passoMusica++ % (ACORDES.length * 16), t = k % 16, [raiz, terca] = ACORDES[Math.floor(k / 16)];
+      const [m, d] = NOTAS[k] || [];
+      if (m) pulso(m, proxima, d * PASSO * .9, .045);
+      pulso(raiz + 12 + [0, terca, 7, terca][k % 4], proxima, PASSO * .6, .013, .125);   // arpejo
+      if (t % 4 === 0) nota(raiz - (t % 8 ? 5 : 0), proxima, .2, 'triangle', .14);
+      if (t % 4 === 2) nota(raiz + 12, proxima, .1, 'triangle', .07);
+      if (t % 4 === 0) bateria(proxima, .1, t % 8 ? .06 : .03, 1800);
+      if (t === 14 || t === 15 || t % 4 === 3) bateria(proxima, .04, .02, 3000);
       proxima += PASSO;
     }
   }, 60);
