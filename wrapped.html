@@ -340,13 +340,40 @@ async function bonusSeguidores(perfil) {
   }
   return Math.max(0, Math.round(cfg.posts_weight * posts.length + cfg.stories_weight * stories.length + cfg.interactions_weight * interacoes));
 }
+// qual conta do Pokégram é a deste personagem: 1º as contas vinculadas ao player (owner_user_id), depois a busca geral
+let TODAS_FICHAS = [];
+const CAMPOS_PG = 'id,name,username,rpg,is_npc,is_pokeet_secondary,owner_user_id';   // nunca pedir senha nem e-mail
+const igual = v => encodeURIComponent(String(v).replace(/[\\%_*]/g, '\\$&'));
+async function contasDoPlayer(player) {
+  const curto = nk(player), limpo = String(player || '').replace(/[^\p{L}\p{N} ]/gu, '').trim();
+  if (!curto || !limpo) return [];
+  let achadas = await pg(`users?select=${CAMPOS_PG}&or=(username.ilike.${encodeURIComponent(curto)}*,name.ilike.${encodeURIComponent(limpo)}*)&order=id`);
+  const exatas = achadas.filter(u => nk(u.username) === curto || nk(u.name) === curto);
+  if (exatas.length) achadas = exatas;
+  if (!achadas.length) return [];
+  const donos = [...new Set(achadas.map(u => u.owner_user_id || u.id))].join(',');
+  return pg(`users?select=${CAMPOS_PG}&or=(id.in.(${donos}),owner_user_id.in.(${donos}))&order=id`);
+}
+async function acharPerfil(ficha) {
+  const nome = nk(ficha.nome), slug = nk(ficha.slug);
+  const contas = (await contasDoPlayer(ficha.player)).filter(u => !u.is_pokeet_secondary && !u.is_npc);
+  const primeiro = nk(String(ficha.nome || '').split(/\s+/)[0]);
+  const parecida = contas.filter(u => primeiro.length > 2 && [u.username, u.name].some(v => nk(v).includes(primeiro)));
+  const vinculada = contas.find(u => nk(u.username) === slug)                                // mesmo slug
+    || contas.find(u => nk(u.name) === nome || nk(u.username) === nome)                       // mesmo nome, sem acento etc.
+    || (parecida.length === 1 ? parecida[0] : null);                                          // nome parecido, sem ambiguidade
+  if (vinculada) return vinculada;
+  for (const [campo, valor] of [['username', ficha.slug], ['name', ficha.nome], ['username', nome]]) {
+    const u = (await pg(`users?select=${CAMPOS_PG}&${campo}=ilike.${igual(valor)}&order=id`)).find(x => !x.is_pokeet_secondary);
+    if (u) return u;
+  }
+  // um só personagem e uma só conta: é ela
+  const personagens = TODAS_FICHAS.filter(x => nk(x.player) === nk(ficha.player)).length;
+  return personagens === 1 && contas.length === 1 ? contas[0] : undefined;
+}
 async function pokegram(ficha) {
   const igual = v => encodeURIComponent(String(v).replace(/[\\%_*]/g, '\\$&'));
-  let perfil;
-  // contas duplicadas ou com username diferente do nome da ficha: aqui fica a que vale
-  const fixo = Object.entries({ luciel: 'luciel_rose', lincoln: 'lincoln_tp' }).find(([ini]) => [ficha.nome, ficha.slug].some(v => nk(v).startsWith(ini)))?.[1];
-  for (const [campo, valor] of fixo ? [['username', fixo]] : [['name', ficha.nome], ['username', ficha.slug], ['username', nk(ficha.nome)]])
-    if ((perfil = (await pg(`users?select=id,rpg,is_npc,is_pokeet_secondary&${campo}=ilike.${igual(valor)}&order=id`))[0])) break;
+  const perfil = await acharPerfil(ficha);
   if (!perfil) return { semPerfil: true };
   const noAno = `user_id=eq.${perfil.id}&created_at=gte.${ANO}-01-01T03:00:00Z&created_at=lt.${ANO + 1}-01-01T03:00:00Z&order=created_at`;
   const [posts, pokeets, seguidores] = await Promise.all([pg(`posts?select=id&${noAno}`), pg(`pokeets?select=id&${noAno}`), pg(`follows?select=follower_id&following_id=eq.${perfil.id}&order=follower_id`)]);
@@ -763,7 +790,8 @@ async function iniciar() {
   let jog = null; try { jog = JSON.parse(localStorage.getItem('player_session') || sessionStorage.getItem('player_session')); } catch {}
   const eu = [ses.nome, jog?.nome].map(nk).find(x => ['ricky', 'jef', 'lucas'].includes(x)) || (ses.admin ? '' : nk(ses.nome));
   try {
-    const minhas = (await lerJson('/api/ficha-salvar?lista=1&_=' + Date.now())).filter(x => x.desativada !== 'true' && nk(x.slug) !== 'playerzero' &&
+    TODAS_FICHAS = (await lerJson('/api/ficha-salvar?lista=1&_=' + Date.now())).filter(x => x.desativada !== 'true' && nk(x.slug) !== 'playerzero');
+    const minhas = TODAS_FICHAS.filter(x =>
       (nk(x.player) === eu || (!ses.admin && String(x.player_id) === String(ses.player_id))));
     if (!minhas.length) { $('aviso').textContent = 'Nenhuma ficha ativa encontrada para o seu player.'; return; }
     $('aviso').textContent = `Seu ano de ${ANO_RPG} está pronto.`;
