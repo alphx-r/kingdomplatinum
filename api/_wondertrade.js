@@ -63,6 +63,26 @@ function inicioSemana(ms = Date.now()) {
 // 0 = pode trocar; senão, quando libera (próximo domingo 00:00)
 const esperaDe = (E, slug) => slug !== SEM_LIMITE && E.semana[slug] >= inicioSemana() ? inicioSemana() + 7 * 864e5 : 0;
 
+// ---- ID de treinador: # + inicial do nome + inicial do sobrenome + idade em que ganhou o Pokétch ----
+// a idade é a da ficha na 1ª troca; o ID fica gravado em E.ids e não muda depois
+function idDaFicha(f) {
+  const p = String(f.nome || '').replace(/\(.*?\)|["“”].*?["“”]/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[A-Za-z]+/g) || [];
+  const idade = parseInt(String(f.d?.idade ?? '').replace(/^\D+/, ''), 10);
+  if (!p.length || !idade) return null;
+  return '#' + (p[0][0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase() + idade;
+}
+// treinador fictício, para os Pokémon gerados pelo sistema
+function idAleatorio() {
+  const l = () => String.fromCharCode(65 + crypto.randomInt(26));
+  return '#' + l() + l() + (10 + crypto.randomInt(41));
+}
+// registra a troca no "Sobre o Pokémon", sem apagar o texto que já existia
+function marcarTroca(pk, tid) {
+  const antes = String(pk.sobre || '').split('\n').filter(t => !t.startsWith('Pokémon de troca')).join('\n').trim();
+  const linha = `Pokémon de troca (Wonder Trade). Veio ${tid ? 'do treinador ' + tid : 'de outro treinador'}.`;
+  return { ...pk, sobre: antes ? `${antes}\n${linha}` : linha };
+}
+
 // ---- nível ----
 // nível mínimo de um evoluído (maior "Lv N" no caminho da evolução); 0 = sem mínimo
 function nivelMinimoEvo(p) {
@@ -136,7 +156,7 @@ function sortearPara(x, dex, pool) {
   return { pk: { ...pk, ot: 'Wonder Trade' }, de: 'Wonder Trade' };
 }
 
-const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [], semana: j.semana || {} }; } catch { return { pool: [], fila: [], semana: {} }; } };
+const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [], semana: j.semana || {}, ids: j.ids || {}, hist: j.hist || [] }; } catch { return { pool: [], fila: [], semana: {}, ids: {}, hist: [] }; } };
 // trocas antigas: entrega um Pokémon de OUTRO player para cada lugar da fila que ainda espera
 function casar(E) {
   let mudou = false;
@@ -153,7 +173,36 @@ function casar(E) {
   }
   return mudou;
 }
-const resumo = (E, slug) => ({
+const NPCS = `Akira Aline Amanda André Arthur Aya Beatriz Bento Bianca Bruno Caio Camila Cecília Chloe Daiki Davi Diana Diego Elisa Emi Enzo Ethan Fernanda Felipe Gabriel Giovana Haru Heitor Helena Hugo Iris Isadora Jade João Júlia Kaori Kenji Lara Leo Lívia Luana Marina Mateus Maya Miguel Mina Nara Nico Noah Olívia Otávio Pedro Rafael Ren Rosa Sakura Samuel Sofia Sora Theo Tiago Valentina Vitor Yuki`.split(' ');
+const primeiro = n => String(n || '').trim().split(/\s+/)[0];
+// trocas de treinadores fictícios (NPCs): saem da data, então não mudam ao recarregar nem ocupam o JSON
+function trocasNpc(dex, agora = Date.now()) {
+  if (!dex || !dex.lista.length) return [];
+  const DIA = 864e5, hoje = Math.floor((agora - FUSO) / DIA), saida = [];
+  for (let dia = hoje; dia > hoje - 7; dia--) for (let i = 0; i < 3; i++) {
+    const h = crypto.createHash('sha1').update(`npc:${dia}:${i}`).digest();
+    const n = k => h.readUInt16BE(k * 2);
+    const em = dia * DIA + FUSO + (8 + i * 5) * 3600e3 + (n(0) % 14400) * 1000;
+    if (em > agora) continue;
+    const a = dex.lista[n(1) % dex.lista.length], b = dex.lista[n(2) % dex.lista.length];
+    const lv = Math.max(1, a.min || 0, 5 + n(3) % 36);
+    saida.push({
+      quem: NPCS[n(4) % NPCS.length],
+      e: { nome: a.nome, level: String(lv) },
+      r: { nome: b.nome, level: String(Math.max(b.min || 1, 1 + n(7) % (lv + ACIMA))) },
+      em: new Date(em).toISOString(),
+    });
+  }
+  return saida;
+}
+// o que o histórico guarda de cada Pokémon
+const mini = x => ({ nome: x.nome, apelido: x.apelido, level: x.level, feature: x.feature, shiny: x.shiny });
+const resumo = (E, slug, npc = []) => ({
+  // geral: só o primeiro nome; testes do PlayerZero ficam de fora
+  geral: [...E.hist.filter(h => !h.teste).map(h => ({ quem: primeiro(h.de), e: h.e, r: h.r, em: h.em })), ...npc]
+    .sort((a, b) => b.em.localeCompare(a.em)).slice(0, 20),
+  // só do personagem aberto
+  meu: E.hist.filter(h => h.slug === slug).slice(-20).reverse().map(h => ({ quem: primeiro(h.de), e: h.e, r: h.r, em: h.em })),
   noDeposito: E.pool.length,
   espera: esperaDe(E, slug),
   agora: Date.now(),
@@ -204,6 +253,7 @@ exports.acao = async (action, b, res, ctx) => {
   const foto = dex ? await copiaFoto(f0.d[K]?.[i]?.foto) : null;
   if (action !== 'wt_estado') await carregaEvo().catch(() => {});
 
+  const npc = trocasNpc(dex || await pokedex().catch(() => null));
   const caminho = `data/fichas/${slug}.json`;
   let saida;
   await commit(async parent => {
@@ -221,24 +271,32 @@ exports.acao = async (action, b, res, ctx) => {
       if (esperaDe(E, slug)) throw erro('Você já fez a troca desta semana. A próxima libera no domingo.');
       const teste = slug === 'playerzero';   // ficha de teste não mexe no depósito dos players
       const dono = String(f.player_id ?? slug);
-      const { pk, de, origem } = sortearPara(x, dex, teste ? [] : E.pool.filter(p => p.dono !== dono));
+      let meuId = E.ids[slug] || idDaFicha(f);
+      if (!meuId) throw erro('Preencha o nome e a idade na ficha antes de usar o Wonder Trade.');
+      if (slug !== SEM_LIMITE) E.ids[slug] = meuId;
+      let { pk, de, origem } = sortearPara(x, dex, teste ? [] : E.pool.filter(p => p.dono !== dono));
+      let tid = origem ? origem.tid || E.ids[origem.slug] : idAleatorio();
       const onde = (K === 'time' ? 'Time ' : 'Box ') + (i + 1);
       if (origem) {
         E.pool.splice(E.pool.indexOf(origem), 1); mudouE = true;
         const to = await readFile(`data/fichas/${origem.slug}.json`, parent);   // avisa também quem tinha enviado
+        if (to) tid = tid || idDaFicha(JSON.parse(to));
         if (to) aviso = { f: JSON.parse(to), txt: `Wonder Trade: ${rot(origem.pk)} foi recebido por ${f.nome}` };
       }
+      pk = marcarTroca(pk, tid);
       if (!teste) {
         const env = { ...x, ot: x.ot || f.nome };   // vai com item, nível e apelido
         if (foto) { env.foto = foto.url; ch.push({ path: foto.path, content: foto.content }); }
         delete env.origem;
         if (eggOf(env.nome)) env.turnos = 0;
-        E.pool.push({ id: crypto.randomUUID(), dono, slug, de: f.nome, pk: env, em: new Date().toISOString() });
+        E.pool.push({ id: crypto.randomUUID(), dono, slug, de: f.nome, tid: meuId, pk: env, em: new Date().toISOString() });
         mudouE = true;
       }
       d[K][i] = pk;   // o novo entra no lugar do que saiu
       if (slug !== SEM_LIMITE) { E.semana[slug] = Date.now(); mudouE = true; }
       hist = [`Wonder Trade: enviou ${rot(x)}, que estava em ${onde}`, `Wonder Trade: recebeu ${rot(pk)} de ${de}, em ${onde}`];
+      E.hist.push({ em: new Date().toISOString(), slug, teste, de: f.nome, tid: meuId, e: mini(x), r: mini(pk) });
+      E.hist = E.hist.slice(-500); mudouE = true;
       extra = { recebido: { pk, de, onde } };
     }
     if (action === 'wt_cancelar') {
@@ -252,7 +310,7 @@ exports.acao = async (action, b, res, ctx) => {
     if (action === 'wt_receber') {
       const t = E.fila.find(y => y.id === b.id && y.slug === slug);
       if (!t || !t.veio) throw erro('Nada para receber ainda.');
-      const onde = guardar(d, t.veio.pk);
+      const onde = guardar(d, marcarTroca(t.veio.pk));
       if (!onde) throw erro('Time e Box cheios. Libere um espaço primeiro.');
       E.fila.splice(E.fila.indexOf(t), 1);
       mudouE = true; hist = [`Wonder Trade: recebeu ${rot(t.veio.pk)} de ${t.veio.de}, em ${onde}`];
@@ -273,7 +331,7 @@ exports.acao = async (action, b, res, ctx) => {
       ch.push({ path: 'data/index.json', content: JSON.stringify(ctx.sortIdx(novo)) });
     }
     if (mudouE) ch.push({ path: ARQ, content: JSON.stringify(E) });
-    saida = { ...resumo(E, slug), ...extra, ficha: hist ? { nome: f.nome, foto: f.foto ?? null, banner: f.banner ?? null, d, atualizado_em: f.atualizado_em } : null };
+    saida = { ...resumo(E, slug, npc), ...extra, ficha: hist ? { nome: f.nome, foto: f.foto ?? null, banner: f.banner ?? null, d, atualizado_em: f.atualizado_em } : null };
     return ch;
   }, `wondertrade: ${action.slice(3)} (${slug})`);
 
