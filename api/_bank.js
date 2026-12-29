@@ -67,15 +67,49 @@ async function alterar(b, id, msg, fn, nova) {
     const c = arq ? JSON.parse(Buffer.from(arq.content, 'base64').toString('utf8')) : nova?.();
     if (!c) throw new Error('Conta não encontrada');
     c.banco = b; garantir(c);
-    const antes = JSON.stringify(c);
+    const antes = JSON.stringify(c), velhos = new Set(arq ? c.movs : []);
+    Object.defineProperty(c, 'arquivar', { value: [] }); // o que sair do extrato (não vai para o JSON da conta)
     const saida = fn(c);
     if (arq && JSON.stringify(c) === antes) return saida;
+    const agora = new Date().toISOString(); // timestamp real de cada lançamento novo (`data` continua no calendário do RPG)
+    for (const m of [...c.movs, ...c.arquivar]) if (!velhos.has(m)) m.ts ||= agora;
+    // primeiro grava o arquivo, só depois tira da conta; se o arquivo falhar, os lançamentos ficam no extrato
+    if (c.arquivar.length) {
+      try { await arquivar(b, id, c.arquivar); }
+      catch (e) { console.warn(`bank: arquivo ${b}/${id} falhou:`, e.message); c.movs.push(...c.arquivar); }
+    }
     const w = await gh(b, id, { method: 'PUT', body: JSON.stringify({ message: `${msg} (${b}/${id})`, sha: arq?.sha,
       content: Buffer.from(JSON.stringify(c, null, 1)).toString('base64') }) });
     if (w.ok) return saida;
     if (w.status !== 409 && w.status !== 422) throw new Error(`Gravação da conta: ${w.status}`); // 409/422 = mudou no meio
   }
   throw new Error('Banco ocupado, tente de novo');
+}
+
+// Lançamentos que saem do extrato vão para data/bank-arquivo/<banco>/<id>/<ano do RPG>.json (nada é apagado: KP Wrapped).
+// Histórico completo de um ano = esse arquivo + c.movs da conta.
+async function arquivar(b, id, movs) {
+  const anos = {};
+  for (const m of movs) (anos[String(m.data || '').slice(0, 4) || 'sem-data'] ||= []).push(m);
+  const chave = m => m.id || JSON.stringify(m);
+  for (const [ano, novos] of Object.entries(anos)) {
+    const url = `https://api.github.com/repos/${REPO}/contents/data/bank-arquivo/${b}/${id}/${ano}.json`;
+    const headers = { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json' };
+    let ok = false;
+    for (let t = 0; t < 4 && !ok; t++) {
+      const r = await fetch(url, { cache: 'no-store', headers });
+      if (!r.ok && r.status !== 404) throw new Error(`leitura ${r.status}`);
+      const arq = r.ok ? await r.json() : null;
+      const atual = arq ? JSON.parse(Buffer.from(arq.content, 'base64').toString('utf8')) : [];
+      const tem = new Set(atual.map(chave)), junto = [...novos.filter(m => !tem.has(chave(m))), ...atual]; // mais novo primeiro
+      if (junto.length === atual.length) { ok = true; break; }
+      const w = await fetch(url, { method: 'PUT', headers, body: JSON.stringify({ message: `bank: arquivo ${ano} (${b}/${id})`, sha: arq?.sha,
+        content: Buffer.from(JSON.stringify(junto)).toString('base64') }) });
+      if (w.ok) ok = true;
+      else if (w.status !== 409 && w.status !== 422) throw new Error(`gravação ${w.status}`);
+    }
+    if (!ok) throw new Error('arquivo ocupado');
+  }
 }
 
 // o RPG se passa 10 anos à frente
@@ -97,7 +131,8 @@ function aparar(c) {
   const [y, m, d] = hoje().split('-').map(Number);
   const corte = new Date(Date.UTC(y, m - 1 - MOVS_MESES, d)).toISOString().slice(0, 10);
   const i = c.movs.findIndex(x => (x.data || '9999-12-31') < corte); // 1º lançamento mais velho que o corte
-  c.movs.length = Math.min(c.movs.length, MOVS_MAX, Math.max(MOVS_MIN, i < 0 ? c.movs.length : i));
+  const fora = c.movs.splice(Math.min(MOVS_MAX, Math.max(MOVS_MIN, i < 0 ? c.movs.length : i)));
+  c.arquivar?.unshift(...fora); // vai para data/bank-arquivo (ver arquivar)
 }
 // `estorno` devolve um débito que não se concretizou: desfaz nas estatísticas em vez de contar como entrada
 function lancar(c, t, i, v, estorno) {

@@ -223,8 +223,8 @@ async function mudancaHist(readFile, parent, novas) {
   const mes = mesDe(novas[0].ts), path = `${PASTA}/${mes}.json`;
   let atual = [];
   try { const t = await readFile(path, parent); const j = t ? JSON.parse(t) : []; if (Array.isArray(j)) atual = j; } catch {}
-  const todas = atual.concat(novas).slice(-MAX_MES);
+  const todas = atual.concat(novas);   // nada é apagado (KP Wrapped); a tela recebe só as últimas MAX_MES
   return { path, content: JSON.stringify(todas) };
 }
 
-module.exports = { carregaEvo, diffFicha, entradas, eventosItens, mudancaHist, mesDe, PASTA };
+module.exports = { carregaEvo, diffFicha, entradas, eventosItens, mudancaHist, mesDe, PASTA, MAX_MES };

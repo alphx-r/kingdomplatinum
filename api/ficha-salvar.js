@@ -7,7 +7,7 @@
 const crypto = require('crypto');
 const { REPO, BRANCH, readFile, listDir, commit } = require('./_gh');
 const { aplicar } = require('./_itens');
-const { carregaEvo, diffFicha, entradas, eventosItens, mudancaHist } = require('./_historico');
+const { carregaEvo, diffFicha, entradas, eventosItens, mudancaHist, MAX_MES } = require('./_historico');
 const T = require('./_eventos');   // eventos (arquivo com "_" não conta como função na Vercel)
 const ST = require('./_staff');     // lista de acesso (chefe/ADM/MOD) — config.kp_staff
 const NP = require('./_npcs');       // NPCs do npcdex em JSON (data/npcs/...)
@@ -477,7 +477,10 @@ module.exports = async (req, res) => {
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) return res.status(400).json({ error: 'Mês inválido.' });
         const t = await readFile(`data/historico/${mes}.json`);
         res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=5');
-        return res.status(200).send(t || '[]');
+        let lista = []; try { lista = JSON.parse(t || '[]'); } catch {}
+        if (q.slug) return res.status(200).send(JSON.stringify(lista.filter(e => e && e.slug === String(q.slug))));   // KP Wrapped: o mês inteiro de um personagem
+        // o arquivo guarda tudo; a resposta leva só as mais recentes (limite de tamanho da Vercel)
+        return res.status(200).send(lista.length > MAX_MES ? JSON.stringify(lista.slice(-MAX_MES)) : t || '[]');
       }
       if (q.npcmigrar) { res.setHeader('Cache-Control', 'no-store'); return await NP.migrar(q, res); }
       if (q.cursos) return await AM.cursos(res);
