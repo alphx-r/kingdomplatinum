@@ -89,9 +89,10 @@ dialog[open]{display:grid;place-items:center}
   main{height:100dvh;min-height:0;justify-content:flex-start;padding:calc(20px + env(safe-area-inset-top)) 20px 20px}
   h1 img{max-height:18dvh;object-fit:contain}
   main>p{margin:8px 0 14px;font-size:17px}
-  #quem{flex:0 1 auto;min-height:0;display:grid;grid-auto-rows:minmax(0,82px);gap:12px;padding-bottom:8px}
-  #quem .per{grid-template-columns:auto 1fr;grid-template-rows:minmax(0,1fr);min-height:0;height:100%;padding:8px}
-  #quem .foto{width:auto;height:100%;aspect-ratio:1;min-height:0;font-size:32px}
+  #quem{flex:0 1 auto;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,190px));justify-content:center;align-content:start;gap:14px;overflow-y:auto;padding:4px 2px 12px}
+  #quem .per{display:flex;flex-direction:column;gap:8px;padding:9px;text-align:center}
+  #quem .foto{width:100%;height:auto;aspect-ratio:1;flex:0 0 auto;font-size:64px}
+  #quem .nome{align-self:stretch;font-size:18px}
 }
 .ic img:not([src]){display:none}
 .post{width:min(70%,260px);max-height:34dvh;object-fit:cover;border-radius:14px}
@@ -189,24 +190,47 @@ function tipoDinheiro(e, entrou) {
   return entrou ? 'ganho' : 'gasto';
 }
 function calcular(entradas) {
-  const r = { total: entradas.length, capturas: new Map(), bolas: new Map(), parceiros: new Map(), evolucoes: [], golpes: 0, ganho: 0, gasto: 0, enviado: 0, recebido: 0, ajusteMais: 0, ajusteMenos: 0, emprestimo: 0, itens: new Map(), conquistas: [], wtEnviou: [], wtRecebeu: [], meses: Array(12).fill(0) };
-  for (const e of entradas) {
+  const r = { total: entradas.length, capturas: new Map(), bolas: new Map(), parceiros: new Map(), evolucoes: [], golpes: 0, ganho: 0, gasto: 0, enviado: 0, recebido: 0, ajusteMais: 0, ajusteMenos: 0, emprestimo: 0, itens: new Map(), vendidos: new Map(), valorCompras: 0, valorVendas: 0, conquistas: [], wtEnviou: [], wtRecebeu: [], meses: Array(12).fill(0) };
+  r.ultimas = [];
+  for (const e of [...entradas].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts))) {
     const t = String(e.txt || '');
     let m;
     r.meses[new Date(Date.parse(e.ts) - 3 * 36e5).getUTCMonth()]++;
-    if ((m = t.match(/^Capturou (.+?)(?: lvl \d+)? com (.+?) \(/))) { soma(r.capturas, m[1]); soma(r.bolas, m[2]); }
-    else if ((m = t.match(/^Desfez a captura de (.+?)(?: lvl \d+)? \(/))) soma(r.capturas, m[1], -1);
+    if ((m = t.match(/^Capturou (.+?)(?: lvl \d+)? com (.+?) \(/))) { soma(r.capturas, m[1]); soma(r.bolas, m[2]); r.ultimas.push(m[1]); }
+    else if ((m = t.match(/^Desfez a captura de (.+?)(?: lvl \d+)? \(/))) { soma(r.capturas, m[1], -1); const k = r.ultimas.lastIndexOf(m[1]); if (k >= 0) r.ultimas.splice(k, 1); }
     else if ((m = t.match(/^Evoluiu: (.+?) → (.+?)(?: \(.*\))?$/))) { r.evolucoes.push([m[1], m[2]]); soma(r.parceiros, m[2]); }
     else if ((m = t.match(/^Editou (.+?): (.*)$/))) { soma(r.parceiros, especie(m[1])); const a = m[2].match(/^aprendeu (.+)$/); if (a) r.golpes += a[1].split(', ').length; }
     else if ((m = t.match(/^Dinheiro .*\(([+−-])([\d.]+)\)/))) r[tipoDinheiro(e, m[1] === '+')] += dinheiro(m[2]);
-    else if ((m = t.match(/^Comprou .* por ([\d.]+)$/)) || (m = t.match(/^Flying Táxi .*: C\$ ([\d.]+)/))) r.gasto += dinheiro(m[1]);
-    else if ((m = t.match(/^Usou (.+?)(?: \([^()]*\))?$/))) m[1].split(', ').forEach(x => { const i = x.match(/^(\d+)× (.+)$/); if (i) soma(r.itens, i[2], +i[1]); });
+    else if ((m = t.match(/^Comprou (.*) por ([\d.]+)$/))) {
+      r.gasto += dinheiro(m[2]);
+      r.valorCompras += dinheiro(m[2]);
+      m[1].split(', ').forEach(x => { const i = x.match(/^(\d+)\s*[×x]\s*(.+)$/); soma(r.itens, i ? i[2] : x, i ? +i[1] : 1); });
+    }
+    else if ((m = t.match(/^Flying Táxi .*: C\$ ([\d.]+)/))) r.gasto += dinheiro(m[1]);
     else if ((m = t.match(/^Ganhou (Insígnia|Ribbon|Pin|Honorário): (.+)$/))) r.conquistas.push(m[2]);
     else if ((m = t.match(/^Wonder Trade: enviou (.+?)(?:, que estava| \[)/))) r.wtEnviou.push(especie(m[1]));
     else if ((m = t.match(/^Wonder Trade: recebeu (.+?)(?: \[.*\])? de /))) r.wtRecebeu.push(especie(m[1]));
   }
   r.totalCapturas = [...r.capturas.values()].reduce((a, b) => a + Math.max(0, b), 0);
   return r;
+}
+
+/* ---- compras e vendas nas lojas: ficam na própria ficha (d.historico_lojas + legado d.historico_pokemart) ---- */
+async function comerciosLojas(slug) {
+  const [f, lojas] = await Promise.all([lerJson(`/api/ficha-salvar?slug=${encodeURIComponent(slug)}&_=${Date.now()}`), lerJson(`${KPDB}/stores/stores.json`)]);
+  const d = f?.d || {}, out = { compras: [], vendas: [], gasto: 0, ganho: 0 };
+  // lojas com moeda própria (ex.: Mega Shard): os itens contam no ranking, mas o valor não é C$
+  const outraMoeda = new Set((Array.isArray(lojas) ? lojas : []).filter(l => l.moeda_item).flatMap(l => [l.slug, ...(l.antigos || [])]));
+  const total = a => a.reduce((t, x) => t + (+x[1] || 0) * (+x[2] || 0), 0);
+  for (const h of [...(d.historico_lojas || []), ...(d.historico_pokemart || []).map(x => ({ l: 'pokemart', ...x }))]) {
+    if (!h || new Date(Date.parse(h.t) - 3 * 36e5).getUTCFullYear() !== Number(ANO)) continue;   // ano no horário de Brasília
+    const b = h.b || [], v = h.s || [];
+    out.compras.push(...b); out.vendas.push(...v);
+    if (outraMoeda.has(h.l)) continue;
+    if (b.length) out.gasto += total(b) - (+h.ed || 0) - (+h.vd || 0) - (+h.cp || 0);   // valor pago, já com descontos
+    out.ganho += total(v);
+  }
+  return out;
 }
 
 /* ---- bancos: saldo de hoje (conta + caixinhas) ---- */
@@ -294,9 +318,9 @@ async function bonusSeguidores(perfil) {
 async function pokegram(ficha) {
   const igual = v => encodeURIComponent(String(v).replace(/[\\%_*]/g, '\\$&'));
   let perfil;
-  // contas duplicadas: aqui fica a que vale
-  const certa = [ficha.nome, ficha.slug].some(v => nk(v).startsWith('luciel')) && 'luciel_rose';
-  for (const [campo, valor] of certa ? [['username', certa]] : [['name', ficha.nome], ['username', ficha.slug], ['username', nk(ficha.nome)]])
+  // contas duplicadas ou com username diferente do nome da ficha: aqui fica a que vale
+  const fixo = Object.entries({ luciel: 'luciel_rose', lincoln: 'lincoln_tp' }).find(([ini]) => [ficha.nome, ficha.slug].some(v => nk(v).startsWith(ini)))?.[1];
+  for (const [campo, valor] of fixo ? [['username', fixo]] : [['name', ficha.nome], ['username', ficha.slug], ['username', nk(ficha.nome)]])
     if ((perfil = (await pg(`users?select=id,rpg,is_npc,is_pokeet_secondary&${campo}=ilike.${igual(valor)}&order=id`))[0])) break;
   if (!perfil) return { semPerfil: true };
   const noAno = `user_id=eq.${perfil.id}&created_at=gte.${ANO}-01-01T03:00:00Z&created_at=lt.${ANO + 1}-01-01T03:00:00Z&order=created_at`;
@@ -328,7 +352,8 @@ const lista = (l, unidade, comImg, cry) => `<ol class="top">${l.map(([nome, q], 
 const listaItens = l => `<ol class="top">${l.map(([nome, q], k) => `<li><em>${k + 1}</em><b class="ic">${esc(nome[0])}<img data-item="${esc(nome)}" alt=""></b><span>${esc(nome)}</span><small>${n(q)}×</small></li>`).join('')}</ol>`;
 const olho = t => `<p class="olho">${t}</p>`, tit = t => `<h2 class="tit">${t}</h2>`, num = v => `<b class="num" data-num="${v}">${n(v)}</b>`;
 
-const CATS = ['Encontros', 'Capturas', 'Monetário', 'Atualizações', 'Pokégram', 'Itens mais utilizados', 'Mês mais movimentado'];
+const saldoLojas = r => { const s = r.valorVendas - r.valorCompras; return `${s < 0 ? '−' : s > 0 ? '+' : ''}C$ ${n(Math.abs(s))}`; };
+const CATS = ['Encontros', 'Capturas', 'Monetário', 'Atualizações', 'Pokégram', 'Compras e vendas', 'Mês mais movimentado'];
 function montar(r, ficha) {
   const c = [olho(`${esc(ficha.nome)}, seu ano acabou de ser processado.`) + `<b class="num abre">${ANO_RPG}</b>` + `<div class="cats">${CATS.map(t => `<span>${t}</span>`).join('')}</div>`];
   const cats = [''], inicio = [];
@@ -351,7 +376,8 @@ function montar(r, ficha) {
   if (r.totalCapturas) {
     const bola = ranking(r.bolas, 1)[0];
     c.push(olho('Você capturou') + num(r.totalCapturas) + tit('Pokémon') + (bola ? olho(`<span data-bola="${esc(bola[0])}">Sua bola favorita: ${esc(bola[0])}</span>`) : ''));
-    c.push(tit('Suas capturas mais frequentes') + lista(ranking(r.capturas), '×', true, true));
+    const ultimo = r.ultimas.at(-1);
+    if (ultimo) c.push(olho('Seu último capturado foi') + img(ultimo, true) + tit(esc(ultimo)));
   }
   fecha(1);
   const cs = v => `<b class="tit">C$ ${n(v)}</b>`;
@@ -384,7 +410,9 @@ function montar(r, ficha) {
     if (g.top) c.push(olho('Seu post mais curtido') + (g.foto ? `<img class="post" src="${esc(g.foto)}" alt="" onerror="this.remove()">` : '') + tit(`${n(g.top)} curtidas`));
   }
   fecha(4);
-  if (r.itens.size) c.push(tit('O que você mais usou') + listaItens(ranking(r.itens)));
+  if (r.itens.size) c.push(tit('O que você mais comprou') + listaItens(ranking(r.itens)) + olho(`Total em compras: C$ ${n(r.valorCompras)}`));
+  if (r.vendidos.size) c.push(tit('O que você mais vendeu') + listaItens(ranking(r.vendidos)) + olho(`Total em vendas: C$ ${n(r.valorVendas)}`));
+  if (r.itens.size || r.vendidos.size) c.push(olho('Saldo entre vendas e compras') + `<b class="tit">${saldoLojas(r)}</b>` + olho(`Vendas C$ ${n(r.valorVendas)} · Compras C$ ${n(r.valorCompras)}`));
   fecha(5);
   const max = Math.max(...r.meses), mes = r.meses.indexOf(max);
   c.push(olho('Seu mês mais agitado foi') + tit(MESES[mes]) + `<div class="meses">${r.meses.map((v, i) => `<div class="${i === mes ? 'max' : ''}"><i style="height:${v / max * 85}%"></i>${MESES[i][0]}</div>`).join('')}</div>`);
@@ -395,7 +423,7 @@ function montar(r, ficha) {
 }
 
 // pôsteres por categoria e cores de fundo
-const POSTERS = ['Geral', 'Encontros', 'Capturas', 'Monetário', 'Atualizações', 'Pokégram', 'Itens', 'Meses'];
+const POSTERS = ['Geral', 'Encontros', 'Capturas', 'Monetário', 'Atualizações', 'Pokégram', 'Compras', 'Vendas', 'Meses'];
 const FUNDOS = [['Vermelho', '#d9202a'], ['Preto', '#202024'], ['Azul', '#1f4fbf'], ['Verde', '#2f7d4a'], ['Roxo', '#6b3fa0'], ['Rosa', '#b81d63']];
 let poster = 'Geral', fundo = FUNDOS[0][1];
 const controlesPoster = () => `<div class="fila">${POSTERS.map(p => `<button data-poster="${p}" aria-pressed="${p === poster}">${p}</button>`).join('')}</div><div class="fila">${FUNDOS.map(([nome, cor]) => `<button class="cor" data-fundo="${cor}" style="background:${cor}" aria-label="Fundo ${nome}" aria-pressed="${cor === fundo}"></button>`).join('')}</div>`;
@@ -404,11 +432,12 @@ function dadosPoster(r) {
   const topo = (mapa, q = 5) => ranking(mapa, q).map(([nome, qtd], k) => [`${k + 1}º · ${n(qtd)}×`, nome]);
   const par = ranking(r.parceiros, 1)[0] || ranking(r.capturas, 1)[0];
   if (poster === 'Encontros') return v ? [['Encontrados', n(v.total)], ['Espécies', n(v.especies.size)], ['Rolagens', n(v.rolagens)], ['Raros', n(v.raros)], ['Raríssimos', n(v.rarissimos.length)], ['Shinies', n(v.shinies.length)], ['Lugar favorito', ranking(v.locais, 1)[0]?.[0] || '—'], ['Mais visto', ranking(v.especies, 1)[0]?.[0] || '—']] : [];
-  if (poster === 'Capturas') return r.totalCapturas ? [['Capturas', n(r.totalCapturas)], ['Bola favorita', ranking(r.bolas, 1)[0]?.[0] || '—'], ...topo(r.capturas)] : [];
+  if (poster === 'Capturas') return r.totalCapturas ? [['Capturas', n(r.totalCapturas)], ['Bola favorita', ranking(r.bolas, 1)[0]?.[0] || '—'], ['Último capturado', r.ultimas.at(-1) || '—']] : [];
   if (poster === 'Monetário') return [['Ganhos', `C$ ${n(r.ganho)}`], ['Gastos', `C$ ${n(r.gasto)}`], ['Enviado', `C$ ${n(r.enviado)}`], ['Recebido', `C$ ${n(r.recebido)}`], ['Empréstimos', `C$ ${n(r.emprestimo)}`], ...(r.bancos || []).map(([nome, total]) => [nome, `C$ ${n(total)}`])];
   if (poster === 'Atualizações') return [['Atualizações', n(r.total)], ['Evoluções', n(r.evolucoes.length)], ['Golpes novos', n(r.golpes)], ['Conquistas', n(r.conquistas.length)], ['Wonder Trades', n(r.wtRecebeu.length)], ['Parceiro do ano', par ? par[0] : '—']];
   if (poster === 'Pokégram') { const g = r.pg; return g && !g.semPerfil ? [['Posts', n(g.posts)], ['Pokeets', n(g.pokeets)], ['Seguidores', n(g.seguidores)], ['Curtidas', n(g.curtidas)], ['Comentários', n(g.comentarios)], ['Recorde de curtidas', n(g.top || 0)]] : []; }
-  if (poster === 'Itens') return topo(r.itens, 8);
+  if (poster === 'Compras') return r.itens.size ? [...topo(r.itens, 6), ['Total em compras', `C$ ${n(r.valorCompras)}`], ['Saldo', saldoLojas(r)]] : [];
+  if (poster === 'Vendas') return r.vendidos.size ? [...topo(r.vendidos, 6), ['Total em vendas', `C$ ${n(r.valorVendas)}`], ['Saldo', saldoLojas(r)]] : [];
   if (poster === 'Meses') return r.meses.map((q, k) => [MESES[k], n(q)]);
   return [['Encontrados', v ? n(v.total) : '—'], ['Capturas', n(r.totalCapturas)], ['Evoluções', n(r.evolucoes.length)], ['Golpes novos', n(r.golpes)], ['Wonder Trades', n(r.wtRecebeu.length)], ['Conquistas', n(r.conquistas.length)], ['Parceiro do ano', par ? par[0] : '—'], ['Mês mais agitado', mes]];
 }
@@ -538,9 +567,23 @@ const DURA = 6000;
 /* transições: formas cobrem a tela, a cena troca por baixo e elas saem */
 const semMovimento = matchMedia('(prefers-reduced-motion:reduce)');
 let trocando = false;
+// esferas: três "bloops" (um por círculo) e um estalo de Poké Bola quando abrem
+function somEsferas() {
+  if (audio.state === 'suspended') audio.resume?.().catch(() => {});
+  const bloop = (quando, de, para, dura, volume) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(de, quando); o.frequency.exponentialRampToValueAtTime(para, quando + dura);
+    g.gain.setValueAtTime(volume, quando); g.gain.exponentialRampToValueAtTime(.001, quando + dura);
+    o.connect(g).connect(saida); o.start(quando); o.stop(quando + dura);
+  };
+  const t = audio.currentTime;
+  [180, 260, 360].forEach((hz, k) => bloop(t + k * .08, hz, hz * 2.6, .14, .28));
+  bloop(t + .42, 1600, 200, .09, .3); nota(96, t + .47, .18, 'square', .04);
+}
 // "vush": vento (ruído filtrado que sobe e desce) + dois bipes
-function somTransicao() {
+function somTransicao(tipo) {
   if (!audio) return;
+  if (tipo === 0) return somEsferas();
   if (audio.state === 'suspended') audio.resume?.().catch(() => {});
   const t = audio.currentTime, dura = .5, buf = audio.createBuffer(1, Math.ceil(audio.sampleRate * dura), audio.sampleRate), d = buf.getChannelData(0);
   for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
@@ -553,7 +596,7 @@ function somTransicao() {
 }
 async function mudar(k) {
   if (trocando || k < 0 || k >= cenas.length || k === i) return;
-  somTransicao();
+  somTransicao(k % 3);
   if (semMovimento.matches) return ir(k);
   trocando = true; pausado = false;
   const tipo = k % 3, cores = CORES[k % CORES.length], caixa = $('trans');
@@ -661,8 +704,8 @@ function carregar(ficha) {
   if (item) return item;
   item = { feitos: 0, falhou: false, aviso: () => {} };
   const passo = () => { item.feitos++; item.aviso(); };
-  item.dados = Promise.all([historico(ficha.slug, passo), rolagens(ficha.nome).catch(() => { item.falhou = true; return []; }).then(x => { passo(); return x; }), pokegram(ficha).catch(() => { item.semPg = true; return null; }).then(x => { passo(); return x; }), bancos(ficha.slug).catch(() => { item.semBanco = true; return []; })]);
-  item.dados.then(() => { if (item.falhou || item.semPg || item.semBanco) cache.delete(ficha.slug); }, () => cache.delete(ficha.slug));
+  item.dados = Promise.all([historico(ficha.slug, passo), rolagens(ficha.nome).catch(() => { item.falhou = true; return []; }).then(x => { passo(); return x; }), pokegram(ficha).catch(() => { item.semPg = true; return null; }).then(x => { passo(); return x; }), bancos(ficha.slug).catch(() => { item.semBanco = true; return []; }), comerciosLojas(ficha.slug).catch(() => { item.semLojas = true; return { compras: [], vendas: [], gasto: 0, ganho: 0 }; })]);
+  item.dados.then(() => { if (item.falhou || item.semPg || item.semBanco || item.semLojas) cache.delete(ficha.slug); }, () => cache.delete(ficha.slug));
   cache.set(ficha.slug, item);
   return item;
 }
@@ -676,10 +719,13 @@ async function abrir(ficha) {
   item.aviso = () => { barra.value = item.feitos; };
   item.aviso(); tela.hidden = false;
   try {
-    const [entradas, rows, perfilPg, contas] = await item.dados, falhou = item.falhou;
+    const [entradas, rows, perfilPg, contas, lojas] = await item.dados, falhou = item.falhou;
     tela.hidden = true;
     if (!entradas.length && !rows.length) { sairTelaCheia(); $('aviso').textContent = `${ficha.nome} ainda não tem registros em ${ANO_RPG}.`; return; }
     atual = { r: { ...calcular(entradas), vistos: calcularRolagens(rows), pg: perfilPg, bancos: contas }, ficha };
+    lojas.compras.forEach(([nome, qtd]) => soma(atual.r.itens, nome, +qtd || 1));
+    lojas.vendas.forEach(([nome, qtd]) => soma(atual.r.vendidos, nome, +qtd || 1));
+    atual.r.valorCompras += lojas.gasto; atual.r.valorVendas += lojas.ganho;
     cenas = montar(atual.r, ficha);
     $('aviso').textContent = falhou ? 'As rolagens não carregaram agora: o resumo está sem os Pokémon encontrados.' : `Seu ano de ${ANO_RPG} está pronto.`;
     await telaCheia; pausado = false; show.showModal(); ir(0);
