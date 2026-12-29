@@ -12,6 +12,9 @@ const CHANCES = { 3: { 3: 50 }, 4: { 4: 30, 3: 40 } };   // 3 = raro, 4 = rarís
 const SEM_RARIDADE = 3;     // Pokémon sem encontro cadastrado conta como raro
 const EXTRA_LENDARIOS = []; // lendários de Nendo (nomes)
 const EXTRA_STARTERS = [];  // iniciais de Nendo (nomes, linha inteira)
+const ACIMA = 5;            // o nível recebido sai entre 1 e o enviado + 5 (máx. 100)
+const FUSO = 3 * 3600e3;    // horário de Brasília (UTC-3); a semana vai de domingo a sábado
+const SEM_LIMITE = 'playerzero';   // ficha de teste: sem limite semanal
 
 const ARQ = 'data/wondertrade.json';
 const POKEDEX = 'https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/pokemon.json';
@@ -52,6 +55,27 @@ function bloqueio(x) {
   return null;
 }
 
+// ---- limite semanal ----
+function inicioSemana(ms = Date.now()) {
+  const l = new Date(ms - FUSO);
+  return Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate() - l.getUTCDay()) + FUSO;
+}
+// 0 = pode trocar; senão, quando libera (próximo domingo 00:00)
+const esperaDe = (E, slug) => slug !== SEM_LIMITE && E.semana[slug] >= inicioSemana() ? inicioSemana() + 7 * 864e5 : 0;
+
+// ---- nível ----
+// nível mínimo de um evoluído (maior "Lv N" no caminho da evolução); 0 = sem mínimo
+function nivelMinimoEvo(p) {
+  const c = Array.isArray(p.evolucoes) ? p.evolucoes : [];
+  let i = c.findIndex(e => String(e.id) === String(p.id)), min = 0;
+  for (let g = 0; g < 10 && c[i] && c[i].from; g++) {
+    const m = String(c[i].method || '').trim().match(/^(?:lv|lvl|level)?\s*\.?\s*(\d+)$/i);
+    if (m) min = Math.max(min, +m[1]);
+    i = c[i].from - 1;
+  }
+  return min;
+}
+
 // ---- raridade e sorteio ----
 const NIVEL = { comum: 1, incomum: 2, raro: 3, rarissimo: 4 };
 const RAR_EGG = ['common', 'uncommon', 'rare', 'ultrarare'];
@@ -76,7 +100,7 @@ async function pokedex() {
     const nome = p.name || p.nome, n = media(p);
     if (!nome || !n) continue;
     chaves(nome).forEach(k => nivel.set(k, n));
-    if (p.approved !== false && !temEspecie(nome, LENDARIOS) && !temEspecie(nome, STARTERS)) lista.push({ nome, n });
+    if (p.approved !== false && !temEspecie(nome, LENDARIOS) && !temEspecie(nome, STARTERS)) lista.push({ nome, n, min: nivelMinimoEvo(p) });
   }
   return cache = { t: Date.now(), nivel, lista };
 }
@@ -92,19 +116,27 @@ function sortearPara(x, dex, pool) {
   let r = crypto.randomInt(100), alvo = 0;
   for (const [tier, pct] of Object.entries(CHANCES[n] || {})) { if (r < pct) { alvo = +tier; break; } r -= pct; }
   alvo = alvo || 1 + crypto.randomInt(2);
-  // primeiro, um Pokémon de outro player: mesma raridade e nível entre o enviado e +10
+  // teto = nível enviado + 5
   const nv = y => parseInt(y.level) || 1;
-  const reais = pool.filter(p => !!eggOf(p.pk.nome) === !!ovo && raridadeDe(p.pk, dex) === alvo && (ovo || (nv(p.pk) >= nv(x) && nv(p.pk) <= nv(x) + 10)));
+  const teto = Math.min(100, nv(x) + ACIMA);
+  // primeiro, um Pokémon de outro player: mesma raridade e nível dentro da faixa
+  const reais = pool.filter(p => !!eggOf(p.pk.nome) === !!ovo && raridadeDe(p.pk, dex) === alvo && (ovo || (nv(p.pk) <= teto)));
   if (reais.length) { const p = sorteia(reais); return { pk: p.pk, de: p.de, origem: p }; }
-  const cand = dex.lista.filter(p => p.n === alvo);
+  // evoluídos só a partir do nível em que evoluem (egg não tem essa trava)
+  const serve = p => ovo || p.min <= teto;
+  let cand = dex.lista.filter(p => p.n === alvo && serve(p));
+  if (!cand.length) cand = dex.lista.filter(serve);
   if (!cand.length) throw erro('Nenhum Pokémon disponível para o sorteio.', 500);
-  const nome = sorteia(cand).nome;
+  const esc = sorteia(cand), nome = esc.nome;
   const pk = ovo ? { nome: `Mystery Egg (${nome})`, rar: RAR_EGG[alvo - 1], turnos: 0 } : { nome };
-  if (!ovo && x.level) pk.level = String(Math.min(100, (parseInt(x.level) || 1) + crypto.randomInt(11)));   // até +10 níveis
+  if (!ovo) {
+    const min = Math.max(1, esc.min);
+    pk.level = String(min + crypto.randomInt(teto - min + 1));
+  }
   return { pk: { ...pk, ot: 'Wonder Trade' }, de: 'Wonder Trade' };
 }
 
-const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [] }; } catch { return { pool: [], fila: [] }; } };
+const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [], semana: j.semana || {} }; } catch { return { pool: [], fila: [], semana: {} }; } };
 // trocas antigas: entrega um Pokémon de OUTRO player para cada lugar da fila que ainda espera
 function casar(E) {
   let mudou = false;
@@ -123,6 +155,8 @@ function casar(E) {
 }
 const resumo = (E, slug) => ({
   noDeposito: E.pool.length,
+  espera: esperaDe(E, slug),
+  agora: Date.now(),
   minhas: E.fila.filter(t => t.slug === slug).map(t => ({ id: t.id, pronto: !!t.veio, enviado: t.pk, aindaNoDeposito: E.pool.some(p => p.id === t.id), em: t.em })),
 });
 
@@ -184,6 +218,7 @@ exports.acao = async (action, b, res, ctx) => {
       if (!x || x.nome !== b.nome) throw erro('Esse slot mudou. Recarregue a ficha.');
       const motivo = bloqueio(x);
       if (motivo) throw erro(motivo);
+      if (esperaDe(E, slug)) throw erro('Você já fez a troca desta semana. A próxima libera no domingo.');
       const teste = slug === 'playerzero';   // ficha de teste não mexe no depósito dos players
       const dono = String(f.player_id ?? slug);
       const { pk, de, origem } = sortearPara(x, dex, teste ? [] : E.pool.filter(p => p.dono !== dono));
@@ -202,6 +237,7 @@ exports.acao = async (action, b, res, ctx) => {
         mudouE = true;
       }
       d[K][i] = pk;   // o novo entra no lugar do que saiu
+      if (slug !== SEM_LIMITE) { E.semana[slug] = Date.now(); mudouE = true; }
       hist = [`Wonder Trade: enviou ${rot(x)}, que estava em ${onde}`, `Wonder Trade: recebeu ${rot(pk)} de ${de}, em ${onde}`];
       extra = { recebido: { pk, de, onde } };
     }

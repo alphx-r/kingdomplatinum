@@ -123,6 +123,22 @@ h1{letter-spacing:2px;background:linear-gradient(90deg,#fff,var(--ciano),#fff) 0
 #corpo{grid-template-columns:minmax(0,1fr)}
 /* a porcentagem da troca fica dentro do botão da Poké Bola, no centro da diagonal */
 [data-f=vem][data-duplo="1"] .legenda{top:50%;bottom:auto;left:50%;right:auto;transform:translate(-50%,-50%);min-height:0;margin:0;line-height:1;color:#fff;text-shadow:0 0 8px #4fe3ff;font:700 12px monospace}
+.espera{text-align:center;padding:24px 12px;overflow:hidden}.espera>small{color:var(--mudo)}
+.status{margin:0 0 14px;font:700 11px monospace;letter-spacing:3px;text-transform:uppercase;color:var(--rosa);animation:alerta 1.6s ease-in-out infinite}
+.nucleo{position:relative;width:132px;height:132px;margin:0 auto 16px;display:grid;place-items:center}
+.nucleo::before,.nucleo::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px dashed var(--ciano);opacity:.6;animation:gira 14s linear infinite}
+.nucleo::after{inset:9px;border:2px solid;border-color:var(--rosa) #0000;animation:gira 2.4s linear infinite reverse}
+.nucleo i{width:92px;height:92px;background:var(--bola) center/contain no-repeat;animation:alerta 2.4s ease-in-out infinite}
+#relogio{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-width:460px;margin:14px auto}
+.anel{position:relative;aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.anel::before{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--ciano) calc(var(--p)*1turn),#2a439866 0);-webkit-mask:radial-gradient(closest-side,#0000 82%,#000 84%);mask:radial-gradient(closest-side,#0000 82%,#000 84%);filter:drop-shadow(0 0 5px #4fe3ff)}
+.anel[data-k=s]::before{background:conic-gradient(var(--rosa) calc(var(--p)*1turn),#2a439866 0);filter:drop-shadow(0 0 5px #ff6ad5)}
+.anel b{font:700 clamp(22px,7vw,36px)/1 monospace;text-shadow:0 0 10px #4fe3ff}
+.anel small{font:700 9px monospace;letter-spacing:2px;text-transform:uppercase;color:var(--mudo)}
+.carga-barra{max-width:460px;height:10px;margin:0 auto;border:1px solid var(--linha);padding:2px}
+.carga-barra i{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--ciano) 0 6px,#0000 6px 9px)}
+.pct{margin:6px 0 14px;font:700 11px monospace;letter-spacing:2px;color:var(--ciano)}
+@keyframes alerta{50%{opacity:.45}}
 </style>
 </head>
 <body>
@@ -177,6 +193,7 @@ async function api(action, extra) {
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(j?.error || 'HTTP ' + r.status);
   if (j.ficha) Object.assign(ficha.d, { time: j.ficha.time, box: j.ficha.box, inventario: j.ficha.inventario });
+  if (j.espera) j.ate = Date.now() + j.espera - j.agora;   // imune ao relógio errado do aparelho
   return estado = j;
 }
 const falha = e => { $('erro').textContent = e.message; $('erro').hidden = false; };
@@ -357,14 +374,37 @@ function desenha() {
   const l = lista(aba), x = sel && ficha.d[sel.k]?.[sel.i]?.nome ? ficha.d[sel.k][sel.i] : null;
   if (!x) sel = null;
   const temPoketch = (ficha.d.inventario || []).some(i => i && /^poke?tch/.test(nk(i.nome)));
+  const aguarda = estado.ate > Date.now();
   $('corpo').innerHTML = !temPoketch ? '<p class="painel">Este personagem não tem o <b>Pokétch</b>. Adicione o item na Bag da ficha para usar o Wonder Trade.</p>' : `
-  <section class="painel"><div class="topo"><h2>Escolha quem vai partir</h2><div class="abas">${['time', 'box'].map(k => `<button data-a="aba" data-k="${k}" class="${k === aba ? 'on' : ''}">${k === 'time' ? 'Time' : 'Box'} ${lista(k).length}</button>`).join('')}</div></div>
-    <div class="caixa">${l.map(o => `<button class="slot${sel && sel.k === o.k && sel.i === o.i ? ' on' : ''}" data-a="sel" data-k="${o.k}" data-i="${o.i}" title="${nome(o.x)}">${img(o.x)}<span>${esc(o.x.apelido || o.x.nome)}</span></button>`).join('') || '<small>Nenhum Pokémon aqui.</small>'}</div></section>
+  ${aguarda ? `<section class="painel espera"><p class="status">◉ Cápsula em recarga</p>
+    <div class="nucleo"><i></i></div><h2>Próxima troca em</h2>
+    <div id="relogio" role="timer">${[['d','dias',7],['h','horas',24],['m','min',60],['s','seg',60]].map(([k,r,max]) => `<div class="anel" data-k="${k}" data-max="${max}"><b></b><small>${r}</small></div>`).join('')}</div>
+    <div class="carga-barra"><i id="barra"></i></div><p class="pct" id="pct"></p>
+    <small>Uma troca por semana. Libera no domingo, às 00:00 (horário de Brasília).</small></section>` : `<section class="painel"><div class="topo"><h2>Escolha quem vai partir</h2><div class="abas">${['time', 'box'].map(k => `<button data-a="aba" data-k="${k}" class="${k === aba ? 'on' : ''}">${k === 'time' ? 'Time' : 'Box'} ${lista(k).length}</button>`).join('')}</div></div>
+    <div class="caixa">${l.map(o => `<button class="slot${sel && sel.k === o.k && sel.i === o.i ? ' on' : ''}" data-a="sel" data-k="${o.k}" data-i="${o.i}" title="${nome(o.x)}">${img(o.x)}<span>${esc(o.x.apelido || o.x.nome)}</span></button>`).join('') || '<small>Nenhum Pokémon aqui.</small>'}</div></section>`}
   <div class="lado"${estado.minhas.length ? '' : ' hidden'}>
     
     ${estado.minhas.length ? `<section class="painel"><div class="topo"><h2>Trocas antigas</h2></div>${estado.minhas.map(t => `<div class="linha">${img(t.enviado)}<div>${nome(t.enviado)}<small>${t.pronto ? 'Alguém chegou para você!' : t.aindaNoDeposito ? 'Esperando outro treinador' : 'Já partiu. O seu vem logo'}</small></div>${t.pronto ? `<button class="go" data-a="receber" data-id="${esc(t.id)}">Abrir</button>` : t.aindaNoDeposito ? `<button data-a="cancelar" data-id="${esc(t.id)}">Cancelar</button>` : ''}</div>`).join('') || '<small>Nenhuma troca em andamento.</small>'}</section>` : ''}
   </div>`;
   pinta($('corpo'));
+  contar();
+}
+let tique;
+function contar() {
+  clearTimeout(tique);
+  const el = $('relogio'); if (!el) return;
+  const s = Math.ceil((estado.ate - Date.now()) / 1000);
+  if (s <= 0) return desenha();
+  const v = { d: Math.floor(s / 86400), h: Math.floor(s / 3600) % 24, m: Math.floor(s / 60) % 60, s: s % 60 };
+  el.querySelectorAll('.anel').forEach(a => {
+    const n = v[a.dataset.k];
+    a.style.setProperty('--p', n / a.dataset.max);
+    a.querySelector('b').textContent = String(n).padStart(2, '0');
+  });
+  const pct = Math.min(100, Math.max(0, 100 - s / 6048));   // 604800 s = 1 semana
+  $('barra').style.width = pct + '%';
+  $('pct').textContent = `RECARGA ${pct.toFixed(2)}%`;
+  tique = setTimeout(contar, 1000);
 }
 function abre(html) { const d = $('dlg'); d.innerHTML = html; d.showModal(); pinta(d); }
 
@@ -376,7 +416,7 @@ $('corpo').onclick = e => {
   if (a === 'cancelar') return fazer('wt_cancelar', { id: b.dataset.id });
   sel = { k: b.dataset.k, i: +b.dataset.i };
   const x = ficha.d[sel.k][sel.i];
-  abre(`${img(x)}<h3>Enviar ${nome(x)}?</h3><p>Você recebe outro Pokémon na hora. A troca não pode ser desfeita.${x.item ? ` O item <b>${esc(x.item)}</b> vai junto.` : ''}</p><div class="acoes"><button data-a="fechar">Voltar</button><button class="go" data-a="confirmar">Enviar</button></div>`);
+  abre(`${img(x)}<h3>Enviar ${nome(x)}?</h3><p>Você recebe outro Pokémon na hora. A troca não pode ser desfeita.${slug === 'playerzero' ? '' : ' Só há uma troca por semana.'}${x.item ? ` O item <b>${esc(x.item)}</b> vai junto.` : ''}</p><div class="acoes"><button data-a="fechar">Voltar</button><button class="go" data-a="confirmar">Enviar</button></div>`);
   $('dlg').dataset.envio = JSON.stringify({ k: sel.k, i: sel.i, nome: x.nome });
 };
 $('dlg').onclick = e => {
