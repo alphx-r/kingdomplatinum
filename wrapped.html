@@ -121,8 +121,14 @@ dialog[open]{display:grid;place-items:center}
 .banco span{font-weight:700;font-size:16px}
 .banco strong{font:700 clamp(30px,8vw,42px)/1.1 "Chakra Petch",sans-serif}
 .banco small{font-weight:700;font-size:13px;padding:4px 12px;border:2px dashed #17171a66;border-radius:99px}
-.banco em{font-style:normal;font-weight:700;font-size:12px;padding:4px 12px;border-radius:99px;background:#17171a;color:#fff}
 .banco.maior{outline:4px solid #f8c31c}
+.fila{display:flex;gap:8px;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:4px;justify-content:safe center;flex:0 0 auto}
+#cena>.acoes,#cena>.fila{flex-direction:row;flex-wrap:nowrap;justify-content:safe center}
+#cena .fila button{flex:0 0 auto;padding:8px 14px;font-size:13px}
+#cena .fila button[aria-pressed=true]{background:#f4f4f0;color:#17171a}
+#cena .fila .cor{width:30px;height:30px;padding:0;border-radius:50%;border:2px solid #fff8}
+#cena .fila .cor[aria-pressed=true]{color:#fff;outline:3px solid #fff;outline-offset:-1px;border-color:#17171a}
+#cena #resumo{max-height:calc(100dvh - 270px);min-height:0}
 @keyframes gira{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
 </style>
@@ -357,7 +363,7 @@ function montar(r, ficha) {
   const bc = r.bancos || [];
   if (bc.length) {
     const empate = bc.length > 1 && bc[0][1] === bc[1][1];
-    c.push(olho('Onde está o seu dinheiro hoje') + `<div class="bancos">${bc.map(([nome, v, caixas], k) => `<div class="banco${!k && !empate ? ' maior' : ''}">${!k && !empate && bc.length > 1 ? '<em>Guarda mais aqui</em>' : ''}<span>${nome}</span><strong>C$ ${n(v)}</strong>${caixas.map(x => `<small>Caixinha ${esc(x.nome)}: C$ ${n(+x.saldo || 0)}</small>`).join('')}</div>`).join('')}</div>`);
+    c.push(olho('Onde está o seu dinheiro hoje') + `<div class="bancos">${bc.map(([nome, v, caixas], k) => `<div class="banco${!k && !empate ? ' maior' : ''}"><span>${nome}</span><strong>C$ ${n(v)}</strong>${caixas.map(x => `<small>Caixinha ${esc(x.nome)}: C$ ${n(+x.saldo || 0)}</small>`).join('')}</div>`).join('')}</div>` + (bc.length > 1 ? olho(empate ? 'Metade em cada banco' : `Você guarda mais no ${bc[0][0]}`) : ''));
   }
   fecha(2);
   c.push(olho('Sua ficha registrou') + num(r.total) + tit('atualizações neste ano'));
@@ -373,9 +379,9 @@ function montar(r, ficha) {
   else if (g.semPerfil) c.push(tit('Pokégram') + olho(`Nenhum perfil com o nome ${esc(ficha.nome)}.`));
   else {
     c.push(olho('No Pokégram você publicou') + num(g.posts) + tit(g.posts === 1 ? 'post' : 'posts') + olho(`e ${n(g.pokeets)} pokeets`));
+    c.push(olho('Hoje você tem') + num(g.seguidores) + tit('seguidores'));
     if (g.posts) c.push(olho('Seus posts do ano receberam') + num(g.curtidas) + tit('curtidas') + olho(`e ${n(g.comentarios)} comentários`));
     if (g.top) c.push(olho('Seu post mais curtido') + (g.foto ? `<img class="post" src="${esc(g.foto)}" alt="" onerror="this.remove()">` : '') + tit(`${n(g.top)} curtidas`));
-    c.push(olho('Hoje você tem') + num(g.seguidores) + tit('seguidores'));
   }
   fecha(4);
   if (r.itens.size) c.push(tit('O que você mais usou') + listaItens(ranking(r.itens)));
@@ -383,11 +389,29 @@ function montar(r, ficha) {
   const max = Math.max(...r.meses), mes = r.meses.indexOf(max);
   c.push(olho('Seu mês mais agitado foi') + tit(MESES[mes]) + `<div class="meses">${r.meses.map((v, i) => `<div class="${i === mes ? 'max' : ''}"><i style="height:${v / max * 85}%"></i>${MESES[i][0]}</div>`).join('')}</div>`);
   fecha(6);
-  c.push('<canvas id="resumo" width="1080" height="1920"></canvas><div class="acoes"><button data-copiar>Copiar imagem</button><button data-baixar>Salvar imagem</button></div>');
+  c.push('<canvas id="resumo" width="1080" height="1920"></canvas>' + controlesPoster() + '<div class="acoes"><button data-copiar>Copiar imagem</button><button data-baixar>Salvar imagem</button></div>');
   cats.push('');
   return Object.assign(c, { cats, inicio });
 }
 
+// pôsteres por categoria e cores de fundo
+const POSTERS = ['Geral', 'Encontros', 'Capturas', 'Monetário', 'Atualizações', 'Pokégram', 'Itens', 'Meses'];
+const FUNDOS = [['Vermelho', '#d9202a'], ['Preto', '#202024'], ['Azul', '#1f4fbf'], ['Verde', '#2f7d4a'], ['Roxo', '#6b3fa0'], ['Rosa', '#b81d63']];
+let poster = 'Geral', fundo = FUNDOS[0][1];
+const controlesPoster = () => `<div class="fila">${POSTERS.map(p => `<button data-poster="${p}" aria-pressed="${p === poster}">${p}</button>`).join('')}</div><div class="fila">${FUNDOS.map(([nome, cor]) => `<button class="cor" data-fundo="${cor}" style="background:${cor}" aria-label="Fundo ${nome}" aria-pressed="${cor === fundo}"></button>`).join('')}</div>`;
+function dadosPoster(r) {
+  const v = r.vistos, mes = MESES[r.meses.indexOf(Math.max(...r.meses))];
+  const topo = (mapa, q = 5) => ranking(mapa, q).map(([nome, qtd], k) => [`${k + 1}º · ${n(qtd)}×`, nome]);
+  const par = ranking(r.parceiros, 1)[0] || ranking(r.capturas, 1)[0];
+  if (poster === 'Encontros') return v ? [['Encontrados', n(v.total)], ['Espécies', n(v.especies.size)], ['Rolagens', n(v.rolagens)], ['Raros', n(v.raros)], ['Raríssimos', n(v.rarissimos.length)], ['Shinies', n(v.shinies.length)], ['Lugar favorito', ranking(v.locais, 1)[0]?.[0] || '—'], ['Mais visto', ranking(v.especies, 1)[0]?.[0] || '—']] : [];
+  if (poster === 'Capturas') return r.totalCapturas ? [['Capturas', n(r.totalCapturas)], ['Bola favorita', ranking(r.bolas, 1)[0]?.[0] || '—'], ...topo(r.capturas)] : [];
+  if (poster === 'Monetário') return [['Ganhos', `C$ ${n(r.ganho)}`], ['Gastos', `C$ ${n(r.gasto)}`], ['Enviado', `C$ ${n(r.enviado)}`], ['Recebido', `C$ ${n(r.recebido)}`], ['Empréstimos', `C$ ${n(r.emprestimo)}`], ...(r.bancos || []).map(([nome, total]) => [nome, `C$ ${n(total)}`])];
+  if (poster === 'Atualizações') return [['Atualizações', n(r.total)], ['Evoluções', n(r.evolucoes.length)], ['Golpes novos', n(r.golpes)], ['Conquistas', n(r.conquistas.length)], ['Wonder Trades', n(r.wtRecebeu.length)], ['Parceiro do ano', par ? par[0] : '—']];
+  if (poster === 'Pokégram') { const g = r.pg; return g && !g.semPerfil ? [['Posts', n(g.posts)], ['Pokeets', n(g.pokeets)], ['Seguidores', n(g.seguidores)], ['Curtidas', n(g.curtidas)], ['Comentários', n(g.comentarios)], ['Recorde de curtidas', n(g.top || 0)]] : []; }
+  if (poster === 'Itens') return topo(r.itens, 8);
+  if (poster === 'Meses') return r.meses.map((q, k) => [MESES[k], n(q)]);
+  return [['Encontrados', v ? n(v.total) : '—'], ['Capturas', n(r.totalCapturas)], ['Evoluções', n(r.evolucoes.length)], ['Golpes novos', n(r.golpes)], ['Wonder Trades', n(r.wtRecebeu.length)], ['Conquistas', n(r.conquistas.length)], ['Parceiro do ano', par ? par[0] : '—'], ['Mês mais agitado', mes]];
+}
 async function cartao(r, ficha) {
   const c = $('resumo'); if (!c) return;
   await document.fonts.ready;
@@ -396,20 +420,25 @@ async function cartao(r, ficha) {
   const g = c.getContext('2d');
   const H = deitado.matches, W = H ? 1920 : 1080, A = H ? 1080 : 1920;
   c.width = W; c.height = A;
-  g.fillStyle = '#d9202a'; g.fillRect(0, 0, W, A);
-  for (const [x, y, raio, cor] of [[W - 30, 60, 380, '#17171a'], [20, A - 30, 260, '#17171a'], [20, A - 30, 170, '#f4f4f0']]) { g.fillStyle = cor; g.beginPath(); g.arc(x, y, raio, 0, 7); g.fill(); }
+  g.fillStyle = fundo; g.fillRect(0, 0, W, A);
+  for (const [x, y, raio, cor] of [[W - 30, 60, 380, fundo === '#202024' ? '#d9202a' : '#17171a'], [20, A - 30, 260, fundo === '#202024' ? '#d9202a' : '#17171a'], [20, A - 30, 170, '#f4f4f0']]) { g.fillStyle = cor; g.beginPath(); g.arc(x, y, raio, 0, 7); g.fill(); }
   g.textAlign = 'center';
   const escreve = (t, y, px, cor = '#fff', fonte = 'Exo 2', peso = 900, x = W / 2, larg = 960) => { g.fillStyle = cor; g.font = `${peso} ${px}px "${fonte}", sans-serif`; g.fillText(t, x, y, larg); };
   const lw = H ? 700 : 880, lh = lw * logo.naturalHeight / logo.naturalWidth;
   if (lh) g.drawImage(logo, (W - lw) / 2, (H ? 200 : 250) - lh, lw, lh);
   else escreve('KP WRAPPED', H ? 190 : 230, 110, '#fff', 'Chakra Petch', 700);
   escreve(`${ficha.nome} · ${ANO_RPG}`, H ? 270 : 320, 54);
-  const par = ranking(r.parceiros, 1)[0] || ranking(r.capturas, 1)[0];
-  const dados = [['Encontrados', r.vistos ? n(r.vistos.total) : '—'], ['Capturas', n(r.totalCapturas)], ['Evoluções', n(r.evolucoes.length)], ['Golpes novos', n(r.golpes)], ['Wonder Trades', n(r.wtRecebeu.length)], ['Conquistas', n(r.conquistas.length)], ['Parceiro do ano', par ? par[0] : '—'], ['Mês mais agitado', MESES[r.meses.indexOf(Math.max(...r.meses))]]];
+  const dados = dadosPoster(r);
+  if (poster !== 'Geral') escreve(poster.toUpperCase(), H ? 340 : 400, 40, '#fff', 'Chakra Petch', 700);
+  const colunas = H ? Math.min(4, dados.length) : dados.length > 6 ? 2 : 1, linhas = Math.ceil(dados.length / colunas) || 1;
+  const topoY = H ? 420 : 500, passoY = Math.min(H ? 230 : 210, (H ? 520 : 1220) / linhas);
   dados.forEach(([k, v], i) => {
-    const x = H ? 300 + (i % 4) * 440 : W / 2, y = H ? 450 + Math.floor(i / 4) * 230 : 450 + i * 160, larg = H ? 400 : 960;
-    escreve(k.toUpperCase(), y, 36, '#ffe08a', 'Exo 2', 700, x, larg); escreve(v, y + 80, 76, '#fff', 'Exo 2', 900, x, larg);
+    const naLinha = Math.min(colunas, dados.length - Math.floor(i / colunas) * colunas);
+    const x = W / 2 + (i % colunas - (naLinha - 1) / 2) * (W / colunas * .9), y = topoY + Math.floor(i / colunas) * passoY, larg = W / colunas * .82;
+    const px = Math.min(72, passoY * .42);
+    escreve(k.toUpperCase(), y, Math.min(34, passoY * .22), '#ffe08a', 'Exo 2', 700, x, larg); escreve(v, y + px + 4, px, '#fff', 'Exo 2', 900, x, larg);
   });
+  if (!dados.length) escreve('Nada registrado neste ano.', A / 2 + 60, 48);
   escreve('Kingdom Platinum', H ? 980 : 1800, 46, '#fff', 'Chakra Petch', 700);
 }
 
@@ -509,14 +538,18 @@ const DURA = 6000;
 /* transições: formas cobrem a tela, a cena troca por baixo e elas saem */
 const semMovimento = matchMedia('(prefers-reduced-motion:reduce)');
 let trocando = false;
-// "vush" subindo + dois bipes
+// "vush": vento (ruído filtrado que sobe e desce) + dois bipes
 function somTransicao() {
   if (!audio) return;
-  const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
-  o.type = 'sawtooth'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(1400, t + .22);
-  g.gain.setValueAtTime(.001, t); g.gain.exponentialRampToValueAtTime(.06, t + .08); g.gain.exponentialRampToValueAtTime(.001, t + .25);
-  o.connect(g).connect(saida); o.start(t); o.stop(t + .25);
-  nota(84, t + .2, .08, 'square', .05); nota(91, t + .27, .12, 'square', .05);
+  if (audio.state === 'suspended') audio.resume?.().catch(() => {});
+  const t = audio.currentTime, dura = .5, buf = audio.createBuffer(1, Math.ceil(audio.sampleRate * dura), audio.sampleRate), d = buf.getChannelData(0);
+  for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
+  const f = audio.createBufferSource(), filtro = audio.createBiquadFilter(), g = audio.createGain();
+  f.buffer = buf; filtro.type = 'bandpass'; filtro.Q.value = 1.2;
+  filtro.frequency.setValueAtTime(300, t); filtro.frequency.exponentialRampToValueAtTime(4000, t + .25); filtro.frequency.exponentialRampToValueAtTime(600, t + dura);
+  g.gain.setValueAtTime(.001, t); g.gain.exponentialRampToValueAtTime(.7, t + .2); g.gain.exponentialRampToValueAtTime(.001, t + dura);
+  f.connect(filtro).connect(g).connect(saida); f.start(t);
+  nota(84, t + .32, .08, 'square', .05); nota(91, t + .39, .12, 'square', .05);
 }
 async function mudar(k) {
   if (trocando || k < 0 || k >= cenas.length || k === i) return;
@@ -609,9 +642,17 @@ $('cena').onclick = e => {
     } catch { avisa('Não copiou, use Salvar'); }
     return;
   }
+  const escolha = e.target.closest('[data-poster],[data-fundo]');
+  if (escolha) {
+    const { poster: p, fundo: f } = escolha.dataset;
+    if (p) poster = p; else fundo = f;
+    for (const x of escolha.parentNode.children) x.setAttribute('aria-pressed', x === escolha);
+    cartao(atual.r, atual.ficha);
+    return;
+  }
   if (!e.target.closest('[data-baixar]')) return;
   const a = document.createElement('a');
-  a.download = `kp-wrapped-${ANO_RPG}.png`; a.href = $('resumo').toDataURL('image/png'); a.click();
+  a.download = `kp-wrapped-${ANO_RPG}-${nk(poster)}.png`; a.href = $('resumo').toDataURL('image/png'); a.click();
 };
 
 const cache = new Map();
