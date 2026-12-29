@@ -71,15 +71,20 @@ function idDaFicha(f) {
   if (!p.length || !idade) return null;
   return '#' + (p[0][0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase() + idade;
 }
-// treinador fictício, para os Pokémon gerados pelo sistema
-function idAleatorio() {
-  const l = () => String.fromCharCode(65 + crypto.randomInt(26));
-  return '#' + l() + l() + (10 + crypto.randomInt(41));
+// treinador fictício (NPC): o ID sai do nome, então cada NPC tem sempre o mesmo
+function idNpc(nome) {
+  const h = crypto.createHash('sha1').update('id:' + nome).digest();
+  return '#' + nk(nome)[0].toUpperCase() + String.fromCharCode(65 + h[0] % 26) + (10 + h[1] % 41);
+}
+// data no calendário do RPG (ano real + 10), no horário de Brasília
+function dataRpg(ms = Date.now()) {
+  const l = new Date(ms - FUSO), dois = n => String(n).padStart(2, '0');
+  return `${dois(l.getUTCDate())}/${dois(l.getUTCMonth() + 1)}/${l.getUTCFullYear() + 10}`;
 }
 // registra a troca no "Sobre o Pokémon", sem apagar o texto que já existia
-function marcarTroca(pk, tid) {
-  const antes = String(pk.sobre || '').split('\n').filter(t => !t.startsWith('Pokémon de troca')).join('\n').trim();
-  const linha = `Pokémon de troca (Wonder Trade). Veio ${tid ? 'do treinador ' + tid : 'de outro treinador'}.`;
+function marcarTroca(pk, de, tid) {
+  const antes = String(pk.sobre || '').split('\n').filter(t => !/^Pokémon (de troca|do Wonder Trade)/.test(t)).join('\n').trim();
+  const linha = `Pokémon do Wonder Trade. Foi recebido do treinador ${de}${tid ? ` (ID ${tid})` : ''} no dia ${dataRpg()}.`;
   return { ...pk, sobre: antes ? `${antes}\n${linha}` : linha };
 }
 
@@ -148,12 +153,13 @@ function sortearPara(x, dex, pool) {
   if (!cand.length) cand = dex.lista.filter(serve);
   if (!cand.length) throw erro('Nenhum Pokémon disponível para o sorteio.', 500);
   const esc = sorteia(cand), nome = esc.nome;
+  const npc = sorteia(NPCS);
   const pk = ovo ? { nome: `Mystery Egg (${nome})`, rar: RAR_EGG[alvo - 1], turnos: 0 } : { nome };
   if (!ovo) {
     const min = Math.max(1, esc.min);
     pk.level = String(min + crypto.randomInt(teto - min + 1));
   }
-  return { pk: { ...pk, ot: 'Wonder Trade' }, de: 'Wonder Trade' };
+  return { pk: { ...pk, ot: npc }, de: npc };
 }
 
 const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [], semana: j.semana || {}, ids: j.ids || {}, hist: j.hist || [] }; } catch { return { pool: [], fila: [], semana: {}, ids: {}, hist: [] }; } };
@@ -168,7 +174,7 @@ function casar(E) {
     if (!cand.length) continue;
     const p = sorteia(cand);
     E.pool.splice(E.pool.indexOf(p), 1);
-    t.veio = { pk: p.pk, de: p.de, em: new Date().toISOString() };
+    t.veio = { pk: p.pk, de: p.de, tid: p.tid, em: new Date().toISOString() };
     mudou = true;
   }
   return mudou;
@@ -186,8 +192,9 @@ function trocasNpc(dex, agora = Date.now()) {
     if (em > agora) continue;
     const a = dex.lista[n(1) % dex.lista.length], b = dex.lista[n(2) % dex.lista.length];
     const lv = Math.max(1, a.min || 0, 5 + n(3) % 36);
+    const quem = NPCS[n(4) % NPCS.length], de = NPCS[n(5) % NPCS.length];
     saida.push({
-      quem: NPCS[n(4) % NPCS.length],
+      quem, id: idNpc(quem), de, idr: idNpc(de),
       e: { nome: a.nome, level: String(lv) },
       r: { nome: b.nome, level: String(Math.max(b.min || 1, 1 + n(7) % (lv + ACIMA))) },
       em: new Date(em).toISOString(),
@@ -197,12 +204,13 @@ function trocasNpc(dex, agora = Date.now()) {
 }
 // o que o histórico guarda de cada Pokémon
 const mini = x => ({ nome: x.nome, apelido: x.apelido, level: x.level, feature: x.feature, shiny: x.shiny });
+const linhaHist = h => ({ quem: primeiro(h.de), id: h.tid, de: primeiro(h.para), idr: h.tr, e: h.e, r: h.r, em: h.em });
 const resumo = (E, slug, npc = []) => ({
   // geral: só o primeiro nome; testes do PlayerZero ficam de fora
-  geral: [...E.hist.filter(h => !h.teste).map(h => ({ quem: primeiro(h.de), e: h.e, r: h.r, em: h.em })), ...npc]
+  geral: [...E.hist.filter(h => !h.teste).map(linhaHist), ...npc]
     .sort((a, b) => b.em.localeCompare(a.em)).slice(0, 20),
   // só do personagem aberto
-  meu: E.hist.filter(h => h.slug === slug).slice(-20).reverse().map(h => ({ quem: primeiro(h.de), e: h.e, r: h.r, em: h.em })),
+  meu: E.hist.filter(h => h.slug === slug).slice(-20).reverse().map(linhaHist),
   noDeposito: E.pool.length,
   espera: esperaDe(E, slug),
   agora: Date.now(),
@@ -275,7 +283,7 @@ exports.acao = async (action, b, res, ctx) => {
       if (!meuId) throw erro('Preencha o nome e a idade na ficha antes de usar o Wonder Trade.');
       if (slug !== SEM_LIMITE) E.ids[slug] = meuId;
       let { pk, de, origem } = sortearPara(x, dex, teste ? [] : E.pool.filter(p => p.dono !== dono));
-      let tid = origem ? origem.tid || E.ids[origem.slug] : idAleatorio();
+      let tid = origem ? origem.tid || E.ids[origem.slug] : idNpc(de);
       const onde = (K === 'time' ? 'Time ' : 'Box ') + (i + 1);
       if (origem) {
         E.pool.splice(E.pool.indexOf(origem), 1); mudouE = true;
@@ -283,7 +291,7 @@ exports.acao = async (action, b, res, ctx) => {
         if (to) tid = tid || idDaFicha(JSON.parse(to));
         if (to) aviso = { f: JSON.parse(to), txt: `Wonder Trade: ${rot(origem.pk)} foi recebido por ${f.nome}` };
       }
-      pk = marcarTroca(pk, tid);
+      pk = marcarTroca(pk, de, tid);
       if (!teste) {
         const env = { ...x, ot: x.ot || f.nome };   // vai com item, nível e apelido
         if (foto) { env.foto = foto.url; ch.push({ path: foto.path, content: foto.content }); }
@@ -295,9 +303,9 @@ exports.acao = async (action, b, res, ctx) => {
       d[K][i] = pk;   // o novo entra no lugar do que saiu
       if (slug !== SEM_LIMITE) { E.semana[slug] = Date.now(); mudouE = true; }
       hist = [`Wonder Trade: enviou ${rot(x)}, que estava em ${onde}`, `Wonder Trade: recebeu ${rot(pk)} de ${de}, em ${onde}`];
-      E.hist.push({ em: new Date().toISOString(), slug, teste, de: f.nome, tid: meuId, e: mini(x), r: mini(pk) });
+      E.hist.push({ em: new Date().toISOString(), slug, teste, de: f.nome, tid: meuId, para: de, tr: tid, e: mini(x), r: mini(pk) });
       E.hist = E.hist.slice(-500); mudouE = true;
-      extra = { recebido: { pk, de, onde } };
+      extra = { recebido: { pk, de, onde, tid } };
     }
     if (action === 'wt_cancelar') {
       const t = E.fila.find(y => y.id === b.id && y.slug === slug), p = E.pool.find(y => y.id === b.id);
@@ -310,11 +318,11 @@ exports.acao = async (action, b, res, ctx) => {
     if (action === 'wt_receber') {
       const t = E.fila.find(y => y.id === b.id && y.slug === slug);
       if (!t || !t.veio) throw erro('Nada para receber ainda.');
-      const onde = guardar(d, marcarTroca(t.veio.pk));
+      const onde = guardar(d, marcarTroca(t.veio.pk, t.veio.de, t.veio.tid));
       if (!onde) throw erro('Time e Box cheios. Libere um espaço primeiro.');
       E.fila.splice(E.fila.indexOf(t), 1);
       mudouE = true; hist = [`Wonder Trade: recebeu ${rot(t.veio.pk)} de ${t.veio.de}, em ${onde}`];
-      extra = { recebido: { pk: t.veio.pk, de: t.veio.de, onde } };
+      extra = { recebido: { pk: t.veio.pk, de: t.veio.de, onde, tid: t.veio.tid } };
     }
     if (casar(E)) mudouE = true;
 
