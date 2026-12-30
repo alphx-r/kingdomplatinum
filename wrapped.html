@@ -162,6 +162,17 @@ const agora = new Date();
 // ano real (?ano=2026). Em janeiro mostra o ano que acabou. Na tela aparece o ano do RPG (+10).
 const ANO = +new URLSearchParams(location.search).get('ano') || agora.getFullYear() - (agora.getMonth() === 0 ? 1 : 0);
 const ANO_RPG = ANO + 10;
+// corte: nada depois de 00:00 de 30/12 (horário de Brasília) entra no wrapped
+const CORTE = Date.parse(`${ANO}-12-30T00:00:00-03:00`), CORTE_ISO = new Date(CORTE).toISOString();
+// ficha e bancos não têm data: depois do corte, lê a versão do banco de dados que valia naquele momento
+let versao;
+function baseCongelada() {
+  if (Date.now() < CORTE) return Promise.resolve(null);
+  return versao ||= fetch(`https://api.github.com/repos/alphx-r/kpfichas_db/commits?until=${CORTE_ISO}&per_page=1`, { signal: AbortSignal.timeout(12000) })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(l => { if (!l[0]?.sha) throw new Error('sem versão'); return `https://raw.githubusercontent.com/alphx-r/kpfichas_db/${l[0].sha}`; })
+    .catch(e => { versao = null; throw e; });
+}
 
 /* ---- sprites (o mesmo pokemon.json das fichas) ---- */
 const SPR = new Map(), DEX = new Map();
@@ -242,13 +253,14 @@ function calcular(entradas) {
 
 /* ---- compras e vendas nas lojas: ficam na própria ficha (d.historico_lojas + legado d.historico_pokemart) ---- */
 async function comerciosLojas(slug) {
-  const [f, lojas] = await Promise.all([lerJson(`/api/ficha-salvar?slug=${encodeURIComponent(slug)}&_=${Date.now()}`), lerJson(`${KPDB}/stores/stores.json`)]);
+  const base = await baseCongelada();
+  const [f, lojas] = await Promise.all([lerJson(base ? `${base}/data/fichas/${encodeURIComponent(slug)}.json` : `/api/ficha-salvar?slug=${encodeURIComponent(slug)}&_=${Date.now()}`), lerJson(`${KPDB}/stores/stores.json`)]);
   const d = f?.d || {}, out = { compras: [], vendas: [], gasto: 0, ganho: 0, saldo: d.dinheiro };
   // lojas com moeda própria (ex.: Mega Shard): os itens contam no ranking, mas o valor não é C$
   const outraMoeda = new Set((Array.isArray(lojas) ? lojas : []).filter(l => l.moeda_item).flatMap(l => [l.slug, ...(l.antigos || [])]));
   const total = a => a.reduce((t, x) => t + (+x[1] || 0) * (+x[2] || 0), 0);
   for (const h of [...(d.historico_lojas || []), ...(d.historico_pokemart || []).map(x => ({ l: 'pokemart', ...x }))].sort((a, b) => (Date.parse(a?.t) || 0) - (Date.parse(b?.t) || 0))) {
-    if (!h || new Date(Date.parse(h.t) - 3 * 36e5).getUTCFullYear() !== Number(ANO)) continue;   // ano no horário de Brasília
+    if (!h || new Date(Date.parse(h.t) - 3 * 36e5).getUTCFullYear() !== Number(ANO) || Date.parse(h.t) >= CORTE) continue;   // ano no horário de Brasília
     const b = h.b || [], v = h.s || [];
     out.compras.push(...b); out.vendas.push(...v);
     if (outraMoeda.has(h.l)) continue;
@@ -262,7 +274,7 @@ async function comerciosLojas(slug) {
 const BANCOS = { chrysos: 'Chrysos Bank', nendo: 'Banco de Nendo' };
 async function bancos(slug) {
   const l = await Promise.all(Object.entries(BANCOS).map(async ([id, nome]) => {
-    const r = await fetch(`${KPDB}/data/bank/${id}/${encodeURIComponent(slug)}.json`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    const r = await fetch(`${(await baseCongelada()) || KPDB}/data/bank/${id}/${encodeURIComponent(slug)}.json`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
     if (r.status === 404) return null;   // sem conta nesse banco
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const c = await r.json();
@@ -283,7 +295,7 @@ const SUPA = 'https://ucbkodkjlbatttiuqjtv.supabase.co/rest/v1/historico';
 const KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVjYmtvZGtqbGJhdHR0aXVxanR2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc3NjExODcsImV4cCI6MjA5MzMzNzE4N30.a65MSk7m4DvgTw2pHXhaqMOOEpjTB_wPsXJUfvOGiG4';
 async function rolagens(nome) {
   const todas = [];
-  const filtro = `personagem=ilike.${encodeURIComponent(nome.replace(/[\\%_*]/g, '\\$&'))}&criado_em=gte.${ANO}-01-01T03:00:00Z&criado_em=lt.${ANO + 1}-01-01T03:00:00Z`;
+  const filtro = `personagem=ilike.${encodeURIComponent(nome.replace(/[\\%_*]/g, '\\$&'))}&criado_em=gte.${ANO}-01-01T03:00:00Z&criado_em=lt.${CORTE_ISO}`;
   const pagina = async k => {   // o Supabase devolve no máximo 1000 por vez
     const r = await fetch(`${SUPA}?select=bioma,pokes&${filtro}&order=criado_em.asc,id.asc&limit=1000&offset=${k * 1000}`, { headers: { apikey: KEY, Authorization: 'Bearer ' + KEY }, signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -377,7 +389,7 @@ async function pokegram(ficha) {
   const igual = v => encodeURIComponent(String(v).replace(/[\\%_*]/g, '\\$&'));
   const perfil = await acharPerfil(ficha);
   if (!perfil) return { semPerfil: true };
-  const noAno = `user_id=eq.${perfil.id}&created_at=gte.${ANO}-01-01T03:00:00Z&created_at=lt.${ANO + 1}-01-01T03:00:00Z&order=created_at`;
+  const noAno = `user_id=eq.${perfil.id}&created_at=gte.${ANO}-01-01T03:00:00Z&created_at=lt.${CORTE_ISO}&order=created_at`;
   const [posts, pokeets, seguidores] = await Promise.all([pg(`posts?select=id&${noAno}`), pg(`pokeets?select=id&${noAno}`), pg(`follows?select=follower_id&following_id=eq.${perfil.id}&order=follower_id`)]);
   const curtidas = new Map(); let comentarios = 0;
   for (let k = 0; k < posts.length; k += 100) {
@@ -830,7 +842,7 @@ async function abrir(ficha) {
     const [entradas, rows, perfilPg, contas, lojas] = await item.dados, falhou = item.falhou;
     tela.hidden = true;
     if (!entradas.length && !rows.length) { $('aviso').textContent = `${ficha.nome} ainda não tem registros em ${ANO_RPG}.`; return; }
-    atual = { r: { ...calcular(entradas), vistos: calcularRolagens(rows), pg: perfilPg, bancos: contas }, ficha };
+    atual = { r: { ...calcular(entradas.filter(e => !(Date.parse(e.ts) >= CORTE))), vistos: calcularRolagens(rows), pg: perfilPg, bancos: contas }, ficha };
     lojas.compras.forEach(([nome, qtd]) => soma(atual.r.itens, nome, +qtd || 1));
     lojas.vendas.forEach(([nome, qtd]) => soma(atual.r.vendidos, nome, +qtd || 1));
     // cinco itens diferentes vendidos por último (o mais recente primeiro), com a quantidade daquela venda
