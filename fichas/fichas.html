@@ -3646,6 +3646,11 @@ function anoNovo(ps,F){
 #kan .g span{white-space:pre-line;display:block;min-height:2.4em;text-shadow:0 1px 4px #000}
 #kan .bt{display:flex;gap:8px;padding:6px 0 calc(12px + env(safe-area-inset-bottom,0px))}#kan .bt button{border:0;border-radius:99px;padding:9px 20px;font-weight:700;cursor:pointer;background:#ffe08a;color:#1b1640}
 #kan .estrela{filter:drop-shadow(0 0 6px #fff2a8) drop-shadow(0 0 16px #ffc400)}
+#kan>.zm{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;background:#050720d9;overflow:auto}
+#kan .zm .cx{width:min(360px,80vw,52vh);height:auto;flex:none;overflow:visible;cursor:grab;touch-action:none;outline:none}
+#kan .zm .tampa{transition:transform .7s,opacity .7s}#kan .zm.o .tampa{transform:translate(60px,-90px) rotate(30deg);opacity:0}#kan .zm.o .laco{opacity:0;transition:opacity .4s}#kan .zm.o .cx{cursor:default}
+#kan .res{white-space:pre-line;font-size:18px}#kan .res b{display:block;color:#ffe08a;font-size:24px}#kan .res img{width:72px;height:72px;object-fit:contain;image-rendering:pixelated}
+#kan .zm button{border:0;border-radius:99px;padding:9px 22px;font-weight:700;cursor:pointer;background:#ffe08a;color:#1b1640}
 #kan .luz{animation:kpisca .9s ease-in-out infinite alternate}@keyframes kpisca{to{opacity:.3}}@keyframes kcai{from{opacity:0;transform:translateY(-60px)}}
 @media(prefers-reduced-motion:reduce){#kan *{animation:none!important}}</style>
 <canvas></canvas><h2>Feliz Ano Novo!</h2><p class="st" aria-live="polite">${total} presente${total>1?'s':''} para você. Toque nas caixas para abrir.</p>
@@ -3658,13 +3663,46 @@ function anoNovo(ps,F){
  /* cada envio é gravado uma vez, em fila, quando a primeira caixa dele é aberta */
  const guardar=p=>{if(!F)return Promise.resolve();if(!salvos.has(p)){pendentes++;const r=fila.then(()=>receber(p,F)).finally(()=>pendentes--);fila=r.catch(()=>{});salvos.set(p,r);r.catch(()=>salvos.delete(p))}return salvos.get(p)};
  async function abre(b){
-  if(b.dataset.ok)return;b.dataset.ok=1;const g=presentes[b.dataset.i];
+  if(b.dataset.ok)return false;b.dataset.ok=1;const g=presentes[b.dataset.i];
   try{await guardar(g.p);const m=await ITL().catch(()=>new Map()),sps=g.nomes.map(n=>m.get(nk(n))?.sprite).filter(Boolean);
    b.classList.add('aberta');if(sps.length)b.insertAdjacentHTML('afterbegin',`<div class="sps">${sps.map(u=>`<img src="${esc(u)}" alt="">`).join('')}</div>`);b.querySelector('span').textContent=g.t;b.setAttribute('aria-label',g.t);
    st.textContent=[g.p.de&&'De: '+g.p.de,g.p.msg,g.t].filter(Boolean).join('\n');
-   if(++abertos===total){d.querySelector('[data-a=todos]').remove();d.querySelector('[data-a=sair]').textContent='Fechar';st.textContent+='\n'+(F?'Tudo guardado na sua ficha.':'Prévia: nada foi gravado.')}}
-  catch(e){delete b.dataset.ok;st.textContent='Não consegui guardar: '+e.message+' Toque na caixa para tentar de novo.'}}
- d.onclick=e=>{const g=e.target.closest('.g'),a=e.target.closest('[data-a]')?.dataset.a;if(g)abre(g);if(a==='todos')d.querySelectorAll('.g').forEach(abre);if(a==='sair'){if(pendentes)st.textContent='Aguarde, ainda estou guardando.';else d.close()}};
+   if(++abertos===total){d.querySelector('[data-a=todos]').remove();d.querySelector('[data-a=sair]').textContent='Fechar';st.textContent+='\n'+(F?'Tudo guardado na sua ficha.':'Prévia: nada foi gravado.')}return true}
+  catch(e){delete b.dataset.ok;st.textContent='Não consegui guardar: '+e.message+' Toque na caixa para tentar de novo.';return false}}
+ /* a caixa tocada cresce até o meio da tela e abre pelo laço (toque ou puxão) */
+ function zoom(b){
+  const g=presentes[b.dataset.i],cor=hex(g.p.caixa,CORES[0]),fita=hex(g.p.laco,LACOS[0]),z=document.createElement('div');z.className='zm';
+  z.innerHTML=`<svg class="cx" viewBox="0 0 200 190" role="button" tabindex="0" aria-label="Puxar o laço"><g stroke="#fff5" stroke-width="1.5"><rect x="30" y="80" width="140" height="105" rx="7" fill="${cor}"/><rect x="87" y="80" width="26" height="105" fill="${fita}"/></g>
+<g class="tampa"><rect x="20" y="58" width="160" height="32" rx="7" fill="${cor}" stroke="#fff6" stroke-width="1.5"/><rect x="87" y="58" width="26" height="32" fill="${fita}"/></g>
+<g class="laco">${['pe','pd'].map(c=>`<path class="${c}" fill="none" stroke="${fita}" stroke-width="13" stroke-linecap="round"/>`).join('')}<g fill="${fita}" stroke="#0004" stroke-width="3"><path class="l1" d="M100 57C60 0 25 25 45 48S90 60 100 57"/><path class="l2" d="M100 57c40-57 75-32 55-9S110 60 100 57"/><circle class="no" cx="100" cy="54" r="12"/></g><circle class="dica" r="13" fill="none" stroke="#fff" stroke-width="3"/></g></svg>
+<div class="res" aria-live="polite">Toque na caixa ou puxe o laço</div><button data-a="voltar">Voltar</button>`;
+  d.appendChild(z);
+  const cx=z.querySelector('.cx'),res=z.querySelector('.res'),q=c=>z.querySelectorAll(c);
+  const de=b.querySelector('svg').getBoundingClientRect(),para=cx.getBoundingClientRect();
+  if(!calmo)cx.animate([{transform:`translate(${de.left+de.width/2-para.left-para.width/2}px,${de.top+de.height/2-para.top-para.height/2}px) scale(${de.width/para.width})`},{transform:'none'}],{duration:800,easing:'cubic-bezier(.3,1.3,.5,1)'});
+  let v0=0,px=0,py=0,ini=null,mexeu=false,puxando=false;
+  function desenha(v,dx,dy){v0=v;px=dx;py=dy;const ex=136+dx,ey=86+dy;
+   q('.pd').forEach(e=>e.setAttribute('d',`M100 57Q${120+dx*.35} ${62+dy*.7} ${ex} ${ey}`));
+   q('.pe').forEach(e=>e.setAttribute('d',`M100 57Q${82+v*8} ${68-v*6} ${64+v*22} ${86+v*8}`));
+   q('.l1,.l2').forEach(e=>e.setAttribute('transform',`translate(100 57) scale(${1-v} ${1-v*.7}) translate(-100 -57)`));
+   q('.no')[0].setAttribute('r',12-v*5);const c=q('.dica')[0];c.setAttribute('cx',ex);c.setAttribute('cy',ey)}
+  desenha(0,0,0);
+  function puxa(){if(puxando||b.dataset.ok)return;puxando=true;ini=null;res.textContent='';
+   const a=v0,bx=px,by=py,ax=Math.max(px,75),ay=Math.max(py,55),t0=performance.now();
+   (function passo(agora=t0){const k=Math.min(1,Math.max(0,(agora-t0)/700)),e=k<.5?2*k*k:1-2*(1-k)*(1-k);
+    desenha(a+(1-a)*e,bx+(ax-bx)*e,by+(ay-by)*e);if(k<1&&z.isConnected)requestAnimationFrame(passo);else termina()})()}
+  async function termina(){
+   if(!await abre(b)){puxando=false;desenha(0,0,0);res.textContent=st.textContent;return}
+   z.classList.add('o');const m=await ITL().catch(()=>new Map());
+   setTimeout(()=>{res.innerHTML=g.nomes.map(n=>m.get(nk(n))?.sprite).filter(Boolean).map(u=>`<img src="${esc(u)}" alt="">`).join('')+`<b>${esc(g.t)}</b>`+[g.p.de&&'De: '+g.p.de,g.p.msg].filter(Boolean).map(l=>`<p>${esc(l)}</p>`).join('');
+    z.querySelector('[data-a=voltar]').textContent='Continuar'},600)}
+  const solta=()=>{if(!ini)return;ini=null;if(!mexeu||v0>.55)puxa();else desenha(0,0,0)};
+  cx.onpointerdown=e=>{if(puxando)return;e.preventDefault();ini=e;mexeu=false;cx.setPointerCapture(e.pointerId)};
+  cx.onpointermove=e=>{if(!ini)return;const k=200/cx.getBoundingClientRect().width,dx=(e.clientX-ini.clientX)*k,dy=(e.clientY-ini.clientY)*k,h=Math.hypot(dx,dy);
+   if(h>4)mexeu=true;const l=Math.min(1,130/(h||1));desenha(Math.min(1,h/110),dx*l,dy*l);if(h>=110)puxa()};
+  cx.onpointerup=cx.onlostpointercapture=solta;cx.ondragstart=e=>e.preventDefault();
+  cx.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();puxa()}};cx.focus({preventScroll:true})}
+ d.onclick=e=>{const g=e.target.closest('.g'),a=e.target.closest('[data-a]')?.dataset.a;if(g&&!g.dataset.ok)zoom(g);if(a==='voltar'&&!pendentes)e.target.closest('.zm').remove();if(a==='todos')d.querySelectorAll('.g').forEach(abre);if(a==='sair'){if(pendentes)st.textContent='Aguarde, ainda estou guardando.';else d.close()}};
  /* fogos de artifício */
  const c=d.querySelector('canvas'),x=c.getContext('2d'),calmo=matchMedia('(prefers-reduced-motion:reduce)').matches;let ps2=[],fog=[],prox=0;
  const h2=d.querySelector('h2');let letras=[],medida='',inicio=0;
