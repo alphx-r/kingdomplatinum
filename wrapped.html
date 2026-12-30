@@ -340,36 +340,38 @@ async function bonusSeguidores(perfil) {
   }
   return Math.max(0, Math.round(cfg.posts_weight * posts.length + cfg.stories_weight * stories.length + cfg.interactions_weight * interacoes));
 }
-// qual conta do Pokégram é a deste personagem: 1º as contas vinculadas ao player (owner_user_id), depois a busca geral
-let TODAS_FICHAS = [];
-const CAMPOS_PG = 'id,name,username,rpg,is_npc,is_pokeet_secondary,owner_user_id';   // nunca pedir senha nem e-mail
-const igual = v => encodeURIComponent(String(v).replace(/[\\%_*]/g, '\\$&'));
-async function contasDoPlayer(player) {
-  const curto = nk(player), limpo = String(player || '').replace(/[^\p{L}\p{N} ]/gu, '').trim();
-  if (!curto || !limpo) return [];
-  let achadas = await pg(`users?select=${CAMPOS_PG}&or=(username.ilike.${encodeURIComponent(curto)}*,name.ilike.${encodeURIComponent(limpo)}*)&order=id`);
-  const exatas = achadas.filter(u => nk(u.username) === curto || nk(u.name) === curto);
-  if (exatas.length) achadas = exatas;
-  if (!achadas.length) return [];
-  const donos = [...new Set(achadas.map(u => u.owner_user_id || u.id))].join(',');
-  return pg(`users?select=${CAMPOS_PG}&or=(id.in.(${donos}),owner_user_id.in.(${donos}))&order=id`);
-}
+// qual conta do Pokégram é a deste personagem. Não há vínculo player -> conta no banco, então compara os nomes
+let TODAS_FICHAS = [], CONTAS_PG;
+const CAMPOS_PG = 'id,name,username,rpg,is_npc,is_pokeet_secondary';   // nunca pedir senha nem e-mail
+const palavras = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const quaseIgual = (a, b) => {   // no máximo uma letra a mais, a menos ou trocada
+  if (a.length < 7 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  return [[1, 1], [1, 0], [0, 1]].some(([x, y]) => a.slice(i + x) === b.slice(i + y));
+};
 async function acharPerfil(ficha) {
-  const nome = nk(ficha.nome), slug = nk(ficha.slug);
-  const contas = (await contasDoPlayer(ficha.player)).filter(u => !u.is_pokeet_secondary && !u.is_npc);
-  const primeiro = nk(String(ficha.nome || '').split(/\s+/)[0]);
-  const parecida = contas.filter(u => primeiro.length > 2 && [u.username, u.name].some(v => nk(v).includes(primeiro)));
-  const vinculada = contas.find(u => nk(u.username) === slug)                                // mesmo slug
-    || contas.find(u => nk(u.name) === nome || nk(u.username) === nome)                       // mesmo nome, sem acento etc.
-    || (parecida.length === 1 ? parecida[0] : null);                                          // nome parecido, sem ambiguidade
-  if (vinculada) return vinculada;
-  for (const [campo, valor] of [['username', ficha.slug], ['name', ficha.nome], ['username', nome]]) {
-    const u = (await pg(`users?select=${CAMPOS_PG}&${campo}=ilike.${igual(valor)}&order=id`)).find(x => !x.is_pokeet_secondary);
-    if (u) return u;
+  CONTAS_PG ||= pg(`users?select=${CAMPOS_PG}&rpg=eq.kingdom_platinum&order=id`);
+  const contas = (await CONTAS_PG).filter(u => !u.is_pokeet_secondary && !u.is_npc);
+  const nome = nk(ficha.nome), slug = nk(ficha.slug), p = palavras(ficha.nome), [ini, ...resto] = p;
+  const jogo = v => palavras(v).sort().join(' '), meu = jogo(ficha.nome);
+  const siglas = resto.length ? [ini + resto.map(x => x[0]).join(''), ini + resto.at(-1)] : [];
+  // da pista mais forte para a mais fraca; as parciais só valem quando apontam para uma conta só
+  const regras = [
+    u => nk(u.username) === slug,
+    u => nk(u.username) === nome || nk(u.name) === nome,
+    u => jogo(u.username) === meu || jogo(u.name) === meu,                     // "Kisaragi Rei" = "Rei Kisaragi"
+    u => siglas.includes(nk(u.username)),                                      // lincoln_tp
+    u => quaseIgual(nk(u.username), nome) || quaseIgual(nk(u.name), nome),     // angeldust
+    u => { const w = [...palavras(u.username), ...palavras(u.name)].filter(x => x.length > 1); return w.every(x => p.includes(x)) && new Set(w).size > 1; },
+    u => ini?.length > 2 && (palavras(u.name)[0] === ini || palavras(u.username)[0] === ini || nk(u.username) === ini),
+  ];
+  for (const regra of regras) {
+    const achadas = contas.filter(regra);
+    if (achadas.length === 1) return achadas[0];
   }
-  // um só personagem e uma só conta: é ela
-  const personagens = TODAS_FICHAS.filter(x => nk(x.player) === nk(ficha.player)).length;
-  return personagens === 1 && contas.length === 1 ? contas[0] : undefined;
+  // player com um só personagem e uma só conta com o nome dele: é ela
+  const player = nk(ficha.player), doPlayer = contas.filter(u => nk(u.username) === player || nk(u.name) === player);
+  return TODAS_FICHAS.filter(x => nk(x.player) === player).length === 1 && doPlayer.length === 1 ? doPlayer[0] : undefined;
 }
 async function pokegram(ficha) {
   const igual = v => encodeURIComponent(String(v).replace(/[\\%_*]/g, '\\$&'));
