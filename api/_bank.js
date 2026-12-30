@@ -1044,6 +1044,12 @@ async function pagarLoja(b, id, { valor, forma, cid, tipo, loja, estorno, parcel
   });
 }
 
+// ---- conversão de pontos da ficha em C$ (o ficha-salvar desconta os pontos ANTES de chamar) ----
+const VALOR_PONTO = 10;
+const converter = (b, id, pontos) => alterar(b, id, 'bank: conversão de pontos', c => {
+  lancar(c, 'Conversão de Pontos', `${br(pontos)} ${pontos === 1 ? 'ponto' : 'pontos'} em C$`, pontos * VALOR_PONTO);
+});
+
 // ---- ponto único de entrada, para o api/ficha-salvar.js ----
 // acao: 'banco_estado' | 'banco_abrir' | 'banco_principal' | 'banco_achar' | 'banco_transferir' | 'banco_cobrar' | 'banco_cobranca_pagar' | 'banco_cobranca_recusar' | 'banco_caixinha_criar' | 'banco_caixinha_guardar' | 'banco_caixinha_resgatar' | 'banco_caixinha_excluir' | 'banco_emprestimo' |
 //       'banco_pagar' | 'banco_loja' | 'banco_resgatar' | 'banco_cartao_criar' | 'banco_cartao_editar' | 'banco_cartao_excluir'
@@ -1152,4 +1158,4 @@ async function cron(req, res) {
   }
 }
 
-module.exports = { LIMITE_SEMANAL, COR_MIN, admin, banco, cron, debitar, score, perfilDe, contas, totalBancos, reconciliar, ajustar, BANCOS };
+module.exports = { converter, VALOR_PONTO, LIMITE_SEMANAL, COR_MIN, admin, banco, cron, debitar, score, perfilDe, contas, totalBancos, reconciliar, ajustar, BANCOS };

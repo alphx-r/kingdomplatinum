@@ -723,6 +723,7 @@ function aplicar(j){
  const c=j.conta,p=j.perfil||{};
  if(j.recentes)dados.pessoas=j.recentes;
  Object.assign(dados,{nome:p.nome||c.nome||'',classe:p.classe||'',conta:p.conta||'',agencia:p.agencia||'0001',nivel:p.nivel||'',desde:p.desde||'',usuario:p.usuario||'',email:p.email||'',chave:p.chave||''});
+ dados.pontos=j.pontos||0;convEstado();
  dados.gratis=j.gratis||[];dados.saldo=c.saldo;divida=c.emp||null;cobr=c.cobrancas||[];caix=c.caixinhas||[];CAIXCFG=(j.banco&&j.banco.caixinha)||CAIXCFG;dados.est=c.est||null;dados.score=j.score||null;
  dados.movs=c.movs.map(m=>sepMsg({t:m.t,i:m.i+(m.data?' · '+dataBR(m.data):''),v:m.v,msg:m.msg||'',id:m.id,dev:m.dev,devolvido:m.devolvido}));
  if(FICHA&&CLASSES[FICHA])dados.classe=CLASSES[FICHA];
@@ -1115,6 +1116,39 @@ function premioEstado(){
  $('#premio-ok').textContent='';$('#premio-btn').textContent=k?'Resgatar':'Colar';$('#premio-erro').textContent='';
  return k;
 }
+/* CONVERSÃO: pontos da ficha em C$, na aba Resgatar */
+const VALOR_PONTO=10;
+const convBox=el('div',null,'field'),convLab=el('label','Converter pontos em C$','lab'),convIn=el('input'),convInfo=el('p'),convErro=el('p',null,'erro');
+convIn.id='conv-in';convIn.type='number';convIn.min='1';convIn.step='1';convIn.inputMode='numeric';convIn.placeholder='Quantos pontos?';convLab.htmlFor='conv-in';
+const convBtn=botao('Converter','p',()=>confirmarConversao());convBtn.type='button';
+convBox.append(convLab,convIn,convInfo);$('#premio').append(convBox,convErro,convBtn);
+const convQtd=()=>{const n=Number(convIn.value);return Number.isSafeInteger(n)&&n>0?n:0};
+function convEstado(){
+ const tem=dados.pontos||0,n=convQtd();convErro.textContent='';
+ convInfo.textContent='Você tem '+fm(tem)+' pontos · 1 ponto = '+VALOR_PONTO+'C$'+(n?' · receberá '+fm(n*VALOR_PONTO)+'C$':'');
+ convBtn.disabled=!tem;
+}
+convIn.oninput=convEstado;
+function confirmarConversao(){
+ const n=convQtd(),d=$('#dlg');
+ if(!n||n>(dados.pontos||0)){convErro.textContent=n?'Pontos insuficientes.':'Informe quantos pontos converter.';return}
+ d.replaceChildren(el('h2','Converter pontos?'),el('p',fm(n)+' pontos viram '+fm(n*VALOR_PONTO)+'C$. Não dá para desfazer.'),
+  botao('Converter','p',()=>converterPontos(n)),botao('Cancelar','',()=>d.close()));
+ if(!d.open)d.showModal();
+}
+async function converterPontos(n){
+ const d=$('#dlg');if(enviando)return;enviando=true;
+ try{
+  if(ONLINE)aplicar(await rpc('banco_converter',{pontos:n}));
+  else{dados.pontos-=n;lancar('Conversão de Pontos',n+' pontos em C$ · agora',n*VALOR_PONTO)}
+  convIn.value='';convEstado();
+  d.replaceChildren(el('div','✓','ok'),el('h2','Pontos convertidos'),el('p',fm(n*VALOR_PONTO)+'C$ na sua conta'),botao('Fechar','p',()=>d.close()));
+ }catch(x){d.replaceChildren(el('h2','Não foi possível converter'),el('p',x.message),botao('Fechar','p',()=>d.close()))}
+ finally{enviando=false}
+}
+if(!ONLINE)dados.pontos=115;
+convEstado();
+
 $('#premio-in').oninput=premioEstado;
 $('#premio-btn').onclick=async()=>{
  let k=premioEstado();

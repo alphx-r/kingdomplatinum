@@ -424,8 +424,32 @@ async function reconciliarFicha(slug, fichaTotalRapido) {
   if (F === null || M === null || F === M) return;
   if (await BK.reconciliar(slug, F, M)) await commit(async () => [{ path: ESPELHO(slug), content: JSON.stringify({ total: F, em: new Date().toISOString() }) }], `banco: absorveu a ficha (${slug})`);
 }
+// PONTOS → C$: desconta (ou devolve, com n negativo) os pontos na ficha, conferindo o saldo no próprio commit. Devolve o novo saldo.
+async function moverPontos(slug, n, por) {
+  const caminho = `data/fichas/${slug}.json`;
+  let resta = 0;
+  await commit(async parent => {
+    const t = await readFile(caminho, parent);
+    if (t == null) throw Object.assign(new Error('Ficha não encontrada.'), { status: 404 });
+    const f = JSON.parse(t), antes = nDin(f.d && f.d.pontos);
+    if (n > antes) throw Object.assign(new Error(`Pontos insuficientes: você tem ${antes}.`), { status: 409 });
+    resta = antes - n;
+    f.d = f.d || {}; f.d.pontos = String(resta);
+    f.atualizado_em = new Date().toISOString();
+    const ch = [{ path: caminho, content: JSON.stringify(f) }];
+    try {
+      const txt = `Pontos ${antes} → ${resta} (${n > 0 ? '−' : '+'}${Math.abs(n)})`;
+      const motivo = n > 0 ? 'Conversão de pontos em C$' : 'Conversão não concluída: pontos devolvidos';
+      const hist = await mudancaHist(readFile, parent, marca(entradas(f, por, [{ cat: 'stats', txt }]), { auto: true, motivo }));
+      if (hist) ch.push(hist);
+    } catch (e) { console.warn('banco: histórico dos pontos falhou:', slug, e.message); }
+    return ch;
+  }, `banco: conversão de pontos (${slug})`);
+  return resta;
+}
 // o que aparece no histórico da ficha
 const ROT_BANCO = {
+  banco_converter: b => `Conversão de ${Number(b.pontos)} pontos`,
   banco_depositar: b => `Dinheiro adicionado (${String(b.motivo || '').slice(0, 80)})`,
   banco_transferir: b => (b.devolve ? 'Devolução de Óbolo enviada' : 'Óbolo enviado'), banco_cobranca_pagar: () => 'Cobrança paga',
   banco_resgatar: () => 'Premiação resgatada', banco_emprestimo: () => 'Empréstimo contratado', banco_pagar: () => 'Parcela do empréstimo paga',
@@ -446,7 +470,23 @@ async function bancoAcao(action, b, token, slug, res) {
       .map(e => ({ id: e.slug, ...BK.perfilDe(banco, e) }));
   }
   if (action !== 'banco_config') await reconciliarFicha(slug, total);   // o que mudou na ficha por fora entra no banco ANTES da ação
-  const out = await BK.banco(action, banco, slug, b, { perfil, pessoas, total });
+  let pontos = nDin(d.pontos), acaoBanco = action;
+  if (action === 'banco_converter') {
+    const n = Number(b.pontos), nomeB = BK.BANCOS[banco]?.nome;
+    if (!nomeB) return res.status(400).json({ error: 'Banco desconhecido.' });
+    if (!Number.isSafeInteger(n) || n < 1) return res.status(400).json({ error: 'Informe quantos pontos converter.' });
+    if (!(await BK.contas(banco)).includes(slug)) return res.status(400).json({ error: 'Abra a conta antes de converter.' });
+    pontos = await moverPontos(slug, n, nomeB);
+    try { await BK.converter(banco, slug, n); }
+    catch (e) {
+      try { await moverPontos(slug, -n, nomeB); }
+      catch { throw new Error(`A conversão falhou e os ${n} pontos não voltaram. Avise a administração.`); }
+      throw e;
+    }
+    acaoBanco = 'banco_estado';
+  }
+  const out = await BK.banco(acaoBanco, banco, slug, b, { perfil, pessoas, total });
+  out.pontos = pontos;
   for (const e of out.espelhos || []) {
     const rot = (e.id === slug ? ROT_BANCO : ROT_OUTRO)[action], nomeB = BK.BANCOS[banco].nome;
     try { await espelharDinheiro(e.id, e.total, { por: nomeB, motivo: `${nomeB}: ${rot ? rot(b) : 'Movimentação'}` }); } catch (x) { console.warn('banco: total na ficha falhou:', e.id, x.message); }

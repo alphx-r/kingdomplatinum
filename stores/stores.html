@@ -926,7 +926,9 @@ let ITD;const ITL=()=>ITD??=dbJson('itemdex/items.json').then(d=>{const m=new Ma
 const isTM=it=>!!it&&nk(it.name)!=='tmvoucher'&&(/^(tms?|technicalmachines?|machines?)$/.test(nk(it.category))||/^tm\s?\d/i.test(it.name||''));
 const isPill=it=>!!it&&/\bpills?\b|p[ií]lulas?/i.test((it.category||'')+' '+(it.name||''));
 const catOf=r=>isTM(r.it)?'TMs':(r.it?.category||'Outros');
-const bagOf=it=>isTM(it)?{bag:'tm'}:isPill(it)?{bag:'pill'}:{};
+/* Snack Case: tudo que é vendido na Do-Donuts Shop (reconhecida pelo slug/nome, inclusive slugs antigos) */
+const isSnack=it=>!!it&&(LOJAS||[]).some(l=>l&&[l.slug,l.nome,...(l.antigos||[])].some(v=>nk(v).startsWith('dodonut'))&&isNaLoja(it,l.slug));
+const bagOf=it=>isTM(it)?{bag:'tm'}:isPill(it)?{bag:'pill'}:isSnack(it)?{bag:'snack'}:{};
 const isVenda=it=>!!it&&it.flags?.venda?.enabled===true&&it.price!=null&&Number.isFinite(+it.price)&&+it.price>0;
 /* Comprar: só itens com a flag PokéMart (independe da flag Venda) */
 const isMart=it=>!!it&&isNaLoja(it,SL)&&it.price!=null&&Number.isFinite(+it.price)&&+it.price>0;
@@ -963,7 +965,7 @@ const ecoBanner=()=>bfOn()?`<div class="pmk"><span>Black Friday · −${BF_PCT}%
 const ecoSelados=()=>{const l=bag().filter(e=>ecN(e)>0);return l.length?`<div class="pmcd" style="grid-column:1/-1"><span><b>Selados (Economista):</b> ${l.map(e=>esc(e.nome)+' ×'+ecN(e)).join(', ')}. Não podem ser revendidos.</span></div>`:''};
 /* coloca na Bag: slot normal ou slot selado; o selado nasce logo depois do original (e o original, se vier depois, nasce logo antes do selado) */
 function invAdd(inv,it,q,eco){if(!(q>0))return;const k=nk(it.name),i=inv.findIndex(x=>x&&nk(x.nome)===k&&!x.vinculado&&!x.desconto);
- if(i>=0){const x=inv[i],ec=ecN(x);x.qtd=(parseInt(x.qtd)||1)+q;if(eco){x.economista=true;x.ecQtd=ec+q}return}
+ if(i>=0){const x=inv[i],ec=ecN(x);x.qtd=(parseInt(x.qtd)||1)+q;if(isSnack(it))x.bag='snack';if(eco){x.economista=true;x.ecQtd=ec+q}return}
  inv.push({nome:it.name,qtd:q,...bagOf(it),...(eco?{economista:true,ecQtd:q}:{})})}
 
 /* sessão: o acesso de ADM/MOD vem do player logado (admin-player.js, lista config.kp_staff); não usa mais o login por email do index */
@@ -2060,6 +2062,7 @@ async function finaliza(){
    h.unshift({l:chaveLoja(),t:new Date().toISOString(),b:Object.entries(CB).map(([k,q])=>[nm(k),q,+ITM.get(k)?.price||0]),s:Object.entries(CS).map(([k,q])=>[nm(k),q,ITM.get(k)?sellUnit(ITM.get(k)):0]),vd,vn,...(ed>0?{ed}:{}),cp:dsc,cn:dsc>0&&CUP?CUP.codigo:'',...(usaBk?{bk:BKSEL,fp:BFP}:{}),a:sal,d:sal+ganho-gasto});
    const ct={};fr.d.historico_lojas=h.filter(x=>{ct[x.l]=(ct[x.l]||0)+1;return ct[x.l]<=200});delete fr.d.historico_pokemart}
   {const nv=sal+ganho-gasto;if(mk){const i=inv.findIndex(x=>x&&nk(x.nome)===mk),mi=ITM.get(mk);if(nv>0){if(i>=0)inv[i].qtd=nv;else inv.push({nome:mi?.name||LJ.moeda_item,qtd:nv,...(mi?bagOf(mi):{})})}else if(i>=0)inv.splice(i,1)}else if(!usaBk)fr.d.dinheiro=fnum(nv)}
+  for(const x of inv)if(x&&x.nome&&isSnack(ITM.get(nk(x.nome))))x.bag='snack';   /* move também os que já estavam na Bag */
   let bkPago=0;
   if(usaBk){const liq=gasto-ganho;if(liq!==0){const rb=await bankRpc(BKSEL,'banco_loja',{valor:liq,forma:BFP,cid:BFP==='debito'?BCID:'',tipo:liq>0?'Compra':'Venda',loja:chaveLoja(),loja_nome:LJ.nome});
    BK[BKSEL]=bankLer(rb);bkPago=liq;if(rb.total!=null)fr.d.dinheiro=fnum(rb.total)}}
