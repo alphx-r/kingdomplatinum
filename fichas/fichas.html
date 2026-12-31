@@ -3841,5 +3841,137 @@ window.kpPremiacao=async function(){
  catch(x){st('Erro ao carregar: '+x.message)}}
 })();
 </script>
+<script>
+(function(){
+/* BENÇÃO DE ANO NOVO (virada 2036 → 2037 no calendário do RPG).
+   De 01/01/2027 00:00 até 08/01 00:00 (Brasília), na 1ª vez que o DONO abre uma ficha com Pokémon Lv 50+ "Desobediente":
+   fogos, uma bola por Pokémon (brilha 3s e abre) e todos ficam com 300 de Happiness. Grava d.bencao2037 para não repetir.
+   Prévia para ADM, sem gravar nada: abrir a ficha com ?bencao=teste no endereço. */
+const INI=Date.parse('2027-01-01T00:00:00-03:00'),FIM=Date.parse('2027-01-08T00:00:00-03:00'),FLAG='bencao2037',MOTIVO='Benção de Ano Novo';
+let TESTE=false;try{const n=performance.getEntriesByType('navigation')[0];TESTE=/[?&]bencao=teste\b/.test(location.search+' '+(n?n.name:''))}catch{}
+let dif=0;   /* acerta o relógio pelo do servidor: celular adiantado não abre antes da hora */
+fetch('/fichas',{method:'HEAD',cache:'no-store'}).then(r=>{const t=Date.parse(r.headers.get('date'));if(t)dif=t-Date.now()}).catch(()=>0);
+
+const lv=x=>parseInt(String(x.level??'').replace(/\D/g,''),10)||0;
+const DES=/^desobediente$/i;
+const merece=x=>!!x&&!!x.nome&&!eggOf(x.nome)&&lv(x)>=50&&tagsPk(x).some(t=>DES.test(t));
+const lista=d=>['time','box'].flatMap(k=>(d[k]||[]).filter(merece));
+function abencoa(d){lista(d).forEach(x=>{x.happ=String(Math.max(300,hpNum(x)));if(tagList(x).some(t=>DES.test(t)))x.tags=tagList(x).filter(t=>!DES.test(t)).join(', ')});d[FLAG]=true}
+const junto=v=>nrm(v).replace(/\s+/g,'');
+/* só o dono: ADM olhando a ficha de outra pessoa não gasta a bênção dela */
+const meu=F=>{const pid=F.player_id,semId=pid==null||pid==='';
+ if(!semId&&ses.player_id!=null&&String(ses.player_id)===String(pid))return true;
+ const orfa=!semId&&PLN&&!PLN.has(String(pid))&&String(pid)!=='admin'&&String(pid)!=='zero';
+ return (semId||orfa)&&junto(F.player||F.d.player)===junto(ses.nome)&&!!junto(ses.nome)};
+
+async function gravar(slug){
+ const F=await lerFicha(slug);if(!F)throw new Error('ficha não encontrada');
+ if(F.d?.[FLAG])return;
+ const d=JSON.parse(JSON.stringify(F.d||{})),bd=JSON.parse(JSON.stringify(F.d||{}));abencoa(d);
+ const j=await _sf({motivo:MOTIVO,sessao:msId(),slug:F.slug,nome:F.nome,foto:F.foto,banner:F.banner,thumb:F.thumb,player_id:F.player_id,d,base:F.atualizado_em,_F:{slug:F.slug,_bd:bd,d}});
+ LST=null;
+ if(f&&f.slug===slug&&!ed){abencoa(f.d);if(f._bd)abencoa(f._bd);if(j&&j.atualizado_em)f.atualizado_em=j.atualizado_em;render()}
+}
+
+const CSS=`#bn{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:hidden;color:#fff;background:radial-gradient(ellipse at 50% 100%,#2a1a5e,#0b0a2a 55%,#04040f);font-family:Nunito,sans-serif}
+#bn canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#bn .pal{position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px;overflow-y:auto}
+#bn h2{margin:0;font:700 clamp(28px,8vw,52px)/1.15 Cinzel,serif;color:#ffe08a;text-shadow:0 0 22px #ffb83c}
+#bn p{margin:0;font-size:17px;font-weight:700}
+#bn .cena{position:relative;width:240px;height:240px;flex:none;display:grid;place-items:center}
+#bn .cena>*{grid-area:1/1}
+#bn .bola{position:relative;width:132px;height:132px;animation:bn-cai .6s cubic-bezier(.3,1.5,.6,1) both,bn-brilha 3s .5s ease-in both}
+#bn .bola i{position:absolute;inset:10px;border-radius:50%;border:5px solid #15151f;background:radial-gradient(circle,#fff 0 12%,#15151f 13% 19%,#0000 20%),linear-gradient(var(--c) 0 46%,#15151f 46% 54%,#fff 54%)}
+#bn .bola img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+#bn .bola.tem i{display:none}
+#bn .flash{width:40px;height:40px;border-radius:50%;background:#fff;pointer-events:none;animation:bn-flash .8s ease-out both}
+#bn .pk{width:230px;height:230px;object-fit:contain;image-rendering:pixelated;filter:drop-shadow(0 0 18px #ffe08a);animation:bn-rev .9s ease-out both}
+#bn button{font:800 15px Nunito,sans-serif;padding:11px 32px;border:0;border-radius:99px;background:#ffd45c;color:#3a2400;cursor:pointer}
+#bn button.leve{background:none;color:#cfc8ff;padding:6px 14px;font-size:13px}
+#bn .todos{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;max-width:620px}
+#bn .todos figure{margin:0;width:104px;font-size:12px;font-weight:800;overflow-wrap:anywhere}
+#bn .todos img{width:80px;height:80px;object-fit:contain;image-rendering:pixelated}
+#bn .todos small{display:block;color:#ff9ecf}
+@keyframes bn-cai{from{opacity:0;translate:0 -220px}}
+@keyframes bn-brilha{0%{filter:drop-shadow(0 0 2px #fff)}25%{filter:drop-shadow(0 0 16px #ffe08a)}40%{filter:drop-shadow(0 0 6px #ffe08a);rotate:-12deg}55%{rotate:12deg}70%{filter:drop-shadow(0 0 30px #ffd45c) brightness(1.3);rotate:-10deg}85%{rotate:10deg}100%{filter:drop-shadow(0 0 50px #fff) brightness(2.4);rotate:0deg}}
+@keyframes bn-flash{to{transform:scale(12);opacity:0}}
+@keyframes bn-rev{from{opacity:0;scale:.1;filter:brightness(0) invert(1)}55%{opacity:1;filter:brightness(0) invert(1)}}`;
+
+function fogos(c){
+ const g=c.getContext('2d'),P=[];let t=0,vivo=true,forte=true;
+ const calmo=matchMedia('(prefers-reduced-motion:reduce)').matches;
+ (function passo(){
+  if(!vivo||!c.isConnected)return;
+  if(c.width!==innerWidth||c.height!==innerHeight){c.width=innerWidth;c.height=innerHeight}
+  g.globalCompositeOperation='destination-out';g.fillStyle='rgba(0,0,0,.18)';g.fillRect(0,0,c.width,c.height);g.globalCompositeOperation='lighter';
+  if(t++%(forte?(calmo?60:18):80)===0){const x=c.width*(.1+Math.random()*.8),y=c.height*(.08+Math.random()*.45),h=Math.random()*360;
+   for(let i=0;i<70;i++){const a=i/70*6.283,v=1+Math.random()*4;P.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,v:1,h})}}
+  for(let i=P.length-1;i>=0;i--){const p=P[i];p.x+=p.vx;p.y+=p.vy;p.vx*=.97;p.vy=p.vy*.97+.05;p.v-=.014;if(p.v<=0){P.splice(i,1);continue}g.fillStyle=`hsla(${p.h},100%,65%,${p.v})`;g.fillRect(p.x,p.y,3,3)}
+  requestAnimationFrame(passo)})();
+ return{calma:()=>{forte=false},festa:()=>{forte=true},fim:()=>{vivo=false}};
+}
+
+const imagem=async x=>(isMod(x)&&x.foto)||await(ftv(x)==='Shiny'?spriteSh(x.nome):sprite(x.nome))||'';
+const cor=b=>({greatball:'#2f6fd6',ultraball:'#2b2b33',masterball:'#7b3fbf',premierball:'#f4f4f4',luxuryball:'#1a1a1a'}[b]||'#e3364a');
+
+let aberto=false;const vistos=new WeakSet();
+async function abrir(mons,slug){
+ aberto=true;
+ const d=document.createElement('dialog');d.id='bn';d.setAttribute('aria-label',MOTIVO);
+ d.innerHTML=`<style>${CSS}</style><canvas aria-hidden="true"></canvas><div class="pal"></div>`;
+ document.body.appendChild(d);d.showModal();d.addEventListener('cancel',e=>e.preventDefault());
+ const pal=d.querySelector('.pal'),show=fogos(d.querySelector('canvas'));
+ const espera=ms=>new Promise(r=>setTimeout(r,ms));
+ let pular=false,segue=()=>{};
+ const clique=()=>new Promise(r=>{segue=r});
+ pal.onclick=e=>{const b=e.target.closest('button[data-a]');if(!b)return;if(b.dataset.a==='pular')pular=true;segue()};
+ /* carrega imagens antes: a revelação não fica em branco */
+ await Promise.race([ballLoad(),espera(4000)]);
+ const imgs=await Promise.all(mons.map(x=>imagem(x).catch(()=>'')));
+ imgs.forEach(u=>{if(u)new Image().src=u});
+
+ pal.innerHTML='<h2>Feliz Ano Novo!</h2>';
+ await espera(5000);show.calma();
+ for(let i=0;i<mons.length&&!pular;i++){
+  const x=mons[i],nome=esc(x.apelido||x.nome),b=x.ball||'pokeball';
+  pal.innerHTML=`<p>${mons.length>1?(i+1)+' de '+mons.length:'&nbsp;'}</p><div class="cena"><div class="bola" style="--c:${cor(b)}"><i></i><img alt=""></div></div><p>&nbsp;</p>`;
+  const bola=pal.querySelector('.bola'),im=bola.querySelector('img');
+  im.onload=()=>bola.classList.add('tem');im.onerror=()=>im.remove();im.src=(POKEBALLS.find(o=>o.val===b)||POKEBALLS.find(o=>o.val==='pokeball'))?.img||'';
+  await espera(3500);
+  pal.querySelector('.cena').innerHTML=`${imgs[i]?`<img class="pk" src="${esc(imgs[i])}" alt="">`:''}<div class="flash"></div>`;
+  pal.lastElementChild.textContent=(x.apelido?x.apelido+' ('+x.nome+')':x.nome)+' · Lv '+lv(x);
+  await espera(1200);
+  const ult=i===mons.length-1;
+  pal.insertAdjacentHTML('beforeend',`<button type="button" data-a="ir">${ult?'Continuar':'Próximo'}</button>${ult?'':'<button type="button" class="leve" data-a="pular">Pular</button>'}`);
+  await clique();
+ }
+ show.festa();
+ pal.innerHTML=`<h2>Benção de Ano Novo.<br>Feliz 2037!</h2><div class="todos">${mons.map((x,i)=>`<figure>${imgs[i]?`<img src="${esc(imgs[i])}" alt="">`:''}<div>${esc(x.apelido||x.nome)}</div><small>Happiness 300</small></figure>`).join('')}</div><p role="status"></p>`;
+ const st=pal.querySelector('[role=status]');
+ const botao=(t,a)=>{const b=document.createElement('button');b.type='button';b.dataset.a=a;b.textContent=t;pal.appendChild(b);return b};
+ for(;slug;){
+  st.textContent='Gravando na ficha...';
+  try{await gravar(slug);st.textContent='';break}
+  catch(e){st.textContent='Não consegui gravar: '+e.message;const r=botao('Tentar de novo','ir'),s=botao('Fechar','pular');s.className='leve';pular=false;await clique();r.remove();s.remove();if(pular)break}
+ }
+ if(!slug)st.textContent='Prévia: nada foi gravado na ficha.';
+ botao('Fechar','ir');await clique();
+ show.fim();d.close();d.remove();aberto=false;
+}
+
+setInterval(()=>{
+ if(aberto||!f||!f.slug||!f.d||ed||vistos.has(f)||!ses?.token||f.d.desativada)return;
+ if(document.getElementById('loading-overlay')||document.querySelector('dialog:modal,#kpn,#kan'))return;
+ if(TESTE){
+  if(!tagAdm())return;vistos.add(f);
+  let m=lista(f.d);if(!m.length)m=['time','box'].flatMap(k=>f.d[k]||[]).filter(x=>x&&x.nome&&!eggOf(x.nome)).slice(0,3);
+  return m.length?abrir(m,null):toast('Prévia: esta ficha não tem Pokémon')}
+ const agora=Date.now()+dif;
+ if(agora<INI||agora>=FIM||isPZ(f)||f.d[FLAG]||!meu(f))return;
+ const m=lista(f.d);if(!m.length)return;
+ vistos.add(f);abrir(JSON.parse(JSON.stringify(m)),f.slug);
+},1000);
+})();
+</script>
 </body>
 </html>
