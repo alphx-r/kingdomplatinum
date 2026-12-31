@@ -205,10 +205,15 @@ function trocasNpc(dex, agora = Date.now()) {
 // o que o histórico guarda de cada Pokémon
 const mini = x => ({ nome: x.nome, apelido: x.apelido, level: x.level, feature: x.feature, shiny: x.shiny });
 const linhaHist = h => ({ quem: primeiro(h.de), id: h.tid, de: primeiro(h.para), idr: h.tr, e: h.e, r: h.r, em: h.em });
+// geral: as trocas dos players entram primeiro e os NPCs só completam as 20 linhas, para não empurrarem ninguém para fora
+const geralDe = (E, npc) => {
+  const reais = E.hist.filter(h => !h.teste).slice(-20).map(linhaHist);
+  const resto = [...npc].sort((a, b) => b.em.localeCompare(a.em)).slice(0, 20 - reais.length);
+  return [...reais, ...resto].sort((a, b) => b.em.localeCompare(a.em));
+};
 const resumo = (E, slug, npc = []) => ({
-  // geral: só o primeiro nome; testes do PlayerZero ficam de fora
-  geral: [...E.hist.filter(h => !h.teste).map(linhaHist), ...npc]
-    .sort((a, b) => b.em.localeCompare(a.em)).slice(0, 20),
+  // só o primeiro nome; testes do PlayerZero ficam de fora
+  geral: geralDe(E, npc),
   // só do personagem aberto
   meu: E.hist.filter(h => h.slug === slug).slice(-20).reverse().map(linhaHist),
   noDeposito: E.pool.length,
@@ -351,5 +356,31 @@ exports.acao = async (action, b, res, ctx) => {
   }
   return res.json({ ok: true, ...saida });
 };
+// a mensagem do Wonder Trade em "Sobre o Pokémon" não pode ser alterada nem apagada: ao salvar, volta para o mesmo Pokémon.
+// Pokémon solto ou trocado (não sobra ninguém correspondente) sai junto com a mensagem.
+const MSG = /Pokémon do Wonder Trade\. Foi recebido do treinador [^\n]*? no dia \d{1,2}\/\d{1,2}\/\d{4}\./;
+function protegerTroca(antes, depois) {
+  const lista = d => ['time', 'box'].flatMap(k => (Array.isArray(d?.[k]) ? d[k] : []).map((x, i) => ({ x, pos: k + i }))).filter(o => o.x && (o.x.nome || o.x.apelido));
+  const novos = lista(depois), usados = new Set(), faltam = [];
+  for (const o of lista(antes)) {
+    const msg = String(o.x.sobre || '').match(MSG)?.[0];
+    if (!msg) continue;
+    const igual = novos.find(n => !usados.has(n) && String(n.x.sobre || '').includes(msg));
+    if (igual) usados.add(igual); else faltam.push({ ...o, msg });
+  }
+  for (const o of faltam) {
+    const nota = n => {
+      const nome = nk(n.x.nome) === nk(o.x.nome), ot = !!o.x.ot && nk(n.x.ot) === nk(o.x.ot), lugar = n.pos === o.pos;
+      if (!(nome && (ot || lugar)) && !(ot && lugar)) return 0;
+      return 1 + nome * 4 + ot * 2 + lugar * 2 + (nk(n.x.apelido) === nk(o.x.apelido)) + (n.x.ball === o.x.ball);
+    };
+    const alvo = novos.filter(n => !usados.has(n) && nota(n)).sort((a, b) => nota(b) - nota(a))[0];
+    if (!alvo) continue;
+    usados.add(alvo);
+    const resto = String(alvo.x.sobre || '').split('\n').filter(t => !/^Pokémon do Wonder Trade/.test(t)).join('\n').trim();
+    alvo.x.sobre = resto ? `${o.msg}\n\n${resto}` : o.msg;
+  }
+}
+exports.protegerTroca = protegerTroca;
 exports.bloqueio = bloqueio;
 exports.casar = casar;

@@ -895,6 +895,7 @@ module.exports = async (req, res) => {
           fin.d.dinheiro = b.d.dinheiro = fmtDin(novo);
         }
       }
+      if (cur0) WT.protegerTroca(cur0.d, fin.d);   // a mensagem do Wonder Trade é fixa, para qualquer um
       const ch = [{ path: `data/fichas/${slug}.json`, content: JSON.stringify(fin) }];
       // as 3 leituras são independentes: disparam juntas (antes eram em fila)
       const pExist = listDir(`img/fichas/${slug}`, parent);
