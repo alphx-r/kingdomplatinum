@@ -5402,12 +5402,16 @@ window.calcSituSoma = function(){
     <div id="dice-competidores-wrap" style="display:none;margin-bottom:14px">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
         <div class="ctrl-group">
-          <label>Competidor 1</label>
-          <input type="text" id="dice-competidor1" placeholder="Nome do Competidor 1..."/>
+          <label for="dice-competidor1">Player 1</label>
+          <select id="dice-competidor1">
+            <option value="">— Selecione o player —</option>
+          </select>
         </div>
         <div class="ctrl-group">
-          <label>Competidor 2</label>
-          <input type="text" id="dice-competidor2" placeholder="Nome do Competidor 2..."/>
+          <label for="dice-competidor2">Player 2</label>
+          <select id="dice-competidor2">
+            <option value="">— Selecione o player —</option>
+          </select>
         </div>
       </div>
     </div>
@@ -7904,6 +7908,7 @@ async function iniciarSessaoPlayer(){
   }
   const restaurado = await restaurarSessaoPlayer();
   if(restaurado){
+    renderHistDados(); if(loaded.rolagens) renderRolagens();   // libera as rolagens restritas deste player
     await carregarNovatoPlayer();   // confirma no banco se é player novato (só Sistemas e Fichas)
     // Carrega personagens se necessário
     await carregarPersonagensDeFichas();
@@ -8823,6 +8828,7 @@ async function fazerLogoutPlayer(){
   }catch(e){ localStorage.removeItem('kp_ficha_sessao'); }
   setTimeout(sincronizarAdm,0);
   fichasNovas=[]; _fichasNovasTentou=false;
+  renderHistDados(); if(loaded.rolagens) renderRolagens();
   mostrarBadgePlayer();
   renderPersonagensDatalist();
   ['personagem','dice-personagem','evento-personagem','evento-dice-personagem'].forEach(id=>{
@@ -15783,7 +15789,7 @@ function buildGrupos(){
     const k=ensureKey(e.personagem);
     mapa[k].rolls.push({...e,_tipo:'pokemon'});
   });
-  historicoDados.forEach(e=>{
+  historicoDados.filter(podeVerDado).forEach(e=>{
     const k=ensureKey(e.personagem);
     mapa[k].rolls.push({...e,_tipo:'dado'});
   });
@@ -16938,6 +16944,39 @@ function _resTxt(r){ return (r&&r.mod)?r.resultado+' ('+r.base+_modTxt(r.mod)+')
 function _dadosTxt(e){ return _qtdDados(e)+'d'+e.lados+_modTxt(_modDe(e)); }
 function _dadosLista(e){ return _qtdDados(e)>1?e.lote.map(_resTxt).join(', '):''; }
 
+// ── Rolagens restritas (ADM e Juiz) ──
+// Os dados de controle vão em lote[0] (autor, priv, comp), sem precisar de coluna nova no banco.
+// ADM: só quem rolou vê. Juiz: quem rolou + JUIZ_LIBERADOS; quem está na batalha não vê (exceto se foi quem rolou).
+const JUIZ_LIBERADOS=['ricky','lucas','jef'];
+const COMP_NPC='NPC';
+function _nomeChave(n){ return String(n||'').trim().toLowerCase(); }
+function _nomeViewer(){
+  return _nomeChave((typeof playerLogado!=='undefined'&&playerLogado&&playerLogado.nome)||(window.KPAdm&&KPAdm.nome&&KPAdm.nome())||'');
+}
+function podeVerDado(e){
+  const meta=(Array.isArray(e.lote)&&e.lote[0])||{};
+  const pers=_nomeChave(e.personagem);
+  const tipo=meta.priv||(pers==='adm'?'adm':pers==='juiz de batalha'?'juiz':'');
+  if(!tipo) return true;                       // rolagem comum
+  const eu=_nomeViewer();
+  if(!eu) return false;
+  if(_nomeChave(meta.autor)===eu) return true; // quem rolou
+  if(tipo==='adm') return false;
+  return JUIZ_LIBERADOS.includes(eu) && !(meta.comp||[]).some(n=>_nomeChave(n)===eu);
+}
+async function preencherCompetidores(){
+  if(!players.length){ try{ players=await dbGet('players','select=id,nome')||[]; }catch(_){} }
+  const nomes=players.map(p=>p.nome).filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  ['dice-competidor1','dice-competidor2'].forEach(id=>{
+    const sel=document.getElementById(id); if(!sel) return;
+    const atual=sel.value;
+    sel.innerHTML='<option value="">— Selecione o player —</option>'
+      +nomes.map(n=>`<option value="${_rolEsc(n)}">${_rolEsc(n)}</option>`).join('')
+      +`<option value="${COMP_NPC}">NPC (sem player)</option>`;
+    sel.value=atual;
+  });
+}
+
 function setLados(n){
   document.getElementById('dice-lados').value=n;
   sincLadosBtns();
@@ -16953,6 +16992,7 @@ function toggleJuizMode(){
   const isJuiz=document.getElementById('dice-juiz').checked;
   const wrap=document.getElementById('dice-competidores-wrap');
   if(wrap) wrap.style.display=isJuiz?'block':'none';
+  if(isJuiz) preencherCompetidores();
   // Alterna entre o select de personagem e o label fixo de Juiz de Batalha
   const personagemEl=document.getElementById('dice-personagem');
   const juizLabel=document.getElementById('dice-juiz-label');
@@ -17191,6 +17231,16 @@ async function rolarDado(){
 
   if(!personagem){alert('Selecione o personagem!');document.getElementById('dice-personagem').focus();return;}
 
+  // Rolagem restrita (Juiz ou ADM): precisa saber quem rolou e, no Juiz, quem está na batalha
+  const priv=isJuiz?'juiz':(personagem==='ADM'?'adm':'');
+  const autor=_nomeViewer();
+  const comp=isJuiz?['dice-competidor1','dice-competidor2'].map(id=>document.getElementById(id)?.value||''):[];
+  if(priv && !autor){alert('Entre com o seu player para fazer esta rolagem.');return;}
+  if(isJuiz){
+    if(!comp[0]||!comp[1]){alert('Selecione os dois players da batalha.');document.getElementById(comp[0]?'dice-competidor2':'dice-competidor1').focus();return;}
+    if(comp[0]===comp[1]&&comp[0]!==COMP_NPC){alert('Selecione dois players diferentes.');document.getElementById('dice-competidor2').focus();return;}
+  }
+
   let pickupPokemon='';
   let honeyInfo=null;
   if(isPickup){
@@ -17234,10 +17284,6 @@ async function rolarDado(){
   }
   if(!isPickup && !motivo){alert('Preencha o motivo da rolagem!');document.getElementById('dice-motivo').focus();return;}
 
-  // Lê os competidores se estiver no modo Juiz
-  const competidor1=isJuiz?(document.getElementById('dice-competidor1')?.value.trim()||''):'';
-  const competidor2=isJuiz?(document.getElementById('dice-competidor2')?.value.trim()||''):'';
-
   const rolagensDados=Array.from({length:qtd},()=>Math.floor(Math.random()*lados)+1);
   const resultado=Math.max(0,rolagensDados[0]+mod); // sem soma entre dados; o modificador entra em CADA dado (ex.: 3d20+5 → 3 resultados, cada um +5)
   const agora=new Date();
@@ -17246,13 +17292,19 @@ async function rolarDado(){
 
   // Monta o motivo final com o sufixo de competidores
   let motivoFinal=motivo;
-  if(isJuiz && competidor1 && competidor2){
-    motivoFinal=motivo+' ('+competidor1+' VS '+competidor2+')';
+  if(isJuiz){
+    motivoFinal=motivo+' ('+comp[0]+' VS '+comp[1]+')';
   }
 
   const entry={personagem,lados,motivo:motivoFinal,resultado,hora,data};
   // Mais de 1 dado: guarda cada resultado em `lote` (mesma coluna usada pelas rolagens em lote de evento)
   if(qtd>1||mod!==0) entry.lote=rolagensDados.map(r=>mod!==0?{resultado:Math.max(0,r+mod),base:r,mod}:{resultado:r});
+
+  const marcarRestrita=()=>{
+    if(!priv) return;
+    if(!entry.lote) entry.lote=[{resultado}];
+    Object.assign(entry.lote[0],{priv,autor},isJuiz?{comp}:{});
+  };
 
   if(isPickup){
     // Busca o item correspondente ao número sorteado na tabela de Pickup
@@ -17263,6 +17315,7 @@ async function rolarDado(){
     // Honey Gather não usa a tabela do ItemDex: sucesso se o d100 <= chance do nível.
     const itemGanho=honeyInfo?(resultado<=honeyInfo.chance?'Honey':null):await _itemDoPickup(resultado);
     entry.lote=[{resultado,item:itemGanho,...(honeyInfo?{chance:honeyInfo.chance}:{})}];
+    marcarRestrita();
     // POST manual (bypassa sb()/dbPost, que engolem erro em caso de falha)
     // pra avisar de verdade se a coluna `lote` não existir ainda.
     const savedRow=await _postHistoricoColetivo(entry);
@@ -17280,7 +17333,8 @@ async function rolarDado(){
         }
       }
     }
-  } else if(qtd>1||mod!==0){
+  } else if(priv||qtd>1||mod!==0){
+    marcarRestrita();
     const savedRow=await _postHistoricoColetivo(entry);
     historicoDados.unshift(savedRow?savedRow:{...entry,id:Date.now()});
   } else {
@@ -17302,13 +17356,14 @@ function mudarPaginaDados(dir){
 function renderHistDados(){
   const wrap=document.getElementById('dice-hist-wrap');
   const lista=document.getElementById('dice-hist-lista');
-  if(historicoDados.length===0){wrap.style.display='none';return;}
+  const visiveis=historicoDados.filter(podeVerDado);
+  if(visiveis.length===0){lista.innerHTML='';wrap.style.display='none';return;}
   wrap.style.display='block';
-  const totalPags=Math.ceil(historicoDados.length/DADOS_POR_PAG);
+  const totalPags=Math.ceil(visiveis.length/DADOS_POR_PAG);
   dadosPagina=Math.max(0,Math.min(dadosPagina,totalPags-1));
   const inicio=dadosPagina*DADOS_POR_PAG;
-  const pagina=historicoDados.slice(inicio,inicio+DADOS_POR_PAG);
-  document.getElementById('dice-hist-label').textContent=`${historicoDados.length} rolagem${historicoDados.length!==1?'s':''}`;
+  const pagina=visiveis.slice(inicio,inicio+DADOS_POR_PAG);
+  document.getElementById('dice-hist-label').textContent=`${visiveis.length} rolagem${visiveis.length!==1?'s':''}`;
   document.getElementById('dice-hist-prev').style.display=dadosPagina>0?'':'none';
   document.getElementById('dice-hist-next').style.display=dadosPagina<totalPags-1?'':'none';
   document.getElementById('dice-hist-paginacao').style.display=totalPags>1?'flex':'none';
