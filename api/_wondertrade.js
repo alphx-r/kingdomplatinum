@@ -202,18 +202,23 @@ function trocasNpc(dex, agora = Date.now()) {
   }
   return saida;
 }
+// histórico guardado (base do Wrapped): 5.000 trocas de players; os testes têm teto próprio e não ocupam esse espaço
+const cortaHist = h => {
+  const fica = new Set([...h.filter(x => !x.teste).slice(-5000), ...h.filter(x => x.teste).slice(-100)]);
+  return h.filter(x => fica.has(x));
+};
 // o que o histórico guarda de cada Pokémon
 const mini = x => ({ nome: x.nome, apelido: x.apelido, level: x.level, feature: x.feature, shiny: x.shiny });
 const linhaHist = h => ({ quem: primeiro(h.de), id: h.tid, de: primeiro(h.para), idr: h.tr, e: h.e, r: h.r, em: h.em });
-// geral: as trocas dos players entram primeiro e os NPCs só completam as 20 linhas, para não empurrarem ninguém para fora
-const geralDe = (E, npc) => {
-  const reais = E.hist.filter(h => !h.teste).slice(-20).map(linhaHist);
+// geral: as 20 mais recentes; as trocas dos players entram primeiro e os NPCs só completam o que faltar
+const geralDe = (E, slug, npc) => {
+  const reais = E.hist.filter(h => !h.teste || h.slug === slug).slice(-20).map(linhaHist);   // todos os players; teste só para a própria ficha
   const resto = [...npc].sort((a, b) => b.em.localeCompare(a.em)).slice(0, 20 - reais.length);
   return [...reais, ...resto].sort((a, b) => b.em.localeCompare(a.em));
 };
 const resumo = (E, slug, npc = []) => ({
-  // só o primeiro nome; testes do PlayerZero ficam de fora
-  geral: geralDe(E, npc),
+  // só o primeiro nome; as do PlayerZero aparecem apenas para ele
+  geral: geralDe(E, slug, npc),
   // só do personagem aberto
   meu: E.hist.filter(h => h.slug === slug).slice(-20).reverse().map(linhaHist),
   noDeposito: E.pool.length,
@@ -309,7 +314,7 @@ exports.acao = async (action, b, res, ctx) => {
       if (slug !== SEM_LIMITE) { E.semana[slug] = Date.now(); mudouE = true; }
       hist = [`Wonder Trade: enviou ${rot(x)}, que estava em ${onde}`, `Wonder Trade: recebeu ${rot(pk)} de ${de}, em ${onde}`];
       E.hist.push({ em: new Date().toISOString(), slug, teste, de: f.nome, tid: meuId, para: de, tr: tid, e: mini(x), r: mini(pk) });
-      E.hist = E.hist.slice(-500); mudouE = true;
+      E.hist = cortaHist(E.hist); mudouE = true;
       extra = { recebido: { pk, de, onde, tid } };
     }
     if (action === 'wt_cancelar') {
