@@ -5402,15 +5402,15 @@ window.calcSituSoma = function(){
     <div id="dice-competidores-wrap" style="display:none;margin-bottom:14px">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
         <div class="ctrl-group">
-          <label for="dice-competidor1">Player 1</label>
+          <label for="dice-competidor1">Personagem 1</label>
           <select id="dice-competidor1">
-            <option value="">— Selecione o player —</option>
+            <option value="">— Selecione o personagem —</option>
           </select>
         </div>
         <div class="ctrl-group">
-          <label for="dice-competidor2">Player 2</label>
+          <label for="dice-competidor2">Personagem 2</label>
           <select id="dice-competidor2">
-            <option value="">— Selecione o player —</option>
+            <option value="">— Selecione o personagem —</option>
           </select>
         </div>
       </div>
@@ -16960,23 +16960,27 @@ function _nomeViewer(){
 function podeVerDado(e){
   const meta=(Array.isArray(e.lote)&&e.lote[0])||{};
   const pers=_nomeChave(e.personagem);
-  const tipo=meta.priv||(pers==='adm'?'adm':pers==='juiz de batalha'?'juiz':'');
+  // Rolagens antigas de ADM (sem a marca `priv`) continuam aparecendo para todos.
+  const tipo=meta.priv||(pers==='juiz de batalha'?'juiz':'');
   if(!tipo) return true;                       // rolagem comum
   const eu=_nomeViewer();
   if(!eu) return false;
   if(_nomeChave(meta.autor)===eu) return true; // quem rolou
   if(tipo==='adm') return false;
+  // comp = players donos dos personagens escolhidos
   return JUIZ_LIBERADOS.includes(eu) && !(meta.comp||[]).some(n=>_nomeChave(n)===eu);
 }
+// Os selects listam PERSONAGENS com ficha ativa (carregarPersonagensDeFichas já exclui fichas e players desativados).
 async function preencherCompetidores(){
   if(!players.length){ try{ players=await dbGet('players','select=id,nome')||[]; }catch(_){} }
-  const nomes=players.map(p=>p.nome).filter(Boolean).sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  await carregarPersonagensDeFichas(true);
+  const ativos=personagens.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
   ['dice-competidor1','dice-competidor2'].forEach(id=>{
     const sel=document.getElementById(id); if(!sel) return;
     const atual=sel.value;
-    sel.innerHTML='<option value="">— Selecione o player —</option>'
-      +nomes.map(n=>`<option value="${_rolEsc(n)}">${_rolEsc(n)}</option>`).join('')
-      +`<option value="${COMP_NPC}">NPC (sem player)</option>`;
+    sel.innerHTML='<option value="">— Selecione o personagem —</option>'
+      +ativos.map(p=>`<option value="${_rolEsc(p.slug)}">${_rolEsc(p.nome)}</option>`).join('')
+      +`<option value="${COMP_NPC}">NPC (sem ficha)</option>`;
     sel.value=atual;
   });
 }
@@ -17238,11 +17242,15 @@ async function rolarDado(){
   // Rolagem restrita (Juiz ou ADM): precisa saber quem rolou e, no Juiz, quem está na batalha
   const priv=isJuiz?'juiz':(personagem==='ADM'?'adm':'');
   const autor=_nomeViewer();
-  const comp=isJuiz?['dice-competidor1','dice-competidor2'].map(id=>document.getElementById(id)?.value||''):[];
+  const escolhidos=isJuiz?['dice-competidor1','dice-competidor2'].map(id=>document.getElementById(id)?.value||''):[];
+  // Nomes dos personagens vão no motivo; `comp` guarda os players donos (quem não pode ver a rolagem).
+  const fichasComp=escolhidos.map(v=>personagens.find(p=>p.slug===v));
+  const nomesComp=escolhidos.map((v,i)=>v===COMP_NPC?COMP_NPC:(fichasComp[i]?.nome||''));
+  const comp=fichasComp.map(f=>f?.player||'').filter(Boolean);
   if(priv && !autor){alert('Entre com o seu player para fazer esta rolagem.');return;}
   if(isJuiz){
-    if(!comp[0]||!comp[1]){alert('Selecione os dois players da batalha.');document.getElementById(comp[0]?'dice-competidor2':'dice-competidor1').focus();return;}
-    if(comp[0]===comp[1]&&comp[0]!==COMP_NPC){alert('Selecione dois players diferentes.');document.getElementById('dice-competidor2').focus();return;}
+    if(!nomesComp[0]||!nomesComp[1]){alert('Selecione os dois personagens da batalha.');document.getElementById(nomesComp[0]?'dice-competidor2':'dice-competidor1').focus();return;}
+    if(escolhidos[0]===escolhidos[1]&&escolhidos[0]!==COMP_NPC){alert('Selecione dois personagens diferentes.');document.getElementById('dice-competidor2').focus();return;}
   }
 
   let pickupPokemon='';
@@ -17297,7 +17305,7 @@ async function rolarDado(){
   // Monta o motivo final com o sufixo de competidores
   let motivoFinal=motivo;
   if(isJuiz){
-    motivoFinal=motivo+' ('+comp[0]+' VS '+comp[1]+')';
+    motivoFinal=motivo+' ('+nomesComp[0]+' VS '+nomesComp[1]+')';
   }
 
   const entry={personagem,lados,motivo:motivoFinal,resultado,hora,data};
@@ -21530,6 +21538,8 @@ async function _rolarDadoEventoImpl(){
 // (ex.: coluna "lote" não existe ainda — falta rodar a migração) em vez de
 // fingir sucesso silenciosamente. Retorna a linha salva, ou null em falha.
 async function _postHistoricoColetivo(entry){
+  // toda rolagem NOVA como ADM (inclusive as de evento) leva a marca: só quem rolou vê
+  if(entry.personagem==='ADM' && Array.isArray(entry.lote) && entry.lote[0] && !entry.lote[0].priv) Object.assign(entry.lote[0],{priv:'adm',autor:_nomeViewer()});
   try{
     const res = await fetch(`${SUPA_URL}/rest/v1/historico_dados`, {
       method:'POST',
