@@ -1633,7 +1633,6 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
           <!-- Tabs ADM -->
           <div style="display:flex;gap:0;border-bottom:1.5px solid var(--border);margin-bottom:20px">
             <button class="pk-tab-btn active" onclick="mapaAdmTab('locais',this)" style="font-size:12px;padding:7px 14px">Locais</button>
-            <button class="pk-tab-btn" onclick="mapaAdmTab('novo',this)" style="font-size:12px;padding:7px 14px">+ Novo local</button>
             <button class="pk-tab-btn" onclick="mapaAdmTab('filtros',this)" style="font-size:12px;padding:7px 14px">Filtros</button>
           </div>
 
@@ -1646,35 +1645,6 @@ addEventListener('load',e=>{const t=e.target;if(t&&t.tagName==='IMG'&&t.dataset.
             </div>
             <!-- Grid de cards por tipo -->
             <div id="mapaAdmCardsWrap"></div>
-          </div>
-
-          <!-- Tab: Novo local -->
-          <div id="mapaAdmTabNovo" style="display:none">
-            <div style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.5">
-              Preencha os dados e clique em <b>Posicionar no Mapa</b>. Depois clique no mapa para definir a posição do pin.
-            </div>
-            <div class="field">
-              <label>Nome do local</label>
-              <input type="text" id="mapaNovoNome" placeholder="Ex: Ambrosia Town" />
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px">
-              <div class="field" style="margin-bottom:0">
-                <label>Tipo</label>
-                <select id="mapaNovoTipo">
-                  <!-- opções preenchidas dinamicamente por popularSelectTipos() -->
-                </select>
-              </div>
-              <div class="field" style="margin-bottom:0">
-                <label>ID (sem espaços)</label>
-                <input type="text" id="mapaNovoId" placeholder="ambrosiatown" />
-              </div>
-            </div>
-            <div id="mapaNovoStatus" style="font-size:12px;padding:8px 12px;border-radius:8px;background:var(--surface2);color:var(--muted);margin-bottom:10px;display:none"></div>
-            <div style="display:flex;gap:8px;justify-content:flex-end">
-              <button class="btn btn-primary" onclick="mapaAdmIniciarPosicionar()">Posicionar no Mapa</button>
-            </div>
-            <div class="fb fb-ok" id="mapaNovoFbOk">✓ Local criado!</div>
-            <div class="fb fb-err" id="mapaNovoFbErr">Erro ao criar.</div>
           </div>
 
           <!-- Tab: Filtros -->
@@ -1927,13 +1897,14 @@ const _locaisParaCache = () => MAPA_LOCAIS.map(l => Object.assign({}, l, { x: xA
 // Locais sem pin ficam fora do mapa e aparecem no botão "Locais" com o aviso "Pin não colocado no mapa".
 // map_locais continua sendo gravado junto (compatibilidade) e serve de reserva enquanto o cadastro estiver vazio.
 let MAPA_USA_CADASTRO = false;
+let _mapaDescAntiga = {};   // {id: descrição curta} de map_locais, inclusive de locais sem pin
 async function carregarMapaLocais() {
   const LS_KEY = 'mapa_locais_cache';
   try {
     if (window.KPLocais) {
       const [cad, antigos] = await Promise.all([KPLocais.carregar(), dbGet('map_locais', 'select=local_id,descricao').catch(() => [])]);
       if (cad.length) {
-        const desc = {}; (antigos || []).forEach(r => { desc[r.local_id] = r.descricao || ''; });
+        const desc = _mapaDescAntiga = {}; (antigos || []).forEach(r => { desc[r.local_id] = r.descricao || ''; });
         MAPA_LOCAIS = cad.filter(KPLocais.temPin).map(l => ({ id: l.id, nome: l.nome, tipo: l.tipo || '', desc: desc[l.id] || '', x: l.x, y: l.y }));
         MAPA_USA_CADASTRO = true;
         return;
@@ -2082,7 +2053,7 @@ function mapaFiltrarDrop(tipo) {
   if (toggle) toggle.classList.remove('open');
   mapaRotaPillReposicionar();
   if (toggle) toggle.classList.remove('open');
-  popularSelectTipos('mapaNovoTipo','mapaLocalEditTipo');
+  popularSelectTipos('mapaLocalEditTipo');
   renderMapaFiltros();
 }
 // ── Aba Filtros: tipos de local (map_tipos) — editar nome, nome no filtro e cor; criar; excluir ──
@@ -2095,11 +2066,17 @@ function _tipoBg(cor) {
 }
 const _tipoEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function _tipoMsg(id, txt) { const el = document.getElementById(id); if (!el) return; if (txt) el.textContent = txt; el.style.display = 'block'; setTimeout(() => el.style.display = 'none', 3000); }
-function _tipoQtdLocais(id) { return (MAPA_LOCAIS || []).filter(l => l.tipo === id).length; }
+// locais de um tipo, com pin ou só no cadastro; '__orfaos__' = tipo que não existe mais em map_tipos
+function _tipoLocais(id) {
+  const ids = new Set(MAPA_TIPOS.map(t => t.id)), semPin = window.KPLocais ? KPLocais.semPin().filter(l => !(MAPA_LOCAIS || []).some(m => m.id === l.id)) : [];
+  if (id === '__orfaos__') return [...(MAPA_LOCAIS || []).filter(l => !ids.has(l.tipo)), ...semPin.filter(l => l.tipo && !ids.has(l.tipo))];
+  return [...(MAPA_LOCAIS || []), ...semPin].filter(l => l.tipo === id);
+}
+function _tipoQtdLocais(id) { return _tipoLocais(id).length; }
 function _tipoSalvarCache() {
   _buildTipoHelpers();
   try { localStorage.setItem('mapa_tipos_cache', JSON.stringify(MAPA_TIPOS)); } catch(e) {}
-  popularSelectTipos('mapaNovoTipo', 'mapaLocalEditTipo');
+  popularSelectTipos('mapaLocalEditTipo');
   renderMapaFiltros();
 }
 function mapaFiltrosCarregarInputs() {
@@ -2128,8 +2105,7 @@ function _tipoMoverHtml(id, n) {
 }
 // locais com um tipo que não existe mais em map_tipos (aparecem como "Sem tipo")
 function _tipoOrfaosHtml() {
-  const ids = new Set(MAPA_TIPOS.map(t => t.id));
-  const orf = (MAPA_LOCAIS || []).filter(l => !ids.has(l.tipo));
+  const orf = _tipoLocais('__orfaos__');
   if (!orf.length || !MAPA_TIPOS.length) return '';
   return `<div class="mapa-tipo-linha mapa-tipo-orfaos"><span class="mapa-tipo-dot" style="background:${TIPO_SEM.cor}"></span>
     <div style="flex:1;font-size:13px"><b>Sem tipo</b> (tipo antigo que não existe mais): ${orf.map(l => _tipoEsc(l.nome)).join(', ')}</div>
@@ -2138,10 +2114,12 @@ function _tipoOrfaosHtml() {
 async function mapaTipoMoverLocais(id) {
   const destino = (document.getElementById('mapaTipoMover-' + id) || {}).value;
   const t = MAPA_TIPOS.find(x => x.id === destino); if (!t) return;
-  const ids = new Set(MAPA_TIPOS.map(x => x.id));
-  const locais = (MAPA_LOCAIS || []).filter(l => id === '__orfaos__' ? !ids.has(l.tipo) : l.tipo === id);
+  const locais = _tipoLocais(id);
   if (!locais.length) return;
   try {
+    // cadastro único primeiro: é dele que o mapa lê o tipo ao recarregar
+    const cad = window.KPLocais ? locais.map(l => KPLocais.porId(l.id)).filter(Boolean).map(l => Object.assign({}, l, { tipo: destino })) : [];
+    if (cad.length) await KPLocais.salvar(cad);
     const lista = locais.map(l => encodeURIComponent('"' + l.id.replace(/"/g, '') + '"')).join(',');
     const r = await fetch(`${SUPA_URL}/rest/v1/map_locais?local_id=in.(${lista})`, {
       method: 'PATCH', headers: { ...SUPA_HEADERS, 'Prefer': 'return=minimal' }, body: JSON.stringify({ tipo: destino }),
@@ -2154,7 +2132,7 @@ async function mapaTipoMoverLocais(id) {
     _tipoMsg('mapaFiltrosFbOk', `✓ ${locais.length} ${locais.length === 1 ? 'local movido' : 'locais movidos'} para "${t.label}".`);
   } catch(e) {
     console.error('[mapa] mover locais:', e);
-    _tipoMsg('mapaFiltrosFbErr', 'Erro ao mover os locais.');
+    _tipoMsg('mapaFiltrosFbErr', 'Erro ao mover os locais: ' + e.message);
   }
 }
 async function mapaFiltrosSalvar() {
@@ -2300,7 +2278,7 @@ async function initMapa() {
   initMapaPanZoom();
   renderMapaPins();
   renderMapaFiltros();
-  popularSelectTipos('mapaNovoTipo','mapaLocalEditTipo'); // antes só era preenchido ao usar o filtro do mapa
+  popularSelectTipos('mapaLocalEditTipo'); // antes só era preenchido ao usar o filtro do mapa
   // Mostra pill de distância junto com o filtro
   const rotaPillEl = document.getElementById('mapaRotaPill');
   if (rotaPillEl) rotaPillEl.style.display = 'block';
@@ -2576,6 +2554,7 @@ function mapaAdmAbrirFicha(id) {
   document.getElementById('mapaFichaBioma3').value    = ficha.bioma3  || '';
   document.getElementById('mapaFichaGaleria').value   = ficha.galeria || '';
   document.getElementById('mapaFichaRosa').value      = ficha.rosa_ventos || '';
+  document.getElementById('mapaFichaRotas').value     = ficha.rotas || '';
   const _corEst2 = getComputedStyle(document.documentElement).getPropertyValue('--brand-mid').trim() || '#2563a8';
   document.getElementById('mapaFichaCor').value        = ficha.cor || _corEst2;
 
@@ -2600,91 +2579,53 @@ function mapaAdmTab(tab, btn) {
   document.querySelectorAll('#sec-mapa-adm .pk-tab-btn').forEach(b => b.classList.remove('active'));
   if(btn) btn.classList.add('active');
   const tabLocais   = document.getElementById('mapaAdmTabLocais');
-  const tabNovo     = document.getElementById('mapaAdmTabNovo');
   const tabFiltros  = document.getElementById('mapaAdmTabFiltros');
   if(tabLocais)  tabLocais.style.display  = tab === 'locais'  ? '' : 'none';
-  if(tabNovo)    tabNovo.style.display    = tab === 'novo'    ? '' : 'none';
   if(tabFiltros) tabFiltros.style.display = tab === 'filtros' ? '' : 'none';
   if(tab === 'filtros') mapaFiltrosCarregarInputs();
-  // a lista de tipos vem do Supabase (map_tipos): preenche o select sempre que a aba abre
-  if(tab === 'novo') (MAPA_TIPOS.length ? Promise.resolve() : carregarMapaTipos()).then(() => popularSelectTipos('mapaNovoTipo'));
   if(tab === 'locais')  mapaAdmRenderCards('');
   if(tab === 'bonus-adm'){ renderBonusAdmLista(); renderBonusAtivosAdmLista(); }
 }
 
-// ── Novo local — posicionar no mapa ───────────────────────
-let _mapaModoNovoLocal = false;
-function mapaAdmIniciarPosicionar() {
-  const nome = document.getElementById('mapaNovoNome').value.trim();
-  const id   = document.getElementById('mapaNovoId').value.trim().replace(/\s/g,'').toLowerCase();
-  if (!nome || !id) { alert('Preencha nome e ID antes de posicionar.'); return; }
-  if (MAPA_LOCAIS.find(l => l.id === id)) { alert('Já existe um local com esse ID.'); return; }
-  _mapaModoNovoLocal = true;
-  const status = document.getElementById('mapaNovoStatus');
-  status.style.display = 'block';
-  status.style.background = '#fef3c7'; status.style.color = '#92400e';
-  status.textContent = '📍 Clique no mapa para posicionar "' + nome + '"';
-  document.getElementById('mapaWrap').style.cursor = 'crosshair';
-  // Navega para a página do mapa
-  const navBtn = document.querySelector('.nav-link[onclick*="mapa"]');
-  if(typeof goTo === 'function') goTo('mapa', navBtn);
-}
-
-function _mapaCliqueNovoLocal(clientX, clientY) {
-  if (!_mapaModoNovoLocal) return false;
+// ── Colocar no mapa o pin de um local do cadastro (botão 📍 Locais) ──
+let _mapaColocando = null;   // local do cadastro esperando o clique no mapa
+function _mapaCliqueColocar(clientX, clientY) {
+  const l = _mapaColocando;
   const img = document.getElementById('mapaImg');
-  if (!img) return false;
+  if (!l || !img) return false;
   const rect = img.getBoundingClientRect();
-  const x = ((clientX - rect.left) / (rect.width)  * 100 / _mapaScale * _mapaScale).toFixed(2);
-  const y = ((clientY - rect.top)  / (rect.height) * 100 / _mapaScale * _mapaScale).toFixed(2);
-  // Cálculo correto considerando scale e pan
-  const _cl = v => Math.min(100, Math.max(0, v));
-  const xPct = _cl((clientX - rect.left) / rect.width  * 100).toFixed(2);
-  const yPct = _cl((clientY - rect.top)  / rect.height * 100).toFixed(2);
-  _mapaModoNovoLocal = false;
-  document.getElementById('mapaWrap').style.cursor = '';
+  const pct = (v, total) => parseFloat(Math.min(100, Math.max(0, v / total * 100)).toFixed(2));
+  const x = pct(clientX - rect.left, rect.width), y = pct(clientY - rect.top, rect.height);
+  mapaCancelarColocar();
 
-  const nome = document.getElementById('mapaNovoNome').value.trim();
-  const id   = document.getElementById('mapaNovoId').value.trim().replace(/\s/g,'').toLowerCase();
-  const tipo = document.getElementById('mapaNovoTipo').value;
-
-  const novoLocal = {id, nome, tipo, desc:'', x:parseFloat(xPct), y:parseFloat(yPct)};
-  MAPA_LOCAIS.push(novoLocal);
+  const desc = _mapaDescAntiga[l.id] || '';
+  MAPA_LOCAIS.push({ id: l.id, nome: l.nome, tipo: l.tipo || '', desc, x, y });
   try { localStorage.setItem('mapa_locais_cache', JSON.stringify(_locaisParaCache())); } catch(e) {}
 
-  // Salva em map_locais (tabela principal)
+  // tabela antiga (a lista de cidades das tramas ainda lê daqui)
   fetch(`${SUPA_URL}/rest/v1/map_locais`, {
     method:'POST',
     headers:{...SUPA_HEADERS,'Prefer':'resolution=merge-duplicates'},
-    body: JSON.stringify({local_id:id, nome, tipo, descricao:'', x:xAntigo(parseFloat(xPct)), y:yAntigo(parseFloat(yPct)), excluido:false})
-  });
-  // Cria ficha vazia (a posição já foi gravada em map_locais acima)
+    body: JSON.stringify({local_id:l.id, nome:l.nome, tipo:l.tipo || '', descricao:desc, x:xAntigo(x), y:yAntigo(y), excluido:false})
+  }).catch(e => console.error('[mapa] map_locais:', e));
+  // ficha vazia só para local que ainda não tem ficha (ignore-duplicates: nunca apaga uma que já existe)
   fetch(`${SUPA_URL}/rest/v1/map_local_fichas`, {
     method:'POST',
-    headers:{'apikey':SUPA_KEY,'Authorization':`Bearer ${SUPA_KEY}`,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'},
-    body: JSON.stringify([{local_id:id, resumo:'', descricao:'', bioma1:'', bioma2:'', bioma3:'', galeria:'', pontos_turisticos:'', rosa_ventos:'', rotas:''}])
-  });
-
-  // cadastro único: local já cadastrado (sem pin) só recebe a posição; senão nasce aqui
-  if (window.KPLocais) {
-    const ja = KPLocais.porId(id) || KPLocais.achar(nome);
-    if (ja && ja.id !== id) novoLocal.id = ja.id;
-    const p = ja ? KPLocais.salvarPosicoes([{ id: ja.id, x: novoLocal.x, y: novoLocal.y }])
-                 : KPLocais.salvar({ id, nome, tipo, sigla: KPLocais.siglaDe(nome), x: novoLocal.x, y: novoLocal.y, origem: 'mapa' });
-    p.then(() => botaoLocaisMapa()).catch(e => alert('O pin foi colocado, mas o cadastro de locais não salvou: ' + e.message));
-  }
-  _mapaColocarAviso(null);
+    headers:{...SUPA_HEADERS,'Prefer':'resolution=ignore-duplicates'},
+    body: JSON.stringify([{local_id:l.id, resumo:'', descricao:'', bioma1:'', bioma2:'', bioma3:'', galeria:'', pontos_turisticos:'', rosa_ventos:'', rotas:''}])
+  }).catch(e => console.error('[mapa] ficha vazia:', e));
+  KPLocais.salvarPosicoes([{ id: l.id, x, y }]).then(() => botaoLocaisMapa())
+    .catch(e => alert('O pin foi colocado, mas o cadastro de locais não salvou: ' + e.message));
 
   renderMapaPins();
   mapaFiltrar(_mapaFiltroAtivo, null);
-
-  const status = document.getElementById('mapaNovoStatus');
-  if(status){ status.style.background='#d1fae5'; status.style.color='#065f46';
-    status.textContent=`✓ "${nome}" adicionado! Complete a ficha em ADM → Mapa.`; }
-  document.getElementById('mapaNovoFbOk').style.display='block';
-  document.getElementById('mapaNovoNome').value='';
-  document.getElementById('mapaNovoId').value='';
+  mapaAdmRenderCards(document.getElementById('mapaAdmBusca')?.value || '');
   return true;
+}
+function mapaCancelarColocar() {
+  _mapaColocando = null;
+  document.getElementById('mapaWrap').style.cursor = '';
+  _mapaColocarAviso(null);
 }
 
 function toggleMapaFullscreen() {
@@ -3333,7 +3274,7 @@ function initMapaPanZoom() {
 
   // Clique no canvas: novo local (modo crosshair)
   wrap.addEventListener('click', e => {
-    if (_mapaCliqueNovoLocal(e.clientX, e.clientY)) { e.stopPropagation(); return; }
+    if (_mapaCliqueColocar(e.clientX, e.clientY)) { e.stopPropagation(); return; }
   });
   // No celular, a barra de endereço do navegador aparece/some ao rolar a
   // página, o que dispara 'resize' com pequenas variações de altura o
@@ -4082,17 +4023,16 @@ function _mapaColocarAviso(l){
   let a = document.getElementById('mapaColocarAviso');
   if(!l){ if(a) a.remove(); return; }
   if(!a){ a = document.createElement('div'); a.id = 'mapaColocarAviso'; document.getElementById('mapaWrap').appendChild(a); }
-  a.innerHTML = `📍 Clique no mapa onde fica <b>${String(l.nome).replace(/</g,'&lt;')}</b> <button type="button" onclick="_mapaModoNovoLocal=false;document.getElementById('mapaWrap').style.cursor='';_mapaColocarAviso(null)">Cancelar</button>`;
+  a.innerHTML = `📍 Clique no mapa onde fica <b>${String(l.nome).replace(/</g,'&lt;')}</b> <button type="button" onclick="mapaCancelarColocar()">Cancelar</button>`;
 }
-// "Colocar no mapa": usa o fluxo de "+ Novo local" com o id e o nome do cadastro
+// "Colocar no mapa": o próximo clique no mapa define a posição do pin
 function mapaColocarLocal(l){
   if(!l || !admLogado) return;
-  if(typeof admTrocarAba === 'function') admTrocarAba('mapa');
-  const set = (id, v) => { const e = document.getElementById(id); if(e) e.value = v || ''; };
-  set('mapaNovoNome', l.nome); set('mapaNovoId', l.id);
-  const t = document.getElementById('mapaNovoTipo'); if(t && l.tipo) t.value = l.tipo;
-  mapaAdmIniciarPosicionar();
-  if(_mapaModoNovoLocal) _mapaColocarAviso(l);
+  if(MAPA_LOCAIS.some(x => x.id === l.id)) return;
+  admTrocarAba('mapa');
+  _mapaColocando = l;
+  document.getElementById('mapaWrap').style.cursor = 'crosshair';
+  _mapaColocarAviso(l);
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
