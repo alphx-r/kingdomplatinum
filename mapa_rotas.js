@@ -1386,6 +1386,12 @@
     }
     return null;
   }
+  // 'admin' é o id genérico de todo login da administração (não de um player): com ele, só o nome diz quem é
+  const mesmoPlayer = (a, b) => {
+    if (!a || !b) return false;
+    const id = x => x.id != null && x.id !== '' && String(x.id) !== 'admin' ? String(x.id) : '';
+    return (!!id(a) && id(a) === id(b)) || (!!nrmPk(a.nome) && nrmPk(a.nome) === nrmPk(b.nome));
+  };
   async function carregarFichas() {
     if (rtFichas) return;
     rtFichas = [];
@@ -1394,10 +1400,11 @@
       const lista = (Array.isArray(j) ? j : (j && (j.fichas || j.lista || j.index)) || []).filter(e => e && e.slug && e.desativada !== 'true');
       rtTodas = lista.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
       const ses = sessaoPlayer(), staff = window.KPAdm && (KPAdm.isAdm() || KPAdm.pode());
-      rtFichas = staff ? lista : lista.filter(e => ses && ((ses.id != null && String(e.player_id) === String(ses.id)) || (ses.nome && nrmPk(e.player) === nrmPk(ses.nome))));
+      rtFichas = staff ? lista : lista.filter(e => mesmoPlayer(ses, { id: e.player_id, nome: e.player }));
       rtFichas.sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
     } catch (e) { rtFichaErro = 'Não foi possível ler a lista de fichas.'; }
     if (rtAba === 'viagem') desenharPainel();
+    atualizarViajantes(); // fotos dos marcadores
   }
   const FICHA_TESTE = '__teste__'; // (só existia no mapa-teste; nenhuma ficha usa este slug)
   const timeTeste = () => [];
@@ -1673,7 +1680,7 @@
     if (v.simulada || v.tipo === 'npc' || v.tipo === 'pokemon') return false;
     const s = sessaoPlayer();
     if (!s || !v.dono) return false;
-    const bate = d => !!d && ((s.id != null && d.id != null && String(s.id) === String(d.id)) || (!!s.nome && nrmPk(s.nome) === nrmPk(d.nome)));
+    const bate = d => mesmoPlayer(s, d);
     return bate(v.dono) || (v.grupo || []).some(g => bate(g.dono)); // viagem em grupo: é de todos os donos
   }
   const podeInterromper = v => ehMeu(v) || staffOk();
@@ -1999,7 +2006,7 @@
         resto.push(px(v.destPt));
         h += `<polyline points="${ptsPx(resto)}" class="rt-vj-resto${meu ? ' meu' : ''}"/>`;
       }
-      const g0 = xm.ficha !== v.ficha && (v.grupo || []).find(g => g.slug === xm.ficha), foto = g0 ? g0.img || ((rtFichas || []).find(f => f.slug === g0.slug) || {}).foto || '' : fotoDe(v);
+      const g0 = xm.ficha !== v.ficha && (v.grupo || []).find(g => g.slug === xm.ficha), foto = g0 ? fotoFicha(g0.slug, g0.img) : fotoDe(v);
       const naPin = !ativa(e) && locais().some(l => { const p = posLocal(l.id); return p && Math.hypot(px(p)[0] - e.q[0], px(p)[1] - e.q[1]) < 14; });
       const cls = 'rt-vj' + (naPin ? ' napin' : '') + (meu ? ' meu' : '') + (ehMarco(v) ? ' ' + v.tipo : '') + (v.destaque ? ' ' + v.destaque : '') + (foto ? ' foto' : '') + (e.fase === 'descansando' ? ' desc' : '') + (ativa(e) ? ' anda' : '');
       l += `<div class="rt-lab ${cls}" style="--x:${e.q[0].toFixed(1)}px;--y:${e.q[1].toFixed(1)}px" onclick="RTRotas.verViajante('${esc(xm.ficha)}')" title="${esc(xm.fichas.map(f => nomeDoMembro(v, f)).join(', '))}"><span class="rt-vj-pt"${foto ? ` style="background-image:url('${esc(foto)}')"` : ''}></span><span class="rt-vj-nome">${v.destaque === 'lendario' ? '★ ' : v.destaque === 'mitico' ? '✦ ' : v.destaque === 'especial' ? '◆ ' : ''}${esc(rotuloMarcador(xm))}${e.fase === 'descansando' ? ' · zz' : e.fase === 'agendada' ? ' · ⏱' : ''}</span></div>`;
@@ -2147,8 +2154,14 @@
   const ehMarco = v => v.tipo === 'npc' || v.tipo === 'pokemon';
   const VJ_DESTAQUES = { '': 'Comum', lendario: 'Lendário', mitico: 'Mítico', especial: 'Especial' };
   const rotuloTipo = v => v.tipo === 'pokemon' && v.destaque ? 'Pokémon ' + VJ_DESTAQUES[v.destaque].toLowerCase() : VJ_TIPOS[v.tipo];
-  // foto do marcador: a imagem colocada pela administração, senão a foto da ficha (índice do Fichário)
-  const fotoDe = v => v.img || (!ehMarco(v) && ((rtFichas || []).find(e => e.slug === v.ficha) || {}).foto) || '';
+  // foto do marcador: a imagem colocada pela administração, senão a foto ATUAL da ficha (índice do Fichário).
+  // A viagem guarda a foto do dia da partida, mas o arquivo é apagado quando a foto da ficha muda: esse
+  // endereço (img/fichas/...) só serve se a ficha não estiver no índice.
+  const fotoFicha = (slug, img) => {
+    if (img && !/\/img\/fichas\//.test(img)) return img;
+    return (rtTodas.find(e => e.slug === slug) || {}).foto || (rtTodas.length && img) || '';
+  };
+  const fotoDe = v => ehMarco(v) ? v.img || '' : fotoFicha(v.ficha, v.img);
   let vjImg = '';             // imagem escolhida no formulário (data URL reduzida ou link)
   // reduz a imagem para no máx. 256 px (no site real iria para o kpfichas_db, como as fotos das fichas)
   function lerImagemAdm(inp) {
