@@ -120,16 +120,60 @@ async function pokedex() {
   const r = await fetch(POKEDEX);
   if (!r.ok) throw erro('Não consegui consultar a Pokédex. Tente de novo.', 502);
   const j = await r.json(), l = Array.isArray(j) ? j : j.pokemons || j.results || [];
-  const nivel = new Map(), lista = [];
+  const nivel = new Map(), lista = [], especies = new Map();
+  // dados de cada espécie e forma, para sortear ability, gender e golpes
+  for (const p of l) {
+    const nome = p.name || p.nome;
+    if (nome) { chaves(nome).forEach(k => especies.set(k, p)); especies.set(nome, p); }   // nome exato separa Nidoran♀ de ♂
+  }
+  for (const p of l) for (const x of Array.isArray(p.formas_alt) ? p.formas_alt : []) {
+    const nome = x && (x.nome || x.name);
+    if (!nome) continue;
+    const forma = { ...x, moves_level: x.moves_level?.length ? x.moves_level : p.moves_level };   // forma sem golpes usa os da base
+    chaves(nome).forEach(k => { if (!especies.has(k)) especies.set(k, forma); });
+  }
   for (const p of l) {
     const nome = p.name || p.nome, n = media(p);
     if (!nome || !n) continue;
     chaves(nome).forEach(k => nivel.set(k, n));
     if (p.approved !== false && !temEspecie(nome, LENDARIOS) && !temEspecie(nome, STARTERS)) lista.push({ nome, n, min: nivelMinimoEvo(p) });
   }
-  return cache = { t: Date.now(), nivel, lista };
+  return cache = { t: Date.now(), nivel, lista, especies };
 }
 const sorteia = a => a[crypto.randomInt(a.length)];
+
+// ---- ability, gender, nature e golpes ----
+const NATURES = `Adamant Bashful Bold Brave Calm Careful Docile Gentle Hardy Hasty Impish Jolly Lax Lonely Mild Modest Naive Naughty Quiet Quirky Rash Relaxed Sassy Serious Timid`.split(' ');
+const GOLPES_MIN = 4, GOLPES_MAX = 8;   // quantos golpes sorteados (menos, se a espécie não tiver tantos no nível)
+const bonito = t => String(t).replace(/[-_]+/g, ' ').trim().split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+// genero = "macho,fêmea" em %, ou "genderless"
+function sorteiaGenero(g) {
+  if (nk(g) === 'genderless') return 'genderless';
+  const macho = parseFloat(String(g || '').split(',')[0]);
+  return crypto.randomInt(1000) < (Number.isFinite(macho) ? macho : 50) * 10 ? 'male' : 'female';
+}
+function sorteiaGolpes(lista, level) {
+  const resto = [...new Set((lista || []).filter(m => m && m.move && (Number(m.level) || 0) <= level).map(m => bonito(m.move)))];
+  const max = Math.min(GOLPES_MAX, resto.length), min = Math.min(GOLPES_MIN, max);
+  const qtd = min + crypto.randomInt(max - min + 1), golpes = [];
+  while (golpes.length < qtd) golpes.push({ n: resto.splice(crypto.randomInt(resto.length), 1)[0], o: '' });
+  return golpes;
+}
+// preenche só o que está faltando: quem veio de outro player mantém o que já tinha
+function completar(pk, dex) {
+  if (eggOf(pk.nome)) return pk;
+  const e = dex.especies.get(pk.nome) || chaves(pk.nome).map(k => dex.especies.get(k)).find(Boolean) || {}, novo = { ...pk };
+  if (!novo.nature) novo.nature = sorteia(NATURES);
+  const ab = [e.habilidade1, e.habilidade2, e.habilidade_oculta].filter(v => v && String(v).trim());
+  if (!novo.ability && ab.length) novo.ability = bonito(sorteia(ab));
+  if (!novo.gender) novo.gender = sorteiaGenero(e.genero);
+  const temGolpe = (Array.isArray(novo.moves) && novo.moves.some(m => m && String(m.n || '').trim())) || String(novo.moveset || '').trim();
+  if (!temGolpe) {
+    const golpes = sorteiaGolpes(e.moves_level, parseInt(novo.level) || 1);
+    if (golpes.length) novo.moves = golpes;
+  }
+  return novo;
+}
 function raridadeDe(x, dex) {
   const ovo = eggOf(x.nome);
   return chaves(ovo ? ovo.esp : x.nome).map(k => dex.nivel.get(k)).find(Boolean)
@@ -146,7 +190,7 @@ function sortearPara(x, dex, pool) {
   const teto = Math.min(100, nv(x) + ACIMA);
   // primeiro, um Pokémon de outro player: mesma raridade e nível dentro da faixa
   const reais = pool.filter(p => !!eggOf(p.pk.nome) === !!ovo && raridadeDe(p.pk, dex) === alvo && (ovo || (nv(p.pk) <= teto)));
-  if (reais.length) { const p = sorteia(reais); return { pk: p.pk, de: p.de, origem: p }; }
+  if (reais.length) { const p = sorteia(reais); return { pk: completar(p.pk, dex), de: p.de, origem: p }; }
   // evoluídos só a partir do nível em que evoluem (egg não tem essa trava)
   const serve = p => ovo || p.min <= teto;
   let cand = dex.lista.filter(p => p.n === alvo && serve(p));
@@ -159,7 +203,7 @@ function sortearPara(x, dex, pool) {
     const min = Math.max(1, esc.min);
     pk.level = String(min + crypto.randomInt(teto - min + 1));
   }
-  return { pk: { ...pk, ot: npc }, de: npc };
+  return { pk: completar({ ...pk, ot: npc }, dex), de: npc };
 }
 
 const ler = t => { try { const j = JSON.parse(t) || {}; return { pool: j.pool || [], fila: j.fila || [], semana: j.semana || {}, ids: j.ids || {}, hist: j.hist || [] }; } catch { return { pool: [], fila: [], semana: {}, ids: {}, hist: [] }; } };
