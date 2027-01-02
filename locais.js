@@ -162,7 +162,7 @@
         '<div class="kpl-sec">CLIMA</div><div class="kpl-g">' +
         '<label class="kpl-ck s2"><input type="checkbox" data-k="wc"' + (l.clima.weathercast !== false ? ' checked' : '') + '> Aparece no Weather Cast</label>' +
         '<div><label>Camada</label><select data-k="camada">' + opt('superficie', 'Superfície', l.clima.camada !== 'subterraneo') + opt('subterraneo', 'Subterrânea (caverna)', l.clima.camada === 'subterraneo') + '</select></div>' +
-        '<div><label>Altitude (m)</label><input data-k="altitude" type="number" value="' + esc(l.clima.altitude == null ? '' : l.clima.altitude) + '" placeholder="vem do mapa"></div>' +
+        '<div><label>Altitude (m)</label><input data-k="altitude" type="number" onwheel="this.blur()" value="' + esc(l.clima.altitude == null ? '' : l.clima.altitude) + '" placeholder="vem do mapa"></div>' +
         '<div class="s2"><label>Zona fixa (só vale fora das zonas desenhadas no mapa)</label><select data-k="zona">' + ZONAS.map(function (z) { return opt(z, z || '— usar o mapa —', z === (l.clima.zona || '')); }).join('') + '</select></div>' +
         '</div>' +
         '<div class="kpl-sec">ROLADOR E NPCS</div><div class="kpl-g">' +

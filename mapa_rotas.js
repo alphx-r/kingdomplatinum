@@ -3106,7 +3106,7 @@
   const camposLugar = g => `
         <div class="rt-grid2">
           <div><label class="rt-lbl">Camada</label><select id="rtLCam"><option value="superficie"${g.camada !== 'subterraneo' ? ' selected' : ''}>Superfície</option><option value="subterraneo"${g.camada === 'subterraneo' ? ' selected' : ''}>Subterrâneo</option></select></div>
-          <div><label class="rt-lbl">Altitude <small>(m, opcional)</small></label><input id="rtLAlt" type="number" step="50" value="${g.altitude != null && g.altitude !== '' ? esc(g.altitude) : ''}" placeholder="do terreno"></div>
+          <div><label class="rt-lbl">Altitude <small>(m, opcional)</small></label><input id="rtLAlt" type="number" onwheel="this.blur()" step="50" value="${g.altitude != null && g.altitude !== '' ? esc(g.altitude) : ''}" placeholder="do terreno"></div>
         </div>
         <div class="rt-grid2">
           <div><label class="rt-lbl">Tipo de caverna <small>(só subterrâneo)</small></label><select id="rtLPerf"><option value="">Comum (13–17 °C)</option>${Object.keys(perfisCaverna()).map(k => `<option value="${esc(k)}"${g.perfil_sub === k ? ' selected' : ''}>${esc(perfilSubTxt(k))}</option>`).join('')}</select></div>
