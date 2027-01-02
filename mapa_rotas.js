@@ -231,7 +231,6 @@
   let rtCalor = false;        // camada de temperatura ligada
   let rtCalorEst = 'ativa';   // estação da camada ('ativa' = a estação do RPG)
   let rtCalorCache = null;    // { chave, url }
-  let rtEstAtiva = null;      // estação ativa lida do Supabase (config.estacao_ativa)
   let rtMicroSel = 'pantano'; // microclima escolhido para pintar
 
   const migrarRT = d => KPMapaCoord.rede(d), migrarVJ = d => KPMapaCoord.viagens(d);
@@ -976,14 +975,15 @@
   const rtClimaCache = new Map();
   function catPeca(x) { if (x.voo) return x.tr === 'fly' ? 'fly' : 'taxi'; if (x.caminho === 'trem') return 'trem'; if (x.caminho === 'agua') return x.modo || (pkEf('surf') ? 'surf' : 'balsa'); return 'terra'; }
   const dataPartida = () => new Date(rtPartidaEm && rtPartidaEm > agora() ? rtPartidaEm : agora());
-  function climaRota(q, data) {
+  // caverna = pedaço de trecho do tipo Caverna: clima de caverna (do tipo do local, se houver), não o da superfície em cima
+  function climaRota(q, data, caverna) {
     if (!WC() || !(RT.climas || []).length || RT.clima_rota === false) return null;
     const T = terrEm(q), nome = T ? nomeDe(T) : undefined;
-    const k = [rtVer, rtEvVer, Math.round(q[0] / 4), Math.round(q[1] / 4), data.toDateString(), nome].join('|');
+    const k = [rtVer, rtEvVer, Math.round(q[0] / 4), Math.round(q[1] / 4), WC().fmtData(WC().brDe(data)), nome, caverna ? 'sub' : ''].join('|');
     if (rtClimaCache.has(k)) return rtClimaCache.get(k);
     let c = null;
     try {
-      const pp = pct(q), r = climaPt({ x: pp[0], y: pp[1] }, data, Object.assign(optsClima(), { nomeLocal: nome }));
+      const pp = pct(q), r = climaPt({ x: pp[0], y: pp[1] }, data, Object.assign(optsClima(), { nomeLocal: nome }, caverna ? { camada: 'subterraneo', perfilSub: T ? lugarClima({ tipo: 'local', id: T }).perfil_sub : null } : null));
       if (r) c = { icon: r.condicao.icon, nome: r.condicao.nome, ev: (r._debug && r._debug.forcado) || null };
     } catch (e) {}
     if (rtClimaCache.size > 3000) rtClimaCache.clear();
@@ -1001,7 +1001,7 @@
       const ondeDe_ = q => x.terr ? nomeDe(x.terr) : t ? nomeTrecho(t) : x.voo ? (terrEm(q) ? 'a rota aérea perto de ' + nomeDe(terrEm(q)) : 'a rota aérea') : 'o caminho';
       let pior = null;
       for (let k = 0; k < n; k++) {
-        const q = pontoNaLinha(ptsP, (k + 0.5) / n).q, c = climaRota(q, data); if (!c) continue;
+        const q = pontoNaLinha(ptsP, (k + 0.5) / n).q, c = climaRota(q, data, !x.voo && x.caminho === 'caverna'); if (!c) continue;
         if (c.ev && c.ev.fecha_trechos) { if (x.voo) continue; pior = { fecha: true, c, q }; break; }
         const tab = (c.ev && c.ev.efeito) || CLIMA_VIAGEM[c.icon]; if (!tab || !(cat in tab)) continue;
         const f = tab[cat];
@@ -1100,7 +1100,7 @@
       h += `<polygon points="${ptsPct(z.pts)}" class="rt-micro${sel ? ' rt-sel' : ''}" style="fill:url(#rt-m-${esc(z.tipo)});stroke:${cor}"><title>${esc(z.nome || microLabel(z.tipo))}</title></polygon>`;
       l += lab(centroide(z.pts.map(px)), `<span class="rt-lab-ter rt-lab-micro"><i style="background:${cor}"></i>${esc(z.nome || microLabel(z.tipo))}${z.tipo === 'montanha' ? '<em>' + fmtAlt(z.alt) + '</em>' : ''}</span>`);
     });
-    if (abaClima) Object.keys(RT.lugares_clima || {}).forEach(id => { const g = RT.lugares_clima[id], q = posLocal(id); if (q && g) l += lab(px(q), `<span class="rt-lab-camada">${g.camada === 'subterraneo' ? '⬇ subterrâneo' : ''}${g.camada === 'subterraneo' && g.altitude ? ' · ' : ''}${g.altitude ? '▲ ' + fmtAlt(g.altitude) : ''}</span>`, 'rt-lab-cam'); });
+    if (abaClima) Object.entries(lugaresProprios()).forEach(([id, g]) => { const q = posLocal(id); if (q && g) l += lab(px(q), `<span class="rt-lab-camada">${g.camada === 'subterraneo' ? '⬇ subterrâneo' : ''}${g.camada === 'subterraneo' && g.altitude ? ' · ' : ''}${g.altitude ? '▲ ' + fmtAlt(g.altitude) : ''}</span>`, 'rt-lab-cam'); });
     if (abaClima && rtClimaPt) l += lab(px(rtClimaPt.p), cartaoClima(rtClimaPt), 'rt-lab-clima');
     if (rede && rtVer_.terrenos) (RT.terrenos || []).forEach(p => {
       if ((p.pts || []).length < 3) return;
@@ -2553,7 +2553,7 @@
   const vazioN = v => v === '' || v == null;
   const temAjuste = z => !!(z.ajustes && Object.values(z.ajustes).some(a => a && ['tempMin', 'tempMax', 'umid'].some(k => !vazioN(a[k]))));
   const EST_LABEL = { primavera: 'Primavera', verao: 'Verão', outono: 'Outono', inverno: 'Inverno' };
-  const estAtiva = () => rtEstAtiva || (WC() ? WC().estacaoPorMesFallback() : 'primavera');
+  const estAtiva = () => WC() ? WC().estacaoEm(WC().brDe()) : 'primavera';   // estação de HOJE; previsões usam a da data consultada
   const MICRO_COR = { pantano: '#556b2f', floresta_fria: '#1b5e20', floresta: '#2e7d32', lago: '#1e88e5', cidade: '#7c7c7c', montanha: '#6d4c41',
     litoral: '#0891b2', manguezal: '#3f6212', oasis: '#10b981', geotermal: '#dc2626', vale: '#6366f1', canion: '#c2410c', geleira: '#7dd3fc', campo: '#a3a635', recife: '#06b6d4', neblina_costa: '#94a3b8' };
   // lista enxuta de microclimas que o mapa oferece (a ordem é a do menu)
@@ -2569,10 +2569,12 @@
     if (RT.micro_terrenos) (RT.terrenos || []).forEach(t => { if (TERRENO_MICRO[t.caminho]) l.push({ id: t.id, tipo: TERRENO_MICRO[t.caminho], nome: 'Terreno: ' + camDe(t.caminho).label, pts: t.pts }); });
     return l;
   }
-  // camada/altitude de um local ou mini-local
+  // camada/altitude de um local ou mini-local (local: cadastro único + rede, pela mesma regra do Weather Cast)
+  const cadastroDe = id => window.KPLocais && KPLocais.porId ? KPLocais.porId(id) : null;
+  const lugaresProprios = () => CM() ? CM().lugaresClima(RT, locais().map(l => cadastroDe(l.id)).filter(Boolean)) : RT.lugares_clima || {};
   function lugarClima(ref) {
     if (!ref) return {};
-    if (ref.tipo === 'local') return (RT.lugares_clima || {})[ref.id] || {};
+    if (ref.tipo === 'local') return CM() ? CM().lugarDe((RT.lugares_clima || {})[ref.id], cadastroDe(ref.id)) : (RT.lugares_clima || {})[ref.id] || {};
     const m = acharMini(ref.id); return m ? { camada: m.q.camada, altitude: m.q.altitude, perfil_sub: m.q.perfil_sub, ajuste_temp: m.q.ajuste_temp } : {};
   }
   function optsClima(est, ref) {
@@ -2591,11 +2593,10 @@
     if (!WC() || typeof dbGet !== 'function') { aplicarEventos(); return; }
     try {
       const [est, ovr] = await Promise.all([
-        dbGet('config', 'select=valor&chave=eq.estacao_ativa'), dbGet('weathercast_overrides', 'select=*&ativo=is.true'),
+        dbGet('config', 'select=chave,valor&chave=in.(estacao_ativa,estacao_manual)'), dbGet('weathercast_overrides', 'select=*&ativo=is.true'),
       ]);
-      rtEstAtiva = est && est[0] && est[0].valor || null;
       rtOvrReais = ovr || [];
-      WC().configurar({ pinsClimaticos: { norte: null, sul: null }, limiteLatitude: { ativo: false }, estacaoAtiva: rtEstAtiva });
+      WC().configurar({ pinsClimaticos: { norte: null, sul: null }, limiteLatitude: { ativo: false }, estacaoManual: WC().lerConfigEstacao(est).manual });
     } catch (e) { console.warn('[rotas] clima: usando padrões', e); }
     aplicarEventos();
     if (typeof renderMapaPins === 'function') try { renderMapaPins(); } catch (e) {}   // prévia do clima nos pins
@@ -2712,7 +2713,7 @@
   // Eventos reais vêm do Weather Cast (weathercast_overrides, só leitura). Os forçados aqui pela
   // administração ficam na rede (RT.eventos_teste, nome antigo mantido) e podem FECHAR os trechos onde valem.
   let rtOvrReais = [], rtEvVer = 0;
-  const hojeStr = () => { const d = new Date(agora()); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const hojeStr = () => CM().hojeStr(agora());   // dia em Brasília
   // ── Eventos naturais (automáticos) ──
   // Sorteados por TIPO de zona e estação, uma chance por semana; o mesmo sorteio para todo mundo (semente fixa).
   // A administração cancela um evento ou força um modelo. efeito = velocidade que sobra (como CLIMA_VIAGEM).
@@ -2720,15 +2721,6 @@
   const CM = () => window.ClimaMapa;
   const EV_NATURAIS = window.ClimaMapa ? ClimaMapa.EV_NATURAIS : [];
   const evModelo = t => EV_NATURAIS.find(m => m.tipo === t);
-  const hashS = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
-  const diaNum = str => { const [y, m, d] = str.split('-').map(Number); return Math.floor(Date.UTC(y, m - 1, d) / 864e5); };
-  const diaStr = n => new Date(n * 864e5).toISOString().slice(0, 10);
-  function faixaZonaEst(z, est) { const pf = perfilZ(z), e = pf && pf.estacoes && pf.estacoes[est]; return e ? { min: e.tempMin, max: e.tempMax } : null; }
-  function eventoDeModelo(m, zona, ini, fim, id, est) {
-    const f = m.dT ? faixaZonaEst(zona, est || estAtiva()) : null;
-    return { id, tipo: m.tipo, nota: m.nome, condicao: m.condicao, escopo: 'zona', escopo_valor: zona, data_inicio: ini, data_fim: fim,
-      temp_min: f ? Math.round(f.min + m.dT) : null, temp_max: f ? Math.round(f.max + m.dT) : null, fecha_trechos: !!m.fecha, efeito: m.efeito };
-  }
   // ── Eventos naturais por ÁREA: cada zona e cada microclima escolhe, no editor dele, quais
   // eventos podem surgir ali e com que chance por semana ({ tipo: chance 0–1 } em area.eventos).
   const evDaArea = a => (a && a.eventos) || {};
@@ -2742,17 +2734,11 @@
     }
     return (RT.climas || []).map(a => ({ a, tipo: 'zona' })).concat((RT.microclimas || []).map(a => ({ a, tipo: 'micro' })));
   }
-  function eventoDeArea(m, a, tipo, ini, fim, id, est) {
-    let t = null;
-    if (m.dT && (a.pts || []).length >= 3) { try { const c = centroide(a.pts), f = WC().faixaNoPonto({ x: c[0], y: c[1] }, est, optsClima(est)); if (f) t = [Math.round(f.tempMin + m.dT), Math.round(f.tempMax + m.dT)]; } catch (e) {} }
-    return { id, tipo: m.tipo, nota: m.nome, condicao: m.condicao, escopo: 'area', escopo_valor: a.id, area_tipo: tipo, area_nome: nomeArea(a, tipo), data_inicio: ini, data_fim: fim,
-      temp_min: t ? t[0] : null, temp_max: t ? t[1] : null, fecha_trechos: !!m.fecha, efeito: m.efeito };
-  }
   // eventos naturais de -7 a +21 dias do relógio atual
   function eventosNaturais() {
     if (!WC() || !CM()) return [];
     areasComEv(); // migra a escolha antiga, se houver
-    return CM().eventosNaturais(WC(), RT, estAtiva(), hojeStr(), microLabel);
+    return CM().eventosNaturais(WC(), RT, WC().estacaoEm, hojeStr(), microLabel);
   }
   // eventos que valem num ponto por estar dentro de uma área (microclima antes da zona; teste antes do natural)
   let rtAreaEv = { v: -1, l: [] };
@@ -2761,7 +2747,8 @@
     if (rtAreaEv.v !== rtEvVer + '|' + rtVer) rtAreaEv = { v: rtEvVer + '|' + rtVer, l: CM().eventosDeArea(RT, eventosNaturais()) };
     return CM().eventosAreaEm(rtAreaEv.l, p);
   }
-  const climaPt = (pt, data, o) => WC().climaNoPonto(pt, data, Object.assign({}, o, { eventosArea: eventosAreaEm([pt.x, pt.y]) }));
+  // data = instante real; o clima é o do dia em Brasília
+  const climaPt = (pt, data, o) => WC().climaNoPonto(pt, WC().brDe(data), Object.assign({}, o, { eventosArea: eventosAreaEm([pt.x, pt.y]) }));
   function aplicarEventos() {
     if (!WC()) return;
     // ordem = prioridade no mesmo escopo: forçados no mapa › forçados do Weather Cast › naturais
@@ -2784,7 +2771,7 @@
   function htmlEventos() {
     const W = WC(); if (!W) return '';
     const conds = Object.keys(W.CONDICOES), ev = RT.eventos_teste || [], hj = hojeStr();
-    const escTxt = e => e.escopo === 'global' ? 'mapa inteiro' : e.escopo === 'area' ? (e.area_tipo === 'micro' ? 'microclima ' : 'zona ') + (e.area_nome || '') : e.escopo === 'zona' ? 'todas as zonas ' + e.escopo_valor : 'local ' + e.escopo_valor;
+    const escTxt = e => e.escopo === 'global' ? 'mapa inteiro' + (e.escopo_valor === 'cavernas' ? ', com as cavernas' : '') : e.escopo === 'area' ? (e.area_tipo === 'micro' ? 'microclima ' : 'zona ') + (e.area_nome || '') : e.escopo === 'zona' ? 'todas as zonas ' + e.escopo_valor : 'local ' + e.escopo_valor;
     const li = (e, teste) => `<li><span class="rt-dot" style="background:${teste ? '#f59e0b' : '#64748b'}"></span><div class="rt-li-txt"><b>${COND_ICO[e.condicao] || ''} ${esc(nomeEvento(e))}</b>
       <small>${esc(escTxt(e))} · ${esc(e.data_inicio)} a ${esc(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${teste ? '' : ' · do Weather Cast'}</small></div>${teste ? btnDel(`RTRotas.apagarEvento('${esc(e.id)}')`) : ''}</li>`;
     return `<div class="rt-sub">Eventos climáticos</div>
@@ -2795,7 +2782,7 @@
         <label class="rt-lbl">Modelo</label><select id="rtEvMod"><option value="">Livre (escolho a condição)</option>${EV_NATURAIS.map(m => `<option value="${m.tipo}">${m.ico} ${esc(m.nome)}</option>`).join('')}</select>
         <label class="rt-lbl">Nome</label><input id="rtEvNome" placeholder="Ex.: Furacão Kaia">
         <div class="rt-grid2"><div><label class="rt-lbl">Condição</label><select id="rtEvCond">${conds.map(c => `<option value="${c}"${c === 'tempestade' ? ' selected' : ''}>${COND_ICO[c] || ''} ${esc(W.CONDICOES[c].nome)}</option>`).join('')}</select></div>
-          <div><label class="rt-lbl">Onde</label><select id="rtEvEsc" onchange="document.getElementById('rtEvA').style.display=this.value==='area'?'':'none';document.getElementById('rtEvZ').style.display=this.value==='zona'?'':'none';document.getElementById('rtEvL').style.display=this.value==='local'?'':'none'"><option value="area">Uma zona ou microclima desenhado</option><option value="zona">Todas as zonas de um tipo</option><option value="local">Um local</option><option value="global">Mapa inteiro</option></select></div></div>
+          <div><label class="rt-lbl">Onde</label><select id="rtEvEsc" onchange="document.getElementById('rtEvA').style.display=this.value==='area'?'':'none';document.getElementById('rtEvZ').style.display=this.value==='zona'?'':'none';document.getElementById('rtEvL').style.display=this.value==='local'?'':'none'"><option value="area">Uma zona ou microclima desenhado</option><option value="zona">Todas as zonas de um tipo</option><option value="local">Um local</option><option value="global">Mapa inteiro (menos cavernas)</option><option value="global_cavernas">Mapa inteiro, com as cavernas</option></select></div></div>
         <select id="rtEvA">${areasComEv().map(({ a, tipo }) => `<option value="${tipo}:${esc(a.id)}">${tipo === 'micro' ? 'Microclima' : 'Zona'} · ${esc(nomeArea(a, tipo))}</option>`).join('')}</select>
         <select id="rtEvZ" style="display:none">${opcoesZona('')}</select>
         <select id="rtEvL" style="display:none">${locais().filter(l => !virtual(l.id) && !ehJunc(l.id)).map(l => `<option value="${esc(l.nome)}">${esc(l.nome)}</option>`).join('')}</select>
@@ -2817,7 +2804,7 @@
   function htmlListaNaturais(l) {
     const hj = hojeStr(), fmtD = d => d.slice(8, 10) + '/' + d.slice(5, 7);
     return l.length ? `<ul class="rt-lista">${l.map(e => { const m = evModelo(e.tipo), agoraEv = e.data_inicio <= hj; return `<li${e.cancelado ? ' style="opacity:.5"' : ''}><span class="rt-dot" style="background:${agoraEv ? '#dc2626' : '#0ea5e9'}"></span><div class="rt-li-txt"><b>${m.ico} ${esc(m.nome)}${e.cancelado ? ' (cancelado)' : agoraEv ? ' · agora' : ''}</b>
-        <small>${esc(e.area_nome || e.escopo_valor)} · ${fmtD(e.data_inicio)} a ${fmtD(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${e.temp_min != null ? ' · ' + e.temp_min + '° a ' + e.temp_max + '°' : ''}</small></div>
+        <small>${esc(e.area_nome || e.escopo_valor)} · ${fmtD(e.data_inicio)} a ${fmtD(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${e.temp_min != null ? ' · ' + e.temp_min + '° a ' + e.temp_max + '°' : e.dT ? ' · ' + (e.dT > 0 ? '+' : '−') + Math.abs(e.dT) + '° em cada local' : ''}</small></div>
         <button class="rt-btn rt-btn-sm" onclick="RTRotas.cancelarNatural('${esc(e.id)}',${e.cancelado})">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></li>`; }).join('')}</ul>` : '';
   }
   // bloco do editor da zona / do microclima
@@ -2837,14 +2824,14 @@
   }
   function addEvento() {
     if (!staffOk()) return toast('Só a administração pode fazer isso.');
-    const g = id => $(id) && $(id).value, esc_ = g('rtEvEsc');
+    const g = id => $(id) && $(id).value, onde = g('rtEvEsc'), esc_ = onde === 'global_cavernas' ? 'global' : onde;
     const mod = evModelo(g('rtEvMod') || '');
     const ar = esc_ === 'area' && (g('rtEvA') || '').split(':'), arObj = ar && ar[1] && ((ar[0] === 'micro' ? RT.microclimas : RT.climas) || []).find(x => x.id === ar[1]);
-    const e = { id: novoId('ev'), nota: (g('rtEvNome') || '').trim() || (mod ? mod.nome : ''), condicao: mod ? mod.condicao : g('rtEvCond'), escopo: esc_, escopo_valor: esc_ === 'area' ? (arObj ? arObj.id : null) : esc_ === 'zona' ? g('rtEvZ') : esc_ === 'local' ? g('rtEvL') : null,
+    const e = { id: novoId('ev'), nota: (g('rtEvNome') || '').trim() || (mod ? mod.nome : ''), condicao: mod ? mod.condicao : g('rtEvCond'), escopo: esc_, escopo_valor: esc_ === 'area' ? (arObj ? arObj.id : null) : esc_ === 'zona' ? g('rtEvZ') : esc_ === 'local' ? g('rtEvL') : onde === 'global_cavernas' ? 'cavernas' : null,
       data_inicio: g('rtEvIni') || hojeStr(), data_fim: g('rtEvFim') || g('rtEvIni') || hojeStr(), temp_min: g('rtEvTmin') === '' ? null : Number(g('rtEvTmin')), temp_max: g('rtEvTmax') === '' ? null : Number(g('rtEvTmax')), fecha_trechos: !!($('rtEvFecha') && $('rtEvFecha').checked) };
     if (e.data_fim < e.data_inicio) { const t = e.data_fim; e.data_fim = e.data_inicio; e.data_inicio = t; }
-    if (mod) { e.tipo = mod.tipo; e.efeito = mod.efeito; e.fecha_trechos = e.fecha_trechos || !!mod.fecha; if (mod.dT && e.temp_min == null && e.temp_max == null && esc_ === 'zona') { const f = faixaZonaEst(e.escopo_valor, estAtiva()); if (f) { e.temp_min = Math.round(f.min + mod.dT); e.temp_max = Math.round(f.max + mod.dT); } } }
-    if (arObj) { e.area_tipo = ar[0]; e.area_nome = nomeArea(arObj, ar[0]); e._teste = true; if (mod && mod.dT && e.temp_min == null && e.temp_max == null) { const x = eventoDeArea(mod, arObj, ar[0], e.data_inicio, e.data_fim, e.id, estAtiva()); e.temp_min = x.temp_min; e.temp_max = x.temp_max; } }
+    if (mod) { e.tipo = mod.tipo; e.efeito = mod.efeito; e.fecha_trechos = e.fecha_trechos || !!mod.fecha; if (mod.dT && e.temp_min == null && e.temp_max == null) e.dT = mod.dT; }
+    if (arObj) { e.area_tipo = ar[0]; e.area_nome = nomeArea(arObj, ar[0]); e._teste = true; }
     if (esc_ !== 'global' && !e.escopo_valor) return toast('Escolha a área, a zona ou o local.');
     RT.eventos_teste = (RT.eventos_teste || []).concat(e); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes();
     toast('Evento criado: ' + nomeEvento(e));
@@ -2923,7 +2910,7 @@
         ${btnDel(`RTRotas.apagarMicro('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhum microclima ainda.</div>'}`);
   }
   function htmlLugares() {
-    const ls = Object.keys(RT.lugares_clima || {}).filter(id => loc(id));
+    const prop = lugaresProprios(), ls = Object.keys(prop).filter(id => loc(id));
     const minis = []; Object.keys(RT.pontos || {}).forEach(l => (RT.pontos[l] || []).forEach(q => { if (q.camada === 'subterraneo' || (q.altitude != null && q.altitude !== '') || q.ajuste_temp) minis.push({ l, q }); }));
     const desc = g => [g.camada === 'subterraneo' ? 'Subterrâneo' + (g.perfil_sub ? ' (' + perfilSubTxt(g.perfil_sub) + ')' : '') : 'Superfície', g.ajuste_temp ? (g.ajuste_temp > 0 ? '+' : '') + g.ajuste_temp + ' °C' : '', g.altitude != null && g.altitude !== '' ? 'altitude ' + fmtAlt(g.altitude) : ''].filter(Boolean).join(' · ');
     return sec('cl-alt', 'Clima próprio dos locais (camada, caverna, altitude)', ls.length + minis.length, `
@@ -2931,7 +2918,7 @@
       <div class="rt-row"><select id="rtLugSel">${opcoesLocais('')}</select>
         <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.editarLugar({tipo:'local',id:document.getElementById('rtLugSel').value})">${ic('lapis', 15)}Definir</button></div>
       <div class="rt-dica">Mini-locais: na visão da área, abra o mini-local e defina ali. Com <b>Consultar clima</b> ligado, clique num pin ou mini-local para ver o clima dele.</div>
-      ${ls.length || minis.length ? `<ul class="rt-lista">${ls.map(id => `<li><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${desc(RT.lugares_clima[id])}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'local',id:'${esc(id)}'})`)}</li>`).join('')}
+      ${ls.length || minis.length ? `<ul class="rt-lista">${ls.map(id => `<li><span class="rt-dot" style="background:${corTipo((loc(id) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(nomeDe(id))}</b><small>${desc(prop[id])}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'local',id:'${esc(id)}'})`)}</li>`).join('')}
         ${minis.map(({ l, q }) => `<li><span class="rt-dot" style="background:${corTipo((loc(l) || {}).tipo)}"></span><div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(nomeDe(l))} · ${desc(q)}</small></div>${btnEd(`RTRotas.editarLugar({tipo:'mini',id:'${esc(q.id)}'})`)}</li>`).join('')}</ul>` : ''}`);
   }
   function editarMicro(id) {
@@ -3008,9 +2995,15 @@
     const a = $('rtLAlt').value.trim(), aj = ($('rtLAj') ? $('rtLAj').value.trim() : ''), cam = $('rtLCam').value;
     return { camada: cam, altitude: a === '' ? null : num(a), perfil_sub: cam === 'subterraneo' && $('rtLPerf') ? ($('rtLPerf').value || null) : null, ajuste_temp: aj === '' || !num(aj) ? null : num(aj) };
   }
-  function salvarLugar(ref) {
+  async function salvarLugar(ref) {
     const v = lerLugar();
     if (ref.tipo === 'local') {
+      // camada e altitude moram no cadastro de locais (o Weather Cast e o rolador leem de lá): grava nele primeiro
+      const cad = cadastroDe(ref.id), c = (cad && cad.clima) || {};
+      if (cad && ((c.camada || 'superficie') !== v.camada || (c.altitude == null || c.altitude === '' ? null : Number(c.altitude)) !== v.altitude)) {
+        try { await KPLocais.salvar(Object.assign({}, cad, { clima: Object.assign({}, c, { camada: v.camada, altitude: v.altitude }) })); }
+        catch (e) { return toast('Não salvou: ' + e.message); }
+      }
       RT.lugares_clima = RT.lugares_clima || {};
       if (v.camada === 'superficie' && v.altitude == null && v.ajuste_temp == null) delete RT.lugares_clima[ref.id];
       else RT.lugares_clima[ref.id] = { camada: v.camada, altitude: v.altitude, perfil_sub: v.perfil_sub, ajuste_temp: v.ajuste_temp };
@@ -3966,7 +3959,7 @@
     climaPin(id) {   // prévia do clima no pin e no modal do local (mapa.html)
       const L = loc(id); if (!L) return null;
       const d = new Date(agora()), c = climaResumo([L.x, L.y], d, refDe(id)); if (!c) return null;
-      const h = d.getHours(), n = h < 6 || h >= 19, k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
+      const h = WC().brDe(d).getHours(), n = h < 6 || h >= 19, k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
       return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n) };
     },
     consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,

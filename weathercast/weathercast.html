@@ -73,7 +73,7 @@ select.chip{cursor:pointer;appearance:none;padding-right:26px;background-image:l
 .row .n{font-weight:800;font-size:14px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .row .c{font-size:12px;color:var(--muted)}
 .row .t{font-weight:800;font-size:18px;text-align:right}
-.row .r{font-size:11px;color:#2f7fd8;font-weight:700;text-align:right}
+.est-ate{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}.est-ate input{font:inherit;padding:3px 6px;border:1px solid var(--border);border-radius:6px}.est-ate small{opacity:.8}
 .row.sel{background:#fff8ea;box-shadow:inset 3px 0 var(--accent)}
 .tag{font-size:10px;font-weight:800;background:#e8f1ff;color:#2a5ea8;padding:1px 6px;border-radius:5px}
 .tag.w{background:#fff1d6;color:var(--warn-tx)}
@@ -244,15 +244,15 @@ const DIAS = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
 const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const nrm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const fmtD = d => WeathercastCalc.fmtData(d);
+const agoraBR = () => WeathercastCalc.brDe();   // relógio de Brasília, seja qual for o fuso do aparelho
 const dBR = s => { const [y, m, d] = String(s).split('-'); return `${d}/${m}`; };
 
-const S = { locais: [], rede: null, ligado: null, est: null, overrides: [], fav: [], player: null, sel: null, filtro: 'todos', busca: '', tipos: [], antigo: false, info: {}, zoom: 1, arrastou: false };
+const S = { locais: [], rede: null, ligado: null, est: null, manual: null, overrides: [], fav: [], player: null, sel: null, filtro: 'todos', busca: '', tipos: [], antigo: false, info: {}, zoom: 1, arrastou: false };
 const staff = () => { try { return !!(window.KPAdm && KPAdm.pode()); } catch (e) { return false; } };
 
 /* ── dados ── */
 async function lerEstacao(){
-  try { const r = await sb('config?select=valor&chave=eq.estacao_ativa'); if (r && r[0] && r[0].valor) return r[0].valor; } catch (e) {}
-  return WeathercastCalc.estacaoPorMesFallback();
+  try { return WeathercastCalc.lerConfigEstacao(await sb('config?select=chave,valor&chave=in.(estacao_ativa,estacao_manual)')); } catch (e) { return { ativa: null, manual: null }; }
 }
 async function lerOverrides(){ try { return await sb('weathercast_overrides?select=*&order=data_inicio.asc') || []; } catch (e) { return []; } }
 function lerPlayer(){ try { const s = JSON.parse(localStorage.getItem('player_session')); return s && s.nome && s.id != null ? s : null; } catch (e) { return null; } }
@@ -288,15 +288,12 @@ function objCalc(l){   // forma que o weathercast_calc entende
 function ligarMapa(){
   const W = WeathercastCalc;
   const visiveis = S.locais.map(objCalc);
-  W.configurar({ locais: visiveis, pinsClimaticos: { norte: null, sul: null }, overrides: S.overrides.filter(o => o.ativo !== false), limiteLatitude: { ativo: false }, estacaoAtiva: S.est });
+  W.configurar({ locais: visiveis, pinsClimaticos: { norte: null, sul: null }, overrides: S.overrides.filter(o => o.ativo !== false), limiteLatitude: { ativo: false }, estacaoManual: S.manual });
+  S.est = W.estacaoEm(agoraBR());
   S.ligado = null;
   if (!S.rede) return;
-  // camada e altitude do cadastro valem por cima das do mapa
-  const lugares = Object.assign({}, S.rede.lugares_clima || {});
-  S.locais.forEach(l => { const c = l.clima || {}; if (c.camada === 'subterraneo' || c.altitude != null) lugares[l.id] = Object.assign({}, lugares[l.id], { camada: c.camada || 'superficie', altitude: c.altitude }); });
-  const rede = Object.assign({}, S.rede, { lugares_clima: lugares });
   const pins = S.locais.filter(KPLocais.temPin).map(l => ({ id: l.id, nome: l.nome, x: l.x, y: l.y }));
-  S.ligado = ClimaMapa.ligar(W, rede, pins, { overridesReais: S.overrides.filter(o => o.ativo !== false), estacao: S.est });
+  S.ligado = ClimaMapa.ligar(W, S.rede, pins, { overridesReais: S.overrides.filter(o => o.ativo !== false), cadastro: S.antigo ? null : S.locais });
 }
 
 /* ── clima de um local ── */
@@ -304,27 +301,26 @@ function clima(l, data){
   const k = l.id + '|' + fmtD(data);
   if (S.info[k]) return S.info[k];
   const o = objCalc(l), dia = WeathercastCalc.climaDoLocal(o, data);
-  const chuva = WeathercastCalc.chanceChuvaDia(o, data, dia.condicao.icon);
-  return (S.info[k] = Object.assign(dia, { chuva }));
+  return (S.info[k] = dia);
 }
 function horaDe(l, data, h){ return WeathercastCalc.climaNaHora(objCalc(l), data, h); }
-function tempAgora(l){ const d = new Date(), k = l.id + '|h' + fmtD(d) + d.getHours(); return S.info[k] != null ? S.info[k] : (S.info[k] = horaDe(l, d, d.getHours()).temp); }
+function tempAgora(l){ const d = agoraBR(), k = l.id + '|h' + fmtD(d) + d.getHours(); return S.info[k] != null ? S.info[k] : (S.info[k] = horaDe(l, d, d.getHours()).temp); }
 function noite(h){ return h < 6 || h >= 19; }
-function iconAgora(l){ const h = new Date().getHours(); const c = clima(l, new Date()).condicao.icon; return svgIcon(c === 'sol' && noite(h) ? 'lua' : c, noite(h)); }
+function iconAgora(l){ const h = agoraBR().getHours(); const c = clima(l, agoraBR()).condicao.icon; return svgIcon(c === 'sol' && noite(h) ? 'lua' : c, noite(h)); }
 function alertaDe(l, info){
   if (info.forcado) return info.forcado.nota || 'Evento climático';
   // eventosArea traz os eventos de −7 a +21 dias: só vale o que está acontecendo hoje
-  const hoje = fmtD(new Date());
+  const hoje = fmtD(agoraBR());
   const pt = S.ligado && S.ligado.pontoDe ? S.ligado.pontoDe(l) : null;
   if (pt && pt.camada === 'subterraneo') return '';   // caverna: eventos naturais da superfície não chegam lá
   const ev = ((pt && pt.eventosArea) || []).filter(e => e.ativo !== false && (!e.data_inicio || e.data_inicio <= hoje) && (!e.data_fim || hoje <= e.data_fim));
   return ev.length ? (ev[0].nota || ev[0].nome || 'Evento natural') : '';
 }
 /* ── eventos do céu (eclipse, chuva de meteoros): acontecem sozinhos pela data; ?ceu=AAAA-MM-DD simula outra data ── */
-function dataCeu(){ const q = new URLSearchParams(location.search).get('ceu'); if (q && /^\d{4}-\d{2}-\d{2}$/.test(q)) { const [a, m, d] = q.split('-').map(Number); return new Date(a, m - 1, d, 12); } return new Date(); }
+function dataCeu(){ const q = new URLSearchParams(location.search).get('ceu'); if (q && /^\d{4}-\d{2}-\d{2}$/.test(q)) { const [a, m, d] = q.split('-').map(Number); return new Date(a, m - 1, d, 12); } return agoraBR(); }
 function ceuDoDia(d){ return (WeathercastCalc.eventosDoCeu ? WeathercastCalc.eventosDoCeu(d) : []).filter(e => e.icone); }
 function visNoLocal(l, ev, d){
-  const info = clima(l, new Date()), pt = S.ligado && S.ligado.pontoDe ? S.ligado.pontoDe(l) : null, c = l.clima || {};   // clima de hoje (com ?ceu= só o evento é simulado)
+  const info = clima(l, agoraBR()), pt = S.ligado && S.ligado.pontoDe ? S.ligado.pontoDe(l) : null, c = l.clima || {};   // clima de hoje (com ?ceu= só o evento é simulado)
   const alt = c.altitude != null && c.altitude !== '' ? c.altitude : (pt ? pt.altitude : null);
   return WeathercastCalc.visibilidadeCeu(ev, { condicao: info.condicao.icon, subterraneo: !!(info.subterraneo || c.camada === 'subterraneo' || (pt && pt.camada === 'subterraneo')),
     altitude: alt, micro: info.micro || [], cidade: /^cidade/i.test(tipoLabel(l.tipo)), data: d });
@@ -333,6 +329,8 @@ function avisosStaff(l, info){
   const a = [];
   if (!KPLocais.temPin(l)) a.push('Pin não colocado no mapa');
   else if (!info.viaMapa && !(l.clima && l.clima.camada === 'subterraneo')) a.push('Fora de zona climática');
+  // clima forçado vale como a staff pediu; só avisa quando a neve ou a chuva não combina com a temperatura
+  if (info.forcado && !info.subterraneo && WeathercastCalc.precipitacaoCerta(info.condicao.icon, info.temp) !== info.condicao.icon) a.push(`${info.condicao.nome} forçada com ${info.temp}°`);
   return a;
 }
 
@@ -340,7 +338,7 @@ function avisosStaff(l, info){
 function grupoTipo(l){ return l.tipo || ''; }
 function tipoLabel(id){ const t = S.tipos.find(x => x.id === id); return t ? t.label : (id ? id.charAt(0).toUpperCase() + id.slice(1) : 'Outros'); }
 function filtrados(){
-  const n = nrm(S.busca), hoje = new Date();
+  const n = nrm(S.busca), hoje = agoraBR();
   return S.locais.filter(l => {
     if (n && !nrm(l.nome).includes(n) && !nrm(l.sigla).includes(n) && !(l.apelidos || []).some(a => nrm(a).includes(n))) return false;
     if (S.filtro === 'alerta') return !!alertaDe(l, clima(l, hoje));
@@ -349,13 +347,14 @@ function filtrados(){
   });
 }
 function desenharTopo(){
-  const agora = new Date();
+  const agora = agoraBR();
   document.getElementById('wc-hora').textContent = agora.toLocaleDateString('pt-BR', { weekday:'short', day:'2-digit', month:'2-digit' }) + ' · ' + agora.toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' });
   const est = document.getElementById('wc-est');
   if (staff()) {
     if (est.tagName !== 'SELECT') { const s = document.createElement('select'); s.id = 'wc-est'; s.className = 'chip est'; s.title = 'Estação do site (vale também para o rolador)'; est.replaceWith(s); s.onchange = trocarEstacao; }
     const s = document.getElementById('wc-est');
-    s.innerHTML = Object.keys(EST_LABEL).map(k => `<option value="${k}"${k === S.est ? ' selected' : ''}>${EST_LABEL[k]}</option>`).join('');
+    const m = estManualAgora();
+    s.innerHTML = Object.keys(EST_LABEL).map(k => `<option value="${k}"${k === S.est ? ' selected' : ''}>${EST_LABEL[k]}${m && k === S.est ? ' até ' + dBR(m.fim) : ''}</option>`).join('') + (S.manual ? '<option value="calendario">Seguir o calendário</option>' : '');
   } else {
     if (est.tagName === 'SELECT') { const sp = document.createElement('span'); sp.id = 'wc-est'; sp.className = 'chip est'; est.replaceWith(sp); }
     document.getElementById('wc-est').innerHTML = `${EST_EMOJI[S.est] || ''} ${esc(EST_LABEL[S.est] || S.est)}`;
@@ -370,7 +369,7 @@ function desenharTopo(){
   if (bl) bl.onclick = () => KPLocais.painel({ origem: 'weathercast', onSalvo: recarregarLocais, onApagado: recarregarLocais, onImportado: recarregarLocais });
 }
 function pinHtml(l){
-  const info = clima(l, new Date()), rota = /^Rota \d+$/i.test(l.nome) || /^rotas?$/i.test(tipoLabel(l.tipo));   // pelo rótulo do tipo: os ids de map_tipos não batem com o nome (cavernas têm id 'rota')
+  const info = clima(l, agoraBR()), rota = /^Rota \d+$/i.test(l.nome) || /^rotas?$/i.test(tipoLabel(l.tipo));   // pelo rótulo do tipo: os ids de map_tipos não batem com o nome (cavernas têm id 'rota')
   const ceu = pinCeu(l);
   return `<button class="wc-pin${rota ? ' rota' : ''}${S.sel === l.id ? ' sel' : ''}${ceu ? ' ceu-vis' : ''}" data-id="${esc(l.id)}" style="left:${l.x}%;top:${l.y}%" title="${esc(l.nome)} · ${esc(info.condicao.nome)}${ceu ? ' · ' + esc(ceu) + ' visível' : ''}">${iconAgora(l)}<span><small>${esc(l.sigla || '')}</small> ${tempAgora(l)}°</span></button>`;
 }
@@ -388,7 +387,7 @@ function desenharMapa(){
   // id do filtro único a cada desenho: se o primeiro id igual da página estiver escondido, o navegador some com a área
   let areas = '', tags = '', fid = 'wc-ev-blur-' + (desenharMapa._n = (desenharMapa._n || 0) + 1);
   ((S.ligado && S.ligado.areaEv) || []).forEach(({ e, poli }, i) => {
-    const hoje = fmtD(new Date());
+    const hoje = fmtD(agoraBR());
     if (e.data_inicio && e.data_inicio > hoje) return;
     if (e.data_fim && e.data_fim < hoje) return;
     // área do evento como "radar": mancha colorida de bordas suaves (cor pelo tipo do evento), sem contorno
@@ -454,7 +453,7 @@ function ligarGestosMapa(mv){
 }
 function desenharAlertas(){
   const el = document.getElementById('wc-alertas'); if (!el) return;
-  const hoje = new Date();
+  const hoje = agoraBR();
   const L = S.locais.map(l => ({ l, a: alertaDe(l, clima(l, hoje)) })).filter(x => x.a);
   el.innerHTML = ceuHtml() + `<div class="sec-t">ALERTAS DE HOJE</div>` + (L.length ? L.slice(0, 12).map(({ l, a }) =>
     `<div class="al" data-id="${esc(l.id)}" style="cursor:pointer">${iconAgora(l)}<div><b>${esc(l.nome)}</b><small>${esc(a)}</small></div></div>`).join('') : '<div class="vazio">Nenhum evento climático hoje.</div>');
@@ -481,10 +480,10 @@ function ceuHtml(){
     (futuros.length ? `<div style="font-size:11px;font-weight:800;color:var(--muted);padding:6px 16px 0">PRÓXIMOS</div>${futuros.map(lin).join('')}` : '');
 }
 function linha(l){
-  const info = clima(l, new Date()), al = alertaDe(l, info), favOn = S.fav.some(f => f.local_nome === l.nome);
+  const info = clima(l, agoraBR()), al = alertaDe(l, info), favOn = S.fav.some(f => f.local_nome === l.nome);
   const av = staff() ? avisosStaff(l, info) : [];
   return `<div class="row${S.sel === l.id ? ' sel' : ''}" data-id="${esc(l.id)}">${iconAgora(l)}<div><div class="n">${esc(l.nome)}${tagCeu(l)}${al ? `<span class="tag">${esc(al.length > 22 ? al.slice(0, 21) + '…' : al)}</span>` : ''}${av.map(a => `<span class="tag w">${esc(a)}</span>`).join('')}</div><div class="c">${esc(l.sigla || '')} · ${esc(info.condicao.nome)}</div></div>` +
-    `<div><div class="t">${tempAgora(l)}°</div><div class="r">${IC.gota} ${info.chuva}%</div></div></div>`;
+    `<div><div class="t">${tempAgora(l)}°</div></div></div>`;
 }
 function desenharLista(){
   const el = document.getElementById('wc-lista'); if (!el) return;
@@ -515,7 +514,7 @@ function desenharDetalhe(){
   const el = document.getElementById('wc-det'); if (!el) return;
   const l = S.locais.find(x => x.id === S.sel);
   if (!l) { el.innerHTML = '<div class="det-vazio">Escolha um local na lista ou no mapa para ver a previsão.</div>'; return; }
-  const agora = new Date(), info = clima(l, agora), h = agora.getHours();
+  const agora = agoraBR(), info = clima(l, agora), h = agora.getHours();
   const tAg = tempAgora(l);
   const sens = WeathercastCalc.sensacaoTermica ? WeathercastCalc.sensacaoTermica(tAg, info.umidade, info.vento).valor : tAg;
   const [nasce, poe] = solDe(l, agora);
@@ -523,7 +522,7 @@ function desenharDetalhe(){
   let horas = '';
   for (let i = 0; i < 8; i++) {
     const d = new Date(agora.getTime() + i * 3600e3), hh = d.getHours(), hc = horaDe(l, d, hh);
-    horas += `<div>${i ? String(hh).padStart(2, '0') + 'h' : 'Agora'}${svgIcon(hc.icon, noite(hh))}<b>${hc.temp}°</b><span style="color:#2f7fd8">${hc.chuva}%</span></div>`;
+    horas += `<div>${i ? String(hh).padStart(2, '0') + 'h' : 'Agora'}${svgIcon(hc.icon, noite(hh))}<b>${hc.temp}°</b></div>`;
   }
   const dias = [];
   for (let i = -2; i <= 8; i++) {
@@ -539,7 +538,7 @@ function desenharDetalhe(){
       <div class="loc">${esc(l.nome)}<button class="fav${favOn ? ' on' : ''}" id="wc-fav" title="${favOn ? 'Tirar dos favoritos' : 'Favoritar'}">${IC.estrela}</button></div>
       <div class="meta">${esc([l.sigla, tipo, agora.toLocaleDateString('pt-BR', { weekday:'long', day:'2-digit', month:'long' })].filter(Boolean).join(' · '))}</div>
       <div class="big"><div><div class="temp">${tAg}°</div><div class="cond">${esc(info.condicao.nome)}</div><div class="flavor">${esc(info.condicao.flavor || '')}</div></div>${iconAgora(l)}</div>
-      ${al ? `<span class="badge">Alerta: ${esc(al)}</span>` : ''}<span class="badge" style="background:rgba(255,255,255,.12);color:#dbe9ff;border-color:rgba(255,255,255,.25)">Chuva hoje: ${info.chuva}%</span></div>
+      ${al ? `<span class="badge">Alerta: ${esc(al)}</span>` : ''}</div>
     <div class="air"><div>Sensação<b>${sens}°</b></div><div>Umidade<b>${info.umidade}%</b></div><div>Vento<b>${info.vento} km/h</b></div><div>Sol<b>${nasce}–${poe}</b></div></div>
     ${ceuDetalhe(l)}<div class="det-sec">PRÓXIMAS HORAS</div><div class="hours">${horas}</div>
     <div class="det-sec">11 DIAS</div><div class="days">${dias.map(x => `<div class="d${x.i === 0 ? ' hoje' : ''}${x.i < 0 ? ' passado' : ''}"><span>${x.i === 0 ? 'Hoje' : DIAS[x.d.getDay()] + ' ' + x.d.getDate()}${ceuDoDia(x.d).map(e => `<span title="${esc(e.nome)}">${svgIcon(e.icone).replace('<svg ', '<svg class="ceu-mini" ')}</span>`).join('')}</span>${svgIcon(x.c.condicao.icon)}<div class="bar-w"><div class="bar" style="left:${(x.lo - min) / sp * 100}%;right:${(max - x.hi) / sp * 100}%"></div></div><span class="rg">${x.hi}° <span>${x.lo}°</span></span></div>`).join('')}</div>
@@ -570,8 +569,8 @@ async function alternarFav(l){
 const CONDS = () => Object.entries(WeathercastCalc.CONDICOES || {});
 const ZONAS = ['Tropical','Temperada','Fria','Polar','Desértica','Oceânica','Vulcânica','Subterrânea'];
 function eventosDoLocal(l, info){
-  const hoje = fmtD(new Date());
-  const forc = S.overrides.filter(o => o.data_fim >= hoje && (o.escopo === 'global' || (o.escopo === 'zona' && o.escopo_valor === info.zona) || (o.escopo === 'local' && nrm(o.escopo_valor) === nrm(l.nome))));
+  const hoje = fmtD(agoraBR());
+  const forc = S.overrides.filter(o => o.data_fim >= hoje && (WeathercastCalc.globalVale(o, info.zona) || (o.escopo === 'zona' && o.escopo_valor === info.zona) || (o.escopo === 'local' && nrm(o.escopo_valor) === nrm(l.nome))));
   let nat = [];
   if (S.ligado && KPLocais.temPin(l)) {
     const pt = [l.x, l.y];
@@ -586,14 +585,14 @@ function editHtml(l, info){
   const { forc, nat } = eventosDoLocal(l, info);
   const micro = (info.micro || []).map(m => (WeathercastCalc.MICROCLIMAS[m.tipo] || {}).label || m.nome || m.tipo).filter(Boolean);
   const av = avisosStaff(l, info);
-  const hoje = fmtD(new Date());
-  const escNome = { global: 'Nendo inteira', zona: 'Zona ' + info.zona, local: 'Este local' };
+  const hoje = fmtD(agoraBR());
+  const escNome = { global: 'Nendo inteira', global_cavernas: 'Nendo inteira, com as cavernas', zona: 'Zona ' + info.zona, local: 'Este local' };
   return `<div class="editbox"><h4>EDIÇÃO (só staff)</h4>
     <div class="zona">Zona ${esc(info.zona || '—')}${micro.length ? ' · microclima ' + esc(micro.join(', ')) : ''}${info.subterraneo ? ' · caverna' : ''}${av.length ? ' · <b>' + esc(av.join(' · ')) + '</b>' : ''}</div>
-    ${forc.length || nat.length ? `<div style="margin-bottom:8px">${forc.map(o => `<div class="ev"><span>${IC.brilho} ${esc((WeathercastCalc.CONDICOES[o.condicao] || {}).nome || o.condicao)} · ${esc(escNome[o.escopo] || o.escopo)} · ${dBR(o.data_inicio)}–${dBR(o.data_fim)}${o.nota ? ' · ' + esc(o.nota) : ''}${o.ativo === false ? ' (pausado)' : ''}</span><button class="btn sm" data-ovdel="${o.id}">Apagar</button></div>`).join('')}${nat.map(e => `<div class="ev"><span>${IC.vento} ${esc(e.nota || e.tipo)} (natural) · ${dBR(e.data_inicio)}–${dBR(e.data_fim)}${e.cancelado ? ' · cancelado' : ''}</span><button class="btn sm" data-nat="${esc(e.id)}" data-canc="${e.cancelado ? '0' : '1'}">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></div>`).join('')}</div>` : ''}
+    ${forc.length || nat.length ? `<div style="margin-bottom:8px">${forc.map(o => `<div class="ev"><span>${IC.brilho} ${esc((WeathercastCalc.CONDICOES[o.condicao] || {}).nome || o.condicao)} · ${esc(escNome[o.escopo === 'global' && o.escopo_valor === 'cavernas' ? 'global_cavernas' : o.escopo] || o.escopo)} · ${dBR(o.data_inicio)}–${dBR(o.data_fim)}${o.nota ? ' · ' + esc(o.nota) : ''}${o.ativo === false ? ' (pausado)' : ''}</span><button class="btn sm" data-ovdel="${o.id}">Apagar</button></div>`).join('')}${nat.map(e => `<div class="ev"><span>${IC.vento} ${esc(e.nota || e.tipo)} (natural) · ${dBR(e.data_inicio)}–${dBR(e.data_fim)}${e.cancelado ? ' · cancelado' : ''}</span><button class="btn sm" data-nat="${esc(e.id)}" data-canc="${e.cancelado ? '0' : '1'}">${e.cancelado ? 'Restaurar' : 'Cancelar'}</button></div>`).join('')}</div>` : ''}
     <div class="g">
       <div><label>Forçar condição</label><select id="ed-cond">${CONDS().map(([k, c]) => `<option value="${k}">${esc(c.nome)}</option>`).join('')}</select></div>
-      <div><label>Onde</label><select id="ed-esc"><option value="local">Este local</option><option value="zona">Zona ${esc(info.zona || '')}</option><option value="global">Nendo inteira</option></select></div>
+      <div><label>Onde</label><select id="ed-esc"><option value="local">Este local</option><option value="zona">Zona ${esc(info.zona || '')}</option><option value="global">Nendo inteira (menos cavernas)</option><option value="global_cavernas">Nendo inteira, com as cavernas</option></select></div>
       <div><label>De</label><input type="date" id="ed-ini" value="${hoje}"></div>
       <div><label>Até</label><input type="date" id="ed-fim" value="${hoje}"></div>
       <div><label>Temp. mín (opcional)</label><input type="number" id="ed-tmin"></div>
@@ -608,8 +607,8 @@ function ligarEdicao(l, info){
   $('ed-salvar').onclick = async () => {
     const ini = $('ed-ini').value, fim = $('ed-fim').value;
     if (!ini || !fim || fim < ini) return er('Confira as datas.');
-    const escopo = $('ed-esc').value;
-    const body = { data_inicio: ini, data_fim: fim, condicao: $('ed-cond').value, escopo, escopo_valor: escopo === 'zona' ? info.zona : escopo === 'local' ? l.nome : null,
+    const onde = $('ed-esc').value, escopo = onde === 'global_cavernas' ? 'global' : onde;   // 'cavernas' em escopo_valor = o evento alcança as cavernas
+    const body = { data_inicio: ini, data_fim: fim, condicao: $('ed-cond').value, escopo, escopo_valor: escopo === 'zona' ? info.zona : escopo === 'local' ? l.nome : onde === 'global_cavernas' ? 'cavernas' : null,
       temp_min: $('ed-tmin').value === '' ? null : +$('ed-tmin').value, temp_max: $('ed-tmax').value === '' ? null : +$('ed-tmax').value, nota: $('ed-nota').value.trim() || null, ativo: true };
     try { $('ed-salvar').disabled = true; await sb('weathercast_overrides', { method: 'POST', headers: Object.assign({}, OLD_SH, { Prefer: 'return=minimal' }), body: JSON.stringify(body) }); await recarregarClima(); }
     catch (e) { er('Não salvou: ' + e.message); $('ed-salvar').disabled = false; }
@@ -634,11 +633,30 @@ function ligarEdicao(l, info){
     KPLocais.editor(KPLocais.porId(l.id), { origem: 'weathercast', onSalvo: recarregarLocais, onApagado: recarregarLocais });
   };
 }
-async function trocarEstacao(){
-  const v = document.getElementById('wc-est').value;
-  if (!confirm(`Trocar a estação do site para ${EST_LABEL[v]}? Isso vale para o Weather Cast, o mapa e o rolador.`)) { desenharTopo(); return; }
-  try { await sb('config?chave=eq.estacao_ativa', { method: 'PATCH', headers: Object.assign({}, OLD_SH, { Prefer: 'return=minimal' }), body: JSON.stringify({ valor: v }) }); S.est = v; await recarregarClima(false); }
-  catch (e) { alert('Não consegui trocar a estação: ' + e.message); desenharTopo(); }
+// Estação trocada à mão: sempre com data de fim. Depois dela o site volta sozinho ao calendário (um mês por estação).
+function estManualAgora(){ const h = fmtD(agoraBR()), m = S.manual; return m && m.inicio <= h && h <= m.fim ? m : null; }
+function trocarEstacao(){
+  const sel = document.getElementById('wc-est'), v = sel.value, hoje = fmtD(agoraBR());
+  const velho = document.getElementById('wc-est-ate'); if (velho) velho.remove();
+  if (v === 'calendario') return gravarEstacao(null);
+  const cx = document.createElement('span'); cx.id = 'wc-est-ate'; cx.className = 'chip est-ate';
+  cx.innerHTML = `<label>${EST_LABEL[v]} até <input type="date" min="${hoje}" value="${WeathercastCalc.fimDoMes(hoje)}"></label><button class="btn sm pri">Trocar</button><button class="btn sm">Cancelar</button><small>Vale para o Weather Cast, o PokéNav e o rolador.</small>`;
+  sel.after(cx);
+  const [ok, nao] = cx.querySelectorAll('button');
+  nao.onclick = () => { cx.remove(); desenharTopo(); };
+  ok.onclick = () => { const fim = cx.querySelector('input').value; if (!fim || fim < hoje) { cx.querySelector('small').textContent = 'Escolha uma data de hoje em diante.'; return; } ok.disabled = true; gravarEstacao(WeathercastCalc.manualPara(v, fim, hoje)); };
+}
+async function gravarEstacao(manual){
+  const H = Object.assign({}, OLD_SH, { Prefer: 'return=representation' }), valor = JSON.stringify(manual);
+  try {
+    const r = await sb('config?chave=eq.estacao_manual', { method: 'PATCH', headers: H, body: JSON.stringify({ valor }) });
+    if (!r || !r.length) await sb('config', { method: 'POST', headers: H, body: JSON.stringify({ chave: 'estacao_manual', valor }) });
+    S.manual = manual; await recarregarClima(false);
+    // as páginas que só mostram a estação do dia (fichas, missões, início…) leem esta chave
+    await sb('config?chave=eq.estacao_ativa', { method: 'PATCH', headers: Object.assign({}, OLD_SH, { Prefer: 'return=minimal' }), body: JSON.stringify({ valor: S.est }) });
+  } catch (e) { alert('Não consegui trocar a estação: ' + e.message); }
+  const cx = document.getElementById('wc-est-ate'); if (cx) cx.remove();
+  desenharTopo();
 }
 
 /* ── ciclo ── */
@@ -669,7 +687,8 @@ async function boot(){
     KPLocais.carregar(), fetch('/api/ficha-salvar?mapa=1').then(r => r.ok ? r.json() : null).catch(() => null),
     lerEstacao(), lerOverrides(), lerFav(), KPLocais.tipos()
   ]);
-  S.rede = rj && rj.rede; S.est = est; S.overrides = ov; S.fav = fav; S.tipos = tipos || [];
+  S.manual = est.manual; S.est = est.ativa || WeathercastCalc.estacaoPorMesFallback();
+  S.rede = rj && rj.rede; S.overrides = ov; S.fav = fav; S.tipos = tipos || [];
   if (cad.length) S.locais = cad.filter(l => !l.clima || l.clima.weathercast !== false);
   else { S.antigo = true; S.locais = await locaisAntigos(); }
   montar(); ligarMapa();
