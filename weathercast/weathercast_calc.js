@@ -676,16 +676,49 @@ function dentroPoligono(p, poly){
   return d;
 }
 // zonas: [{ id, zona, nome?, ajustes?, pts:[[x%,y%],...] }] · escala: { W, H, kmPorPx } (tamanho da imagem)
+//   transicao_km (opcional): até onde ESTA zona influencia as vizinhas; vazio = faixaKm (geral). Como a largura é sempre
+//   a da zona que influencia, na borda continua meio a meio e o clima não dá saltos.
 //   ajustes (opcional): { primavera:{ tempMin, tempMax, umid }, verao:{...}, ... } — valores finais
 //   da zona naquela estação (o que ficar vazio segue o tipo + pins norte/sul).
 // Devolve a mistura no ponto: [{ id, zona, nome, ajustes, peso }] (pesos somam 1), ou [] se não há zona
 // perto. .sobrepostas = outras zonas que também cobrem o ponto (vale a desenhada por último).
+// Zona com faixa própria: a distância é medida até a parte VISÍVEL dela (o contorno menos as zonas desenhadas depois).
+// Assim o peso cresce e cai sem degrau mesmo onde há sobreposição. Zona sem faixa própria mantém a conta de sempre.
+let VISIVEIS = { chave: [], seg: new Map() };   // só refaz quando algum contorno muda; nada é buscado fora daqui
+function segmentosVisiveis(polys, i){
+  const ch = []; polys.forEach(z => { ch.push(z.km.length); z.km.forEach(p => ch.push(p[0], p[1])); });
+  const v = VISIVEIS; if (v.chave.length !== ch.length || ch.some((x, k) => x !== v.chave[k])) VISIVEIS = { chave: ch, seg: new Map() };
+  const pronto = VISIVEIS.seg.get(i); if (pronto) return pronto;
+  const A = polys[i].km, acima = polys.slice(i + 1).map(z => z.km), todos = [A].concat(acima), out = [];
+  const visivel = p => dentroPoligono(p, A) && !acima.some(q => dentroPoligono(p, q));
+  const cruza = (a, b, c, d) => {   // posição (0 a 1) em a-b dos pontos em que c-d toca
+    const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]], n = r[0] * s[1] - r[1] * s[0], w = [c[0] - a[0], c[1] - a[1]], l2 = r[0] * r[0] + r[1] * r[1];
+    if (Math.abs(n) < 1e-9) return [c, d].filter(p => distSegmento(p, a, b) < 1e-6).map(p => ((p[0] - a[0]) * r[0] + (p[1] - a[1]) * r[1]) / l2);
+    const t = (w[0] * s[1] - w[1] * s[0]) / n, u = (w[0] * r[1] - w[1] * r[0]) / n;
+    return t > 0 && t < 1 && u >= -1e-9 && u <= 1 + 1e-9 ? [t] : [];
+  };
+  todos.forEach(q => q.forEach((a, k) => {
+    const b = q[(k + 1) % q.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!l) return;
+    const ts = [0, 1]; todos.forEach(o => o.forEach((c, m) => { const d = o[(m + 1) % o.length];
+      if (Math.max(c[0], d[0]) < Math.min(a[0], b[0]) || Math.min(c[0], d[0]) > Math.max(a[0], b[0]) || Math.max(c[1], d[1]) < Math.min(a[1], b[1]) || Math.min(c[1], d[1]) > Math.max(a[1], b[1])) return;
+      ts.push(...cruza(a, b, c, d)); }));
+    ts.sort((x, y) => x - y);
+    const em = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], nx = -(b[1] - a[1]) / l * 1e-3, ny = (b[0] - a[0]) / l * 1e-3;   // 1 m para cada lado
+    for (let t = 1; t < ts.length; t++){
+      if ((ts[t] - ts[t-1]) * l < 1e-6) continue;
+      const m = em((ts[t] + ts[t-1]) / 2);
+      if (visivel([m[0] + nx, m[1] + ny]) || visivel([m[0] - nx, m[1] - ny])) out.push([em(ts[t-1]), em(ts[t])]);
+    }
+  }));
+  VISIVEIS.seg.set(i, out); return out;
+}
+const larguraKm = (v, geral) => v != null && v !== '' && Number(v) > 0 ? Number(v) : geral;   // faixa própria da área ou a geral
 function misturaDeZonas(ponto, zonas, escala, faixaKm){
   const { W = 2000, H = 819, kmPorPx = 0.25 } = escala || {};
   const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
   const B = Math.max(1, Number(faixaKm) || 30);
   const polys = (zonas || []).filter(z => z && perfilZona(z.zona) && (z.pts || []).length >= 3)
-    .map(z => ({ id: z.id, zona: z.zona, nome: z.nome || '', ajustes: z.ajustes || null, km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
+    .map(z => ({ id: z.id, zona: z.zona, nome: z.nome || '', ajustes: z.ajustes || null, B: larguraKm(z.transicao_km, B), propria: larguraKm(z.transicao_km, 0) > 0, km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
   // dentro de mais de uma (sobreposição): vale a desenhada por último
   let casa = -1;
   const dentro = [];
@@ -699,9 +732,10 @@ function misturaDeZonas(ponto, zonas, escala, faixaKm){
       // oásis dentro do deserto): distância até a borda da zona de cima
       const borda = dentro.includes(z) ? polys[casa].km : z.km;
       let d = Infinity;
-      for (let k = 0; k < borda.length; k++) d = Math.min(d, distSegmento(P, borda[k], borda[(k + 1) % borda.length]));
-      if (d >= B) return;
-      const s = 1 - d / B; w = s * s * (3 - 2 * s); // suave na saída da faixa
+      if (z.propria) segmentosVisiveis(polys, i).forEach(s => { d = Math.min(d, distSegmento(P, s[0], s[1])); });
+      else for (let k = 0; k < borda.length; k++) d = Math.min(d, distSegmento(P, borda[k], borda[(k + 1) % borda.length]));
+      if (d >= z.B) return;
+      const s = 1 - d / z.B; w = s * s * (3 - 2 * s); // suave na saída da faixa
     }
     pesos.push({ id: z.id, zona: z.zona, nome: z.nome, ajustes: z.ajustes, w });
   });
@@ -768,7 +802,7 @@ const MICROCLIMAS = {
   tundra:        { label:'Tundra',                    dTemp:-4,   dUmid:-8,  amp: 1.1,  cond:{ vento:15, neve:10, sol:-5 } },
 };
 const GRADIENTE_ALTITUDE = 6.5 / 1000; // °C por metro
-// micro: [{ tipo, alt?, pts }] · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)
+// micro: [{ tipo, alt?, transicao_km?, pts }] (transicao_km = entrada própria; vazio = entradaKm) · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)
 function microNoPonto(ponto, micro, escala, entradaKm){
   const { W = 2000, H = 819, kmPorPx = 0.25 } = escala || {};
   const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
@@ -780,7 +814,7 @@ function microNoPonto(ponto, micro, escala, entradaKm){
     if (!dentroPoligono(P, km)) return;
     let d = Infinity;
     for (let k = 0; k < km.length; k++) d = Math.min(d, distSegmento(P, km[k], km[(k + 1) % km.length]));
-    const u = Math.min(1, d / F), w = u * u * (3 - 2 * u);
+    const u = Math.min(1, d / larguraKm(m.transicao_km, F)), w = u * u * (3 - 2 * u);
     if (w > 0.001) out.push({ id: m.id, tipo: m.tipo, nome: m.nome || '', alt: m.alt, peso: w });
   });
   return out;

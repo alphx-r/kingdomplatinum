@@ -43,8 +43,8 @@
      territorios:{ <local_id>:{ pts:[[x%,y%],...], caminho } },
      terrenos:[{ id, caminho, pts:[[x%,y%],...] }],
      juncoes:{ <id>:{ x, y, nome } },
-     climas:[{ id, zona, nome?, ajustes?:{ <estação>:{ tempMin, tempMax, umid } }, pts:[[x%,y%],...] }], clima_faixa_km,
-     microclimas:[{ id, tipo, nome?, alt?, pts }], micro_entrada_km, micro_terrenos,
+     climas:[{ id, zona, nome?, ajustes?:{ <estação>:{ tempMin, tempMax, umid } }, transicao_km?, pts:[[x%,y%],...] }], clima_faixa_km,
+     microclimas:[{ id, tipo, nome?, alt?, transicao_km?, pts }], micro_entrada_km, micro_terrenos,
      lugares_clima:{ <local_id>:{ camada, altitude } } }   (mini-locais guardam camada/altitude neles mesmos)
 
    ZONAS CLIMÁTICAS (aba Clima): polígonos de zona do Weather Cast (Desértica, Tropical...).
@@ -248,8 +248,12 @@
     } catch (e) {}
     return vazio();
   }
+  // ── Modo de teste ── um arquivo importado abre só nesta aba: enquanto rtTeste existe, NADA do mapa é gravado
+  // (nem no site, nem na cópia do navegador) e a sincronização com o site fica parada. Só salvarTeste() grava.
+  let rtTeste = null;   // { nome, base: rede do site quando o teste começou (texto), motivos: {alvo: texto} }
   function salvar() {
     rtVer++;
+    if (rtTeste) { statusRede('Teste: não salvo'); barraTeste(); rtRender(); return; }
     if (staffOk()) { try { localStorage.setItem(RT_LS, JSON.stringify(RT)); } catch (e) {} agendarRede(); }
     rtRender();
   }
@@ -261,6 +265,7 @@
   function statusRede(t) { const el = $('rtSalvoSt'); if (el) { el.textContent = t; el.className = 'rt-salvo-st' + (redePend ? ' pend' : ''); } }
   function agendarRede() { redePend = true; statusRede('Salvando…'); clearTimeout(redeT); redeT = setTimeout(enviarRede, 2000); }
   async function enviarRede() {
+    if (rtTeste) return false;
     if (redeEnviando) { clearTimeout(redeT); redeT = setTimeout(enviarRede, 1500); return; }
     if (!window.KPAdm || !KPAdm.cred) return;
     const c = await KPAdm.cred('Confirme a senha do seu player para salvar o mapa.');
@@ -271,10 +276,11 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (r.status === 401 || r.status === 403) KPAdm.credLimpar(); throw new Error(j.error || 'Erro ' + r.status); }
       statusRede(redePend ? 'Salvando…' : 'Salvo ✓');
+      return true;
     } catch (e) { redePend = true; statusRede('Não salvo'); toast('Erro ao salvar o mapa: ' + e.message); }
     finally { redeEnviando = false; }
   }
-  window.addEventListener('beforeunload', e => { if (redePend) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', e => { if (redePend || rtTeste) { e.preventDefault(); e.returnValue = ''; } });
 
   // Viagens: cada mudança manda só os registros novos/alterados/removidos (comparando com a
   // última versão do servidor). Se o servidor recusar (sem dinheiro, sem permissão...), volta
@@ -293,6 +299,10 @@
     const remover = [...vjBase.keys()].filter(id => !ids.has(id));
     try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {}
     if (!salvarL.length && !remover.length) return Promise.resolve(true);
+    if (rtTeste) return Promise.resolve().then(() => {   // depois do aviso de quem chamou, para este ser o último
+      VJ.viagens = [...vjBase.values()].map(t => JSON.parse(t)); try { localStorage.setItem(VJ_LS, JSON.stringify(VJ)); } catch (e) {}
+      toast('No modo de teste nenhuma viagem é gravada. Dá para calcular as rotas normalmente.'); atualizarViajantes(); if (rtAba === 'viagem' && painelAberto()) desenharPainel(); rtRender(); return false;
+    });
     const p = vjFila.then(async () => {
       const body = await comAuth({ action: 'mapa_viagens', mapa: MAPA_ATUAL, salvar: salvarL, remover, por: (sessaoPlayer() || {}).nome || undefined }, 'Confirme a senha do seu player para salvar as viagens.');
       const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -331,6 +341,7 @@
   const convVistos = () => { try { return JSON.parse(localStorage.getItem(CONV_VISTO) || '[]'); } catch (e) { return []; } };
   const meuSlug = slug => (rtFichas || []).some(e => e.slug === slug) && !staffOk();
   async function apiConvite(body) {
+    if (rtTeste) throw new Error('saia do modo de teste do mapa primeiro');
     await comAuth(body, 'Confirme a senha do seu player para responder ao convite.');
     body.action = 'mapa_convite'; body.mapa = MAPA_ATUAL; body.por = (sessaoPlayer() || {}).nome || undefined;
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -389,7 +400,7 @@
     let j = null;
     try { const r = await fetch(API + '?mapa=1'); if (r.ok) j = await r.json(); } catch (e) {}
     if (!j) return;
-    if (j.rede && Array.isArray(j.rede.trechos) && !redePend && !redeEnviando && !rtDraw && !rtArrasto) {
+    if (j.rede && Array.isArray(j.rede.trechos) && !redePend && !redeEnviando && !rtTeste && !rtDraw && !rtArrasto) {
       const txt = JSON.stringify(j.rede);
       if (txt !== JSON.stringify(RT)) {
         RT = Object.assign(vazio(), migrarRT(j.rede)); rtVer++; rtOpcoes = null;
@@ -2724,6 +2735,7 @@
     else if (k === 'dia') { if (!/^\d{4}-\d\d-\d\d$/.test(v)) return; rtExpl.dia = v; } else rtExpl.hora = Number(v);
     desenharExpl();
   }
+  const alcanceZona = id => ((RT.climas || []).find(z => z.id === id) || {}).transicao_km;
   function calcExpl(e) {
     const [a, m, d] = e.dia.split('-').map(Number), data = new Date(a, m - 1, d, 12);
     const o = Object.assign(optsClima(undefined, e.ref), { eventosArea: eventosAreaEm(e.p) });
@@ -2740,7 +2752,7 @@
     if (!x) h = '<div class="rt-cl-aviso">Nenhuma zona climática aqui nem na faixa de transição: este ponto não tem clima do mapa.</div>';
     else {
       h += `<div class="rt-cl-hoje"><b>${fmtT(x.hora.temp)}</b><span>${esc(x.dia.condicao.nome)} às ${e.hora}h<small>Média do dia ${fmtT(x.dia.temp)} · ${esc(EST_LABEL[x.estacao] || x.estacao)} · umidade ${x.dia.umidade}% · vento ${x.dia.vento} km/h</small></span></div>`;
-      h += bloco(x.subterraneo ? 'Clima de caverna' : 'Zonas que entram na conta', `<ul class="rt-lista">${x.zonas.map(z => li(corZona(z.zona), z.nome ? z.nome + ' (' + z.zona + ')' : z.zona, Math.round(z.peso * 100) + '%', `${fx(z)} nesta estação${z.proprio ? ' (faixa própria da zona)' : ''}${x.subterraneo ? '' : z.dentro ? ' · o ponto está dentro' : ` · borda a ${n1(z.dist)} km`}`, z.id ? ver('clima', z.id) : '')).join('')}</ul>`
+      h += bloco(x.subterraneo ? 'Clima de caverna' : 'Zonas que entram na conta', `<ul class="rt-lista">${x.zonas.map(z => li(corZona(z.zona), z.nome ? z.nome + ' (' + z.zona + ')' : z.zona, Math.round(z.peso * 100) + '%', `${fx(z)} nesta estação${z.proprio ? ' (faixa própria da zona)' : ''}${x.subterraneo ? '' : z.dentro ? ' · o ponto está dentro' : ` · borda a ${n1(z.dist)} km`}${x.subterraneo || z.dentro ? '' : ', influencia até ' + origemKm(alcanceZona(z.id), RT.clima_faixa_km || 30)}`, z.id ? ver('clima', z.id) : '')).join('')}</ul>`
         + (x.cobertas.length ? `<div class="rt-cl-aviso">Também está dentro de ${esc(x.cobertas.join(', '))}, mas vale a zona desenhada por último.</div>` : '')
         + (!x.subterraneo && !x.zonas.some(z => z.dentro) ? '<div class="rt-cl-aviso">O ponto não está dentro de nenhuma zona: o clima vem só das vizinhas.</div>' : '') + `<div class="rt-dica">Mistura das zonas: <b>${fx(x.base)}</b></div>`);
       if (x.micros.length) h += bloco('Microclimas', `<ul class="rt-lista">${x.micros.map(m => li(MICRO_COR[m.tipo] || '#555', m.nome || microLabel(m.tipo), Math.round(m.peso * 100) + '%', [m.dTemp ? sg(m.dTemp) + ' °C' : '', m.dUmid ? sg(m.dUmid) + '% de umidade' : '', m.alt ? 'altitude ' + fmtAlt(Math.round(m.alt)) : ''].filter(Boolean).join(' · ') || 'só muda as chances de condição', (RT.microclimas || []).some(q => q.id === m.id) ? ver('micro', m.id) : ver('pat', m.id))).join('')}</ul>`);
@@ -2794,11 +2806,11 @@
       <div class="rt-dica">Desenhe o contorno de cada zona (ex.: o deserto do centro). O clima de <b>qualquer ponto</b> sai da zona em que ele está; perto da borda de outra zona os dois climas se misturam pela distância. Os vértices grudam nas bordas vizinhas. O Weather Cast e o rolador usam estas zonas.</div>
       <div class="rt-row"><select onchange="RTRotas.setZonaSel(this.value)">${opZ(rtZonaSel)}</select>
         <button class="rt-btn rt-btn-pri" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'clima'})">${ic('mais', 15)}Desenhar zona</button></div>
-      <label class="rt-lbl">Faixa de transição entre zonas <small>(km; na borda é meio a meio, no fim da faixa a vizinha não influencia mais)</small></label>
+      <label class="rt-lbl">Faixa de transição global <small>(km; na borda é meio a meio, no fim da faixa a vizinha não influencia mais. Cada zona pode ter a sua, no botão de ajustes)</small></label>
       <input type="number" min="1" step="1" value="${RT.clima_faixa_km || 30}" onchange="RTRotas.setFaixaClima(this.value)">
       <label class="rt-lbl">Zonas desenhadas <small>· onde duas se sobrepõem, vale a de baixo na lista (desenhada por último)</small></label>
       ${zs.length ? `<ul class="rt-lista">${zs.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corZona(z.zona)}"></span>
-        <div class="rt-li-txt"><b>${esc(z.nome || z.zona)}</b><small>${z.nome ? esc(z.zona) + ' · ' : ''}${z.pts.length} vértices${temAjuste(z) ? ' · faixa própria' : ''}${ed(z) ? ' · ajustando' : ''}</small></div>
+        <div class="rt-li-txt"><b>${esc(z.nome || z.zona)}</b><small>${z.nome ? esc(z.zona) + ' · ' : ''}${z.pts.length} vértices${temAjuste(z) ? ' · temperatura própria' : ''}${' · transição ' + origemKm(z.transicao_km, RT.clima_faixa_km || 30)}${ed(z) ? ' · ajustando' : ''}</small></div>
         <button class="rt-ib" onclick="RTRotas.editarZona('${esc(z.id)}')" title="Nome, tipo e faixa de temperatura">${ic('ajustes', 14)}</button>
         <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'clima',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
         ${btnDel(`RTRotas.apagarZona('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhuma zona ainda.</div>'}`);
@@ -2957,6 +2969,10 @@
         <label class="rt-lbl">Faixa por estação <small>(vazio = sugestão em cinza, já com os pins norte/sul)</small></label>
         <table class="rt-zt"><tr><th></th><th>Mín °C</th><th>Máx °C</th><th>Umidade %</th></tr><tbody id="rtZLinhas">${linhasZona(z)}</tbody></table>
         <div class="rt-dica">Com mínima ou máxima preenchida, a trava de latitude não corta a temperatura desta zona naquela estação. Perto das bordas, a faixa continua se misturando com as zonas vizinhas.</div>
+        <label class="rt-lbl">Transição desta zona <small>(km para fora da borda: até onde o clima dela influencia as vizinhas. Vazio = faixa global)</small></label>
+        <input id="rtZTrans" type="number" min="0.5" max="300" step="0.5" oninput="document.getElementById('rtZTransEf').innerHTML=RTRotas.efetivo(this.value,${RT.clima_faixa_km || 30})" value="${vazioN(z.transicao_km) ? '' : esc(z.transicao_km)}" placeholder="${RT.clima_faixa_km || 30} (global)">
+        <div class="rt-dica" id="rtZTransEf">${efetivo(z.transicao_km, RT.clima_faixa_km || 30)}</div>
+        <div class="rt-dica">Vale só para o que esta zona espalha. Para deixar uma divisa mais brusca ou mais suave dos dois lados, ajuste as duas zonas. Na borda continua meio a meio.</div>
         ${htmlEvArea(z, 'zona')}
         ${htmlOrdem('clima', z.id)}
         <div class="rt-row rt-wrap">
@@ -2967,9 +2983,16 @@
       </div></div>`;
     abrirModal();
   }
+  // valor efetivamente usado e de onde ele vem
+  const temKm = v => !vazioN(v) && num(v) > 0, limKm = v => Math.max(0.5, Math.min(300, num(v)));
+  const origemKm = (v, g) => temKm(v) ? fmtKmN(num(v)) + ' (individual)' : fmtKmN(g) + ' (global)';
+  const efetivo = (v, g) => temKm(v) ? `Em uso: <b>${fmtKmN(limKm(v))}</b>, definido individualmente (a global é ${fmtKmN(g)}).` : `Em uso: <b>${fmtKmN(g)}</b>, herdado da configuração global.`;
+  const fmtKmN = v => Number(v).toLocaleString('pt-BR') + ' km';
+  function lerTransicao(z, campo) { const v = $(campo).value.trim(), n = num(v); if (v !== '' && n > 0) z.transicao_km = limKm(v); else delete z.transicao_km; }
   function salvarZona(id) {
     const z = (RT.climas || []).find(x => x.id === id); if (!z) return;
     z.nome = $('rtZNome').value.trim(); if (!z.nome) delete z.nome;
+    lerTransicao(z, 'rtZTrans');
     z.zona = $('rtZTipo').value; aplicarOrdem('clima', id);
     const aj = {};
     document.querySelectorAll('#rtZLinhas input').forEach(i => {
@@ -2994,12 +3017,12 @@
       <div class="rt-row"><select onchange="RTRotas.setMicroSel(this.value)">${MICROS().map(k => `<option value="${k}"${k === rtMicroSel ? ' selected' : ''}>${esc(microLabel(k))}</option>`).join('')}</select>
         <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'micro'})">${ic('mais', 15)}Pintar</button></div>
       <div class="rt-grid2">
-        <div><label class="rt-lbl">Entrada suave <small>(km)</small></label><input type="number" min="0.5" step="0.5" value="${RT.micro_entrada_km || 8}" onchange="RTRotas.setMicroEntrada(this.value)" title="Da borda até esta distância para dentro o efeito vai de 0 a 100% (na Montanha, é a encosta)"></div>
+        <div><label class="rt-lbl">Entrada suave global <small>(km)</small></label><input type="number" min="0.5" step="0.5" value="${RT.micro_entrada_km || 8}" onchange="RTRotas.setMicroEntrada(this.value)" title="Da borda até esta distância para dentro o efeito vai de 0 a 100% (na Montanha, é a encosta)"></div>
         <div><label class="rt-check" style="margin-top:22px"><input type="checkbox" ${RT.micro_terrenos ? 'checked' : ''} onchange="RTRotas.setMicroTerrenos(this.checked)"> Usar terrenos pintados</label></div>
       </div>
       ${RT.micro_terrenos ? '<div class="rt-dica">Os terrenos pintados da aba Rede de Pântano, Floresta densa e Montanha (1.500 m) também contam como microclima.</div>' : ''}
       ${ms.length ? `<ul class="rt-lista">${ms.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${MICRO_COR[z.tipo] || '#555'}"></span>
-        <div class="rt-li-txt"><b>${esc(z.nome || microLabel(z.tipo))}</b><small>${z.nome ? esc(microLabel(z.tipo)) + ' · ' : ''}${z.tipo === 'montanha' ? 'altitude ' + fmtAlt(z.alt) + ' · ' : ''}${z.pts.length} vértices</small></div>
+        <div class="rt-li-txt"><b>${esc(z.nome || microLabel(z.tipo))}</b><small>${z.nome ? esc(microLabel(z.tipo)) + ' · ' : ''}${z.tipo === 'montanha' ? 'altitude ' + fmtAlt(z.alt) + ' · ' : ''}${z.pts.length} vértices${' · entrada ' + origemKm(z.transicao_km, RT.micro_entrada_km || 8)}</small></div>
         <button class="rt-ib" onclick="RTRotas.editarMicro('${esc(z.id)}')" title="Nome, tipo e altitude">${ic('ajustes', 14)}</button>
         <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'micro',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
         ${btnDel(`RTRotas.apagarMicro('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhum microclima ainda.</div>'}`);
@@ -3030,6 +3053,9 @@
           <label class="rt-lbl">Altitude do cume <small>(metros; −6,5 °C a cada 1.000 m, diminuindo até a borda)</small></label>
           <input id="rtUAlt" type="number" min="0" step="50" value="${esc(z.alt != null ? z.alt : 1500)}">
         </div>
+        <label class="rt-lbl">Entrada suave deste microclima <small>(km da borda para dentro até o efeito chegar a 100%; na Montanha, é a encosta. Vazio = global)</small></label>
+        <input id="rtUTrans" type="number" min="0.5" max="300" step="0.5" oninput="document.getElementById('rtUTransEf').innerHTML=RTRotas.efetivo(this.value,${RT.micro_entrada_km || 8})" value="${vazioN(z.transicao_km) ? '' : esc(z.transicao_km)}" placeholder="${RT.micro_entrada_km || 8} (global)">
+        <div class="rt-dica" id="rtUTransEf">${efetivo(z.transicao_km, RT.micro_entrada_km || 8)}</div>
         <div class="rt-dica">${esc(descMicro(z.tipo))}</div>
         ${htmlEvArea(z, 'micro')}
         <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarMicro('${esc(z.id)}')">Salvar</button></div>
@@ -3050,7 +3076,7 @@
   function salvarMicro(id) {
     const z = (RT.microclimas || []).find(x => x.id === id); if (!z) return;
     z.nome = $('rtUNome').value.trim(); if (!z.nome) delete z.nome;
-    z.tipo = $('rtUTipo').value;
+    z.tipo = $('rtUTipo').value; lerTransicao(z, 'rtUTrans');
     if (z.tipo === 'montanha') z.alt = Math.max(0, num($('rtUAlt').value)); else delete z.alt;
     const ev = lerEvArea(); if (Object.keys(ev).length) z.eventos = ev; else delete z.eventos;
     salvar(); aplicarEventos(); fecharModal(); desenharPainel(); rtRender(); atualizarViajantes();
@@ -3095,7 +3121,8 @@
     if (ref.tipo === 'local') {
       // camada e altitude moram no cadastro de locais (o Weather Cast e o rolador leem de lá): grava nele primeiro
       const cad = cadastroDe(ref.id), c = (cad && cad.clima) || {};
-      if (cad && ((c.camada || 'superficie') !== v.camada || (c.altitude == null || c.altitude === '' ? null : Number(c.altitude)) !== v.altitude)) {
+      if (rtTeste && cad && ((c.camada || 'superficie') !== v.camada || (!vazioN(c.altitude) && Number(c.altitude) !== v.altitude))) return toast('Superfície/subterrâneo (e a altitude já salva no cadastro) só mudam fora do modo de teste.');
+      if (!rtTeste && cad && ((c.camada || 'superficie') !== v.camada || (c.altitude == null || c.altitude === '' ? null : Number(c.altitude)) !== v.altitude)) {
         try { await KPLocais.salvar(Object.assign({}, cad, { clima: Object.assign({}, c, { camada: v.camada, altitude: v.altitude }) })); }
         catch (e) { return toast('Não salvou: ' + e.message); }
       }
@@ -3173,10 +3200,10 @@
       <div class="rt-row rt-wrap">
         <button class="rt-btn" onclick="RTRotas.exportar()">Exportar JSON</button>
         <button class="rt-btn" onclick="RTRotas.copiar()">Copiar JSON</button>
-        <label class="rt-btn">Importar<input type="file" accept="application/json,.json" style="display:none" onchange="RTRotas.importar(this.files[0]);this.value=''"></label>
+        <label class="rt-btn">Importar em teste<input type="file" accept="application/json,.json" style="display:none" onchange="RTRotas.importar(this.files[0]);this.value=''"></label>
         <button class="rt-btn" onclick="RTRotas.versoes()">Versões salvas</button>
       </div>
-      <div class="rt-dica">A rede (trechos, territórios, terrenos, clima e regras) fica salva no site e vale para todos. Exporte o JSON para guardar uma cópia. <b>Importar substitui a rede do site inteira</b>: o arquivo é conferido antes e você vê o que muda. Em <b>Versões salvas</b> dá para voltar a uma gravação anterior.</div>`;
+      <div class="rt-dica">A rede (trechos, territórios, terrenos, clima e regras) fica salva no site e vale para todos. Exporte o JSON para guardar uma cópia. <b>Importar abre o arquivo em modo de teste</b>: só você vê, e nada é salvo até clicar em <b>Salvar no site</b>. Aceita o mapa inteiro ou um arquivo só com as alterações. Em <b>Versões salvas</b> dá para voltar a uma gravação anterior.</div>`;
   }
   // depois de mudar a tabela de capacidades: reavalia os Pokémon escolhidos
   function refrescarPk() { if (rtFicha === FICHA_TESTE) rtTime = timeTeste(); if (!rtTime) return; MODOS_PK.forEach(m => { const c = capazes(m.id), a = rtPk[m.id]; rtPk[m.id] = a ? c.find(p => p.i === a.i) || c[0] || null : c[0] || null; }); }
@@ -3227,18 +3254,71 @@
   function copiar() { navigator.clipboard.writeText(JSON.stringify(comLocais(), null, 2)).then(() => toast('JSON copiado'), () => toast('Não foi possível copiar')); }
   const contaRede = d => [['trechos', (d.trechos || []).length], ['territórios', Object.keys(d.territorios || {}).length], ['terrenos', (d.terrenos || []).length], ['zonas climáticas', (d.climas || []).length], ['microclimas', (d.microclimas || []).length], ['locais com clima próprio', Object.keys(d.lugares_clima || {}).length]];
   function trocarRede(d, msg) { RT = Object.assign(vazio(), d); rtOpcoes = null; rtVert = null; rtClimaCache.clear(); salvar(); aplicarEventos(); desenharPainel(); toast(msg); }
-  // Confere o arquivo antes de trocar a rede: estrutura errada não entra; o resto é mostrado para a pessoa decidir.
+  // Importar SEMPRE abre o arquivo em modo de teste. Aceita a rede inteira ou uma lista só com as alterações
+  // (KPGeo.aplicarLista), que é encaixada na rede que está no site agora. Estrutura errada não entra.
+  async function redeDoSite() {
+    const r = await fetch(API + '?mapa=1&agora=' + Date.now()); if (!r.ok) throw new Error('Erro ' + r.status);
+    const j = await r.json(); if (!j.rede || !Array.isArray(j.rede.trechos)) throw new Error('sem dados'); return Object.assign(vazio(), migrarRT(j.rede));
+  }
   async function importar(arq) {
     if (!arq) return;
+    if (!staffOk()) return toast('Só a administração pode fazer isso.');
+    if (!window.KPGeo) return toast('A conferência não carregou. Recarregue a página.');
+    if (redePend || redeEnviando) return toast('Uma mudança do mapa ainda está sendo salva. Espere aparecer “Salvo” e importe de novo.');
     let d; try { d = JSON.parse(await arq.text()); } catch (e) { return toast('O arquivo não é um JSON válido. Nada foi mudado.'); }
-    const er = window.KPGeo ? KPGeo.conferirRede(d) : d && Array.isArray(d.trechos) ? [] : ['formato'];
-    if (er.length) return avisar('O arquivo não pode ser importado', 'Nada foi mudado no mapa. Problemas encontrados:', er);
+    let site; try { site = await redeDoSite(); } catch (e) { return toast('Não consegui ler o mapa do site agora (' + e.message + '). Tente de novo.'); }
+    const lista = KPGeo.ehLista(d); let motivos = {}, er;
+    if (lista) { const r = KPGeo.aplicarLista(site, d, { locais: locais().filter(l => !l._excluido) }); er = r.erros; d = r.rede; motivos = r.motivos; }
+    else er = KPGeo.conferirRede(d);
+    if (er.length) return avisar('O arquivo não pode ser aberto', 'Nada foi mudado no mapa. Problemas encontrados:', er);
     delete d._locais;
-    const conv = !(d.mapa >= MAPA_ATUAL); d = migrarRT(d);
-    const a = contaRede(RT), b = contaRede(d), inv = window.KPGeo ? KPGeo.areas(d).filter(x => KPGeo.problemas(x.pts, { kmPorPx: d.km_por_px }).length).length : 0;
-    const dif = b.map((x, i) => `${x[0]}: ${a[i][1]} → ${x[1]}`).join(' · ');
-    if (!await confirmar(`Importar e substituir a rede do site? ${dif}.${conv ? ' O arquivo é do mapa antigo e será convertido.' : ''}${inv ? ` ${inv} contorno(s) precisam de correção: use “Conferir o mapa” depois.` : ''} Dá para voltar atrás em Versões salvas.`, 'Importar')) return;
-    trocarRede(d, 'Rede importada: ' + d.trechos.length + ' trechos' + (conv ? ' (convertida para o mapa novo)' : ''));
+    d = Object.assign(vazio(), migrarRT(d));
+    if (rtTeste && !await confirmar('Trocar o teste atual por este arquivo? O teste aberto, com os ajustes que você fez nele, será descartado.', 'Trocar')) return;
+    // pode ter começado uma gravação enquanto o arquivo era lido
+    if (redePend || redeEnviando) return toast('Uma mudança do mapa ainda está sendo salva. Espere aparecer “Salvo” e importe de novo.');
+    rtTeste = { nome: arq.name || 'arquivo', base: JSON.stringify(site), motivos };
+    trocarRede(d, 'Arquivo aberto em modo de teste. Nada foi salvo no site.');
+    rtConf = conferir_(); desenharPainel(); verMudancas();
+  }
+  function barraTeste() {
+    let b = $('rtTesteBar'); document.body.classList.toggle('rt-testando', !!rtTeste);
+    if (!rtTeste) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('div'); b.id = 'rtTesteBar'; ($('mapaWrap') ? $('mapaWrap').parentNode : document.body).appendChild(b); }
+    const n = mudancas().length;
+    b.innerHTML = `<span><b>Modo de teste</b> Só você vê este mapa. Nada foi salvo.</span><button onclick="RTRotas.verMudancas()">O que mudou (${n})</button><button class="sim" onclick="RTRotas.salvarTeste()">Salvar no site</button><button onclick="RTRotas.descartarTeste()">Não salvar</button>`;
+  }
+  const mudancas = () => rtTeste ? KPGeo.diferencas(JSON.parse(rtTeste.base), RT, { nome: nomeDe, microLabel, camLabel: k => k === '_voo' ? 'Bloqueio de voo' : camDe(k).label }) : [];
+  function verMudancas() {
+    if (!rtTeste) return;
+    const l = mudancas(), erros = conferir_(), n = k => erros.filter(x => x.nivel === k).length, ja = new Set(KPGeo.auditar(JSON.parse(rtTeste.base), { locais: locais().filter(x => !x._excluido), nome: nomeDe, microLabel, camLabel: k => camDe(k).label }).map(x => x.msg)), novos = erros.filter(x => x.nivel !== 'ok' && x.grupo !== 'Trecho' && !ja.has(x.msg));
+    $('rtModal').innerHTML = `<div class="rt-modal"><div class="rt-head"><div class="rt-tit">O que muda no mapa</div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body"><div class="rt-dica">Arquivo: <b>${esc(rtTeste.nome)}</b>. Comparado com o mapa que está no site. Você pode navegar, consultar o clima, calcular rotas e ajustar: nada é salvo até clicar em <b>Salvar no site</b>.</div>
+      ${l.length ? `<ul class="rt-achados">${l.map(x => `<li class="${{ criado: 'novo', removido: 'erro', alterado: 'aviso' }[x.acao]}"><span><small>${esc({ criado: 'Novo', removido: 'Removido', alterado: 'Alterado' }[x.acao])} · ${esc(x.grupo)}</small>${esc(x.nome)}${x.campos ? ': ' + esc(x.campos) : ''}${rtTeste.motivos[x.alvo.tipo + '|' + x.alvo.id] ? '<br><i>' + esc(rtTeste.motivos[x.alvo.tipo + '|' + x.alvo.id]) + '</i>' : ''}</span>${x.acao !== 'removido' && x.ver ? `<button class="rt-btn" onclick='RTRotas.verNoMapa(${esc(JSON.stringify(x.alvo)).replace(/'/g, '&#39;')})'>Ver</button>` : ''}</li>`).join('')}</ul>` : '<div class="rt-dica"><b>Nada muda:</b> o arquivo é igual ao mapa do site.</div>'}
+      <div class="rt-cl-sub">Conferência</div>${novos.length ? `<ul class="rt-achados">${novos.slice(0, 40).map(x => `<li class="${x.nivel}"><span><small>${x.nivel === 'erro' ? 'Erro novo' : 'Aviso novo'} · ${esc(x.grupo)}</small>${esc(x.msg)}</span></li>`).join('')}</ul>` : '<div class="rt-dica">Nenhum problema novo em relação ao mapa do site.</div>'}
+      <div class="rt-dica">No total: ${n('erro')} erro(s) e ${n('aviso')} aviso(s). A lista completa fica em Ajustes, em Conferir o mapa.</div></div></div>`;
+    abrirModal();
+  }
+  function sairTeste(msg) { rtTeste = null; barraTeste(); rtConf = null; statusRede(''); rtOpcoes = null; rtVert = null; rtDraw = null; document.body.classList.remove('rt-desenhando'); rtClimaCache.clear(); rtVer++; aplicarEventos(); barra(); if (painelAberto()) desenharPainel(); rtRender(); atualizarViajantes(); toast(msg); }
+  async function descartarTeste() {
+    if (!rtTeste || !await confirmar('Sair do teste sem salvar? O mapa volta a ser o do site. O arquivo importado e os ajustes feitos no teste são descartados.', 'Não salvar')) return;
+    RT = JSON.parse(rtTeste.base); fecharModal(); sairTeste('Teste descartado. O mapa do site não foi alterado.'); sincronizar();
+  }
+  async function salvarTeste() {
+    if (!rtTeste || rtTeste.indo) return;
+    if (!staffOk()) return toast('Volte para a visão de ADM para salvar.');
+    const t = rtTeste; t.indo = true;
+    try {
+      const l = mudancas(), er = KPGeo.conferirRede(RT), q = a => l.filter(x => x.acao === a).length;
+      if (er.length) return avisar('O mapa não pode ser salvo', 'Nada foi gravado. Problemas encontrados:', er);
+      let site; try { site = await redeDoSite(); } catch (e) { return toast('Não consegui conferir o mapa do site (' + e.message + '). Nada foi salvo; tente de novo.'); }
+      const outro = KPGeo.diferencas(JSON.parse(t.base), site, { nome: nomeDe });
+      if (!await confirmar(`Salvar este mapa no site? Passa a valer para todos: ${q('criado')} novo(s), ${q('alterado')} alterado(s), ${q('removido')} removido(s).${outro.length ? ` ATENÇÃO: alguém mudou o mapa do site durante o teste (${outro.length} item(ns), como ${outro[0].nome}) e salvar agora apaga essa mudança. Para mantê-la, volte e importe o arquivo de novo.` : ''} Dá para voltar atrás em Versões salvas.`, 'Salvar no site')) return;
+      const canc = site.eventos_cancelados; if (canc) RT.eventos_cancelados = [...new Set((RT.eventos_cancelados || []).concat(canc))];   // eventos cancelados pelo Weather Cast não se perdem
+      rtTeste = null; const ok = await enviarRede();
+      if (!ok) { rtTeste = t; clearTimeout(redeT); redePend = false; statusRede('Teste: não salvo'); barraTeste(); toast('O mapa NÃO foi salvo no site. O teste continua aberto.'); return; }
+      try { localStorage.setItem(RT_LS, JSON.stringify(RT)); } catch (e) {}
+      fecharModal(); sairTeste('Mapa salvo no site.');
+    } finally { t.indo = false; }
   }
   function avisar(tit, txt, itens) {
     $('rtModal').innerHTML = `<div class="rt-modal"><div class="rt-head"><div class="rt-tit">${esc(tit)}</div><div class="rt-head-acoes"><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
@@ -3262,6 +3342,7 @@
     } catch (e) { toast('Não foi possível ler as versões: ' + e.message); }
   }
   async function voltarVersao(sha) {
+    if (rtTeste) return toast('Saia do modo de teste antes de voltar o mapa a uma versão.');
     try {
       const j = await pedirVersoes({ sha }); if (!j) return;
       const er = window.KPGeo ? KPGeo.conferirRede(j.rede) : []; if (er.length) return toast('Essa versão está com problema e não pode voltar: ' + er[0]);
@@ -3276,6 +3357,9 @@
     const l = KPGeo.auditar(RT, { locais: locais().filter(x => !x._excluido), nome: nomeDe, microLabel, camLabel: k => camDe(k).label });
     // trecho de terra que só raspa na água: exige Surf ou passagem de balsa por alguns metros
     RT.trechos.forEach(t => pecasTrecho(t).forEach(x => { if (x.aguaAuto && x.km > 0.01 && x.km < 0.5) l.splice(l.findIndex(y => y.nivel === 'ok'), 0, { nivel: 'aviso', grupo: 'Trecho', alvo: { tipo: 'trecho', id: t.id }, msg: `Trecho ${nomeTrecho(t)}: passa por só ${Math.round(x.km * 1000)} m de água${x.terr ? ' (' + nomeDe(x.terr) + ')' : ''} e por isso pede Surf ou balsa. Se ali é terra, marque “Manter este tipo do começo ao fim”.` }); }));
+    Object.entries(RT.lugares_clima || {}).forEach(([id, g]) => { const c = (cadastroDe(id) || {}).clima; if (!c) return;
+      if (g.camada && (c.camada || 'superficie') !== g.camada) l.unshift({ nivel: 'aviso', grupo: 'Local', alvo: null, msg: `${nomeDe(id)}: a camada do arquivo (${g.camada}) não vale, porque o cadastro do local diz ${c.camada || 'superficie'}. Mude no PokéNav, fora do teste.` });
+      if (!vazioN(c.altitude) && !vazioN(g.altitude) && Number(c.altitude) !== Number(g.altitude)) l.unshift({ nivel: 'aviso', grupo: 'Local', alvo: null, msg: `${nomeDe(id)}: a altitude do arquivo não vale, porque o cadastro do local tem outra (${fmtAlt(c.altitude)}).` }); });
     return l;
   }
   function conferirMapa() {
@@ -4147,6 +4231,7 @@
       const h = WC().brDe(d).getHours(), n = WC().ehNoite(h), k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
       return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n) };
     },
+    efetivo, verMudancas, salvarTeste, descartarTeste,
     explicar, explLocal, explMuda, verNoMapa, conferirMapa, corrigirContornos, verAchado, versoes, voltarVersao,
     consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,
     setMicroSel(v) { rtMicroSel = v; },
