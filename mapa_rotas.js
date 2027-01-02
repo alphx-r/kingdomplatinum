@@ -225,6 +225,8 @@
   let rtPontoSel = null;      // mini-local selecionado (id)
   let rtOrigMini = null;      // partida escolhida num mini-local: { id }
   let rtDestMini = null;      // chegada escolhida num mini-local: { id }
+  let rtGrupoOn = null;       // grupo de mini-locais deixado aberto por clique/toque (id de um dos mini-locais)
+  let rtGrupoSig = '';        // agrupamento desenhado na tela (muda com o zoom)
   let rtZoomMini = false;     // zoom alto o bastante para mostrar os mini-locais
   const rtSecAbertas = new Set(['trechos']); // seções abertas na aba Rede
   let rtMin = false;          // painel minimizado (continua "aberto": nada do trabalho se perde)
@@ -1176,6 +1178,7 @@
     l += minisHtml() + juncoesHtml();
     h += '<g id="rtVjG"></g>'; l += '<div id="rtVjL"></div>';
     s.innerHTML = h; Ld.innerHTML = l;
+    Ld.querySelectorAll('.rt-mg.on').forEach(posicionarGrupo);
     atualizarViajantes();
     // cartão de clima perto do topo da tela: abre para baixo do ponto
     const cc = Ld.querySelector('.rt-lab-clima'), wr = $('mapaWrap');
@@ -3903,20 +3906,85 @@
   // Mini-locais na tela: os do local aberto na visão da área, ou todos quando o zoom está alto.
   // Clicar num deles mostra os detalhes e o botão "Partir daqui" (são os únicos pontos fixos
   // que podem ser partida); com a partida em modo "escolher no mapa", o clique já define a partida.
+  const minisVisiveis = () => (rtArea ? [rtArea] : rtZoomMini ? Object.keys(RT.pontos || {}).filter(id => loc(id)) : [])
+    .flatMap(local => pontosDe(local).map(q => ({ local, q })));
+  // Junta num pin só os mini-locais que ficariam um em cima do outro no zoom atual (pin ou nome).
+  // Só muda o desenho: a posição salva de cada um continua a mesma.
+  function agruparMinis() {
+    const sc = (typeof _mapaScale !== 'undefined' && _mapaScale) || 1;
+    const medir = g => {
+      g.x = g.itens.reduce((a, i) => a + i.p[0], 0) / g.itens.length; g.y = g.itens.reduce((a, i) => a + i.p[1], 0) / g.itens.length;
+      g.nome = g.itens.length > 1 ? [...new Set(g.itens.map(i => nomeDe(i.local)))].join(' · ') : g.itens[0].q.nome;
+      g.w = String(g.nome).length * 6.2 + 16;   // largura aproximada da etiqueta na tela
+      return g;
+    };
+    const batem = (a, b) => {
+      const dx = Math.abs(a.x - b.x) * sc, dy = Math.abs(a.y - b.y) * sc;
+      if (Math.hypot(dx, dy) < 32) return true;                      // pin sobre pin
+      if (a.itens[0].local !== b.itens[0].local) return false;       // locais diferentes: só junta se os pins se tocam
+      const [cima, baixo] = a.y <= b.y ? [a, b] : [b, a];
+      return (dy < 19 && dx < (a.w + b.w) / 2)                        // nome sobre nome
+        || (dy < 50 && dx < cima.w / 2 + 15 && baixo.y !== cima.y && dy > 2);   // nome de cima sobre o pin de baixo
+    };
+    const gs = minisVisiveis().map(m => medir({ itens: [{ ...m, p: px([m.q.x, m.q.y]) }] }));
+    for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) if (batem(gs[i], gs[j])) {
+      gs[i].itens.push(...gs[j].itens); medir(gs[i]); gs.splice(j, 1); i = -1; break;   // o grupo mudou de lugar: confere tudo de novo
+    }
+    return gs;
+  }
+  const sigGrupos = gs => gs.map(g => g.itens.map(i => i.q.id).join(',')).join('|');
   function minisHtml() {
-    const locs = rtArea ? [rtArea] : rtZoomMini ? Object.keys(RT.pontos || {}).filter(id => loc(id)) : [];
     const origem = rtOrig === '__o' && rtOrigMini ? rtOrigMini.id : null, chegada = rtDest === '__d' && rtDestMini ? rtDestMini.id : null;
-    return locs.map(local => {
-      const cor = corTipo((loc(local) || {}).tipo);
-      return pontosDe(local).map(q => {
-        const on = rtPontoSel === q.id, part = origem === q.id, cheg = chegada === q.id;
-        return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}${part ? ' partida' : ''}${cheg ? ' chegada' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.cliqueMini('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
+    const gs = agruparMinis();
+    rtGrupoSig = sigGrupos(gs);
+    return gs.map(g => g.itens.length > 1 ? grupoHtml(g, origem, chegada) : miniHtml(g.itens[0], origem, chegada)).join('');
+  }
+  function miniHtml({ local, q }, origem, chegada) {
+    const cor = corTipo((loc(local) || {}).tipo), on = rtPontoSel === q.id, part = origem === q.id, cheg = chegada === q.id;
+    return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}${part ? ' partida' : ''}${cheg ? ' chegada' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.cliqueMini('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
           <span class="rt-mp-nome">${esc(q.nome)}</span>${on ? `<span class="rt-mp-desc"><small>${esc(tipoPonto(q.tipo).label)} · ${esc(nomeDe(local))}</small>${q.desc ? esc(q.desc) : ''}
             <span class="rt-mp-acoes"><button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 13)}${part ? 'Partida atual' : 'Partir daqui'}</button>
             <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 13)}${cheg ? 'Chegada atual' : 'Ir até aqui'}</button></span></span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
-      }).join('');
-    }).join('');
   }
+  // Grupo: um pin com o número; passar o mouse (ou tocar) abre o card com todos os mini-locais dele.
+  function grupoHtml(g, origem, chegada) {
+    const tem = id => !!id && g.itens.some(i => i.q.id === id), on = tem(rtGrupoOn) || tem(rtPontoSel);
+    const varios = new Set(g.itens.map(i => i.local)).size > 1;
+    return lab([g.x, g.y], `<button class="rt-mp rt-mg-num${tem(origem) ? ' partida' : ''}${tem(chegada) ? ' chegada' : ''}" style="--c:${corTipo((loc(g.itens[0].local) || {}).tipo)}" onclick="event.stopPropagation();RTRotas.cliqueGrupo('${esc(g.itens[0].q.id)}')" aria-label="${esc(g.nome)}: ${g.itens.length} mini-locais">${g.itens.length}</button>
+      <span class="rt-mp-nome">${esc(g.nome)}</span>
+      <div class="rt-mg-card"><div class="rt-mg-in"><div class="rt-mg-tit">${esc(g.nome)}<em>${g.itens.length} mini-locais</em></div>
+        ${g.itens.map(({ local, q }) => `<div class="rt-mg-item${rtPontoSel === q.id ? ' on' : ''}" onclick="event.stopPropagation();RTRotas.cliqueItemGrupo('${esc(q.id)}')">
+          <span class="rt-mp-ic" style="--c:${corTipo((loc(local) || {}).tipo)}">${ic(q.tipo || 'ponto', 14)}</span>
+          <div class="rt-mg-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}${varios ? ' · ' + esc(nomeDe(local)) : ''}</small>${q.desc ? `<p>${esc(q.desc)}</p>` : ''}
+            <span class="rt-mp-acoes"><button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 12)}${origem === q.id ? 'Partida atual' : 'Partir daqui'}</button>
+            <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 12)}${chegada === q.id ? 'Chegada atual' : 'Ir até aqui'}</button></span></div></div>`).join('')}
+      </div></div>`, 'rt-lab-mp rt-mg' + (on ? ' on' : ''));
+  }
+  // Card do grupo ao lado do pin, sempre dentro da tela (sem espaço dos lados, como no celular: embaixo ou em cima)
+  function posicionarGrupo(el) {
+    const wrap = $('mapaWrap'), card = el && el.querySelector('.rt-mg-card'); if (!wrap || !card) return;
+    const W = wrap.clientWidth, H = wrap.clientHeight, w0 = wrap.getBoundingClientRect(), b = el.querySelector('.rt-mp').getBoundingClientRect(), e0 = el.getBoundingClientRect();
+    const cx = b.left + b.width / 2 - w0.left, cy = b.top + b.height / 2 - w0.top, w = card.offsetWidth, inn = card.firstElementChild;
+    const lim = (v, a, z) => Math.max(a, Math.min(z, v));
+    inn.style.maxHeight = (H - 16) + 'px';
+    let x, y;
+    const dir = cx + 15 + w <= W - 8, esq = cx - 15 - w >= 8;
+    if (dir || esq) { x = dir ? cx + 15 : cx - 15 - w; y = lim(cy - card.offsetHeight / 2, 8, Math.max(8, H - 8 - card.offsetHeight)); }
+    else {
+      const baixo = H - cy >= cy, livre = (baixo ? H - cy - 40 : cy - 17) - 8;
+      inn.style.maxHeight = Math.max(120, livre) + 'px';
+      x = lim(cx - w / 2, 8, Math.max(8, W - 8 - w)); y = baixo ? cy + 40 : cy - 17 - card.offsetHeight;
+    }
+    card.style.left = (x + w0.left - e0.left) + 'px'; card.style.top = (y + w0.top - e0.top) + 'px';
+  }
+  function cliqueGrupo(id) {
+    const g = agruparMinis().find(x => x.itens.some(i => i.q.id === id)); if (!g) return;
+    const aberto = g.itens.some(i => i.q.id === rtGrupoOn || i.q.id === rtPontoSel);
+    rtGrupoOn = aberto ? null : id; if (aberto) rtPontoSel = null;
+    desenharArea(); rtRender();
+  }
+  // dentro do card, clicar no mini-local só faz algo ao escolher partida/chegada ou ao consultar o clima
+  function cliqueItemGrupo(pid) { if (rtClimaOn || rtMarcar) { rtGrupoOn = null; cliqueMini(pid); } }
   function htmlArea() {
     const id = rtArea, l = loc(id) || {}, cor = corTipo(l.tipo), pts = pontosDe(id), soltos = turisticosSoltos(id);
     const f = (typeof _mapaFichas !== 'undefined' && _mapaFichas[id]) || {};
@@ -3954,11 +4022,11 @@
     if (rtDraw) cancelarDesenho();
     rtVert = null; rtMarcar = null;
     if (painelAberto()) abrirPainel(false);
-    rtArea = id; rtPontoSel = null; rtAddPonto = null;
+    rtArea = id; rtPontoSel = null; rtGrupoOn = null; rtAddPonto = null;
     barra(); desenharArea(); rtRender(); enquadrar(id);
   }
   function sairArea() {
-    rtArea = null; rtPontoSel = null; rtAddPonto = null;
+    rtArea = null; rtPontoSel = null; rtGrupoOn = null; rtAddPonto = null;
     barra(); desenharArea(); rtRender();
     const canvas = $('mapaCanvas');
     if (canvas && typeof mapaReset === 'function') { esconderEtiquetas(550); canvas.style.transition = 'transform .5s cubic-bezier(.2,.8,.2,1)'; mapaReset(); setTimeout(() => { canvas.style.transition = ''; }, 550); }
@@ -4134,6 +4202,20 @@
       if ((sc >= RT_ZOOM_MINI) !== rtZoomMini) { rtZoomMini = sc >= RT_ZOOM_MINI; if (rtIniciado) setTimeout(rtRender, 0); }
       if (d) { d.style.setProperty('--sc', sc); d.style.setProperty('--px', (typeof _mapaPanX !== 'undefined' ? _mapaPanX : 0) + 'px'); d.style.setProperty('--py', (typeof _mapaPanY !== 'undefined' ? _mapaPanY : 0) + 'px'); }
     };
+    // zoom mudou: redesenha só se algum mini-local entrou ou saiu de um grupo
+    let scGrupo = 0;
+    const regrupar = () => {
+      const sc = (typeof _mapaScale !== 'undefined' && _mapaScale) || 1;
+      if (sc === scGrupo) return; scGrupo = sc;
+      if (rtIniciado && (rtArea || rtZoomMini) && sigGrupos(agruparMinis()) !== rtGrupoSig) setTimeout(rtRender, 0);
+    };
+    const Lg = labels();
+    if (Lg) {
+      Lg.addEventListener('mouseover', e => { const g = e.target.closest('.rt-mg'); if (g && !g.contains(e.relatedTarget)) posicionarGrupo(g); });
+      // rolar dentro do card não pode mexer no mapa
+      ['wheel', 'touchstart', 'touchmove', 'mousedown'].forEach(t => Lg.addEventListener(t, e => { if (e.target.closest('.rt-mg-card')) e.stopPropagation(); }, { passive: true }));
+    }
+    if (canvas) new MutationObserver(regrupar).observe(canvas, { attributes: true, attributeFilter: ['style'] });
     if (canvas) new MutationObserver(inv).observe(canvas, { attributes: true, attributeFilter: ['style'] });
     inv();
     let down = null;
@@ -4147,6 +4229,8 @@
       const naImagem = e.target.closest('#mapaCanvas') && !e.target.closest('.mapa-pin,.rt-lab-mp');
       // qualquer clique no mapa (fora do marcador e do próprio card) fecha o card do personagem/NPC/Pokémon
       if (vjSel && !vjEnviar && !vjColocar && !moveu && e.target.closest('#mapaCanvas') && !e.target.closest('.rt-lab,.rt-vjc')) { vjSel = null; atualizarViajantes(); }
+      // clique fora do grupo de mini-locais aberto fecha o card dele
+      if (rtGrupoOn && !moveu && !e.target.closest('.rt-mg')) { rtGrupoOn = null; rtRender(); }
       if (vjEnviar) { if (naImagem && !moveu) enviarPara(pontoDoClique(e.clientX, e.clientY)); return; }
       if (vjColocar) { if (naImagem && !moveu) colocarNoClique(pontoDoClique(e.clientX, e.clientY)); return; }
       if (rtAddPonto) { if (naImagem && !moveu) colocarPonto(pontoDoClique(e.clientX, e.clientY)); return; }
@@ -4286,7 +4370,7 @@
     setFaixaClima(v) { const n = num(v); if (n > 0) { RT.clima_faixa_km = n; salvar(); desenharPainel(); } },
     setCalor(v) { rtCalor = !!v; desenharPainel(); rtRender(); },
     setCalorEst(v) { rtCalorEst = v; desenharPainel(); rtRender(); },
-    entrarArea, sairArea, selPonto, cliqueMini, origemMini, destinoMini, novoPonto, novoPontoXY, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
+    entrarArea, sairArea, selPonto, cliqueMini, cliqueGrupo, cliqueItemGrupo, origemMini, destinoMini, novoPonto, novoPontoXY, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
     cancelarPonto() { rtAddPonto = null; barra(); rtRender(); },
     secToggle(k, aberto) { if (aberto) rtSecAbertas.add(k); else rtSecAbertas.delete(k); },
     mostrar(k, v) { rtVer_[k] = !!v; rtRender(); },
