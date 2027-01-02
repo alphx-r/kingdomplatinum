@@ -546,6 +546,7 @@ function overrideParaLocalData(local, data){
    data_fim e depois cai um pouco por dia até 0 (recuperação). O sorteio usa os mesmos números de sempre, então cada
    lugar volta sozinho ao clima que teria. `ritmo` = parte da recuperação que o grupo leva (o interior melhora antes).
    Ordem: clima forçado pela staff > grupos com locais próprios > evento natural da área > litoral e interior. Cavernas ficam de fora.
+     semVoo: Fly e Flying Táxi não entram nem saem enquanto o evento está com força total
      cond: chances · vento: km/h a mais · umid: % a mais · seco/molhado: temperatura (média do dia) sem e com chuva */
 const EVENTOS_REGIONAIS = {
   mar_dourado: {
@@ -555,14 +556,18 @@ const EVENTOS_REGIONAIS = {
     mar: { img: '/weathercast/mar_dourado.webp', grupo: 'koen', x: 50.5, y: 92 },   // pintura da água (imagem do mapa inteiro) e lugar da etiqueta, em %
     grupos: {
       koen: { nome: 'Koen City', locais: ['Koen City', 'Koen City Docks'], nota: 'Mar Dourado', peso: 0.8, ritmo: 1, vento: 20, umid: 10,
-        texto: 'A água de toda a costa ficou dourada. Ataques de Pokémon estão frequentes na região.',
+        texto: 'O mar ficou dourado. Os Pokémon estão fugindo do oceano, e os ataques na região são frequentes.',
         cond: { chuva: 30, tempestade: 20, vento: 30, nublado: 15, granizo: 5 } },
-      extremos: { nome: 'Kraka Town e Yukon City', locais: ['Kraka Town', 'Yukon City'], nota: 'Climas extremos', peso: 1, ritmo: 1, vento: 10, umid: 0,
-        texto: 'O tempo vira sem aviso: dias de calor acima de 41 °C e dias de tempestade severa, com raios e risco de granizo.',
+      extremos: { nome: 'Kraka Town', locais: ['Kraka Town'], nota: 'Climas extremos', peso: 1, ritmo: 1, vento: 10, umid: 0, semVoo: true,
+        texto: 'O tempo vira sem aviso: dias de calor acima de 41 °C e dias de tempestade severa, com raios e risco de granizo. Sem acesso por Fly e Flying Táxi.',
         cond: { sol: 55, tempestade: 35, granizo: 10 },
         seco: { nota: 'Calor extremo', tempMin: 36.5, tempMax: 37.5, umid: 18 }, molhado: { nota: 'Tempestade severa', tempMin: 17, tempMax: 21, umid: 92, vento: 30 } },
-      litoral: { nome: 'Litoral', nota: 'Chuvas e ventania', peso: 0.8, ritmo: 0.85, vento: 20, umid: 10,
-        texto: 'Chuva constante, ventania forte e tempestades.',
+      yukon: { nome: 'Yukon City', locais: ['Yukon City'], nota: 'Frio extremo', peso: 1, ritmo: 1, vento: 20, umid: 5, semVoo: true,
+        texto: 'Frio muito abaixo do normal, com nevascas e ventania. Sem acesso por Fly e Flying Táxi.',
+        cond: { neve: 50, vento: 30, nublado: 12, granizo: 8 },
+        seco: { nota: 'Frio extremo', tempMin: -18, tempMax: -14, umid: 70 }, molhado: { nota: 'Nevasca', tempMin: -18, tempMax: -14, umid: 88, vento: 10 } },
+      litoral: { nome: 'Litoral', nota: 'Mar Dourado', peso: 0.8, ritmo: 0.85, vento: 20, umid: 10,
+        texto: 'O mar ficou dourado em toda a costa de Nendo, e os Pokémon estão fugindo do oceano. Chuva constante, ventania forte e tempestades.',
         cond: { chuva: 35, tempestade: 15, vento: 35, nublado: 12, granizo: 3 } },
       interior: { nome: 'Interior', locais: ['Shallow Valley'], geral: true, nota: 'Chuvas e ventania', peso: 0.55, ritmo: 0.6, vento: 12, umid: 6,
         texto: 'Mais chuva e vento que o normal, com dias de trégua.',
@@ -615,9 +620,10 @@ function eventoRegionalDoDia(g, f, icon){
   if (t){ f.tempMin = mix(f.tempMin, t.tempMin); f.tempMax = mix(f.tempMax, t.tempMax); f.umid = mix(f.umid, t.umid); f.vento += (t.vento || 0) * forca; }
   const fim = forca < 1;
   return { regional: R.id, grupo: g.id, forca, escopo: 'regional', condicao: icon, data_inicio: R.inicio, data_fim: R.fim, recuperando: fim,
-    nota: fim ? (g.id === 'koen' ? `${R.def.nome} sumindo` : 'Voltando ao normal') : (t && t.nota) || def.nota,
+    nota: fim ? (['koen', 'litoral'].includes(g.id) ? `${R.def.nome} sumindo` : 'Voltando ao normal') : (t && t.nota) || def.nota,
+    bloqueia: def.semVoo && !fim ? ['fly', 'taxi'] : null,
     // o calor extremo atrapalha viagens como a onda de calor; chuva, vento e tempestade seguem a tabela normal do PokéNav
-    efeito: t && seco && forca > 0.5 ? { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1, trem: 0.9, mergulho: 1 } : undefined };
+    efeito: g.id === 'extremos' && seco && forca > 0.5 ? { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1, trem: 0.9, mergulho: 1 } : undefined };
 }
 
 /* ── CHUVA × NEVE ────────────────────────────────────────────────
@@ -672,6 +678,7 @@ function climaDoLocal(local, data, estacaoOverride){
   const baseTemp = tMin + (hVar % 100)/100 * spread;
   const modDe = k => (CONDICOES[k] || CONDICOES.parcial).tempMod;
   if ((!forcado || regional) && !ZONAS_CAVERNA.has(faixa.zona)) iconEscolhido = precipitacaoCerta(iconEscolhido, Math.round(baseTemp + modDe(iconEscolhido)));
+  if (regional) forcado.condicao = iconEscolhido;
   const condicaoDef = CONDICOES[iconEscolhido] || CONDICOES.parcial;
   const condicao = { nome: condicaoDef.nome, icon: iconEscolhido, flavor: condicaoDef.flavor, tempMod: condicaoDef.tempMod };
   let temp = Math.round(baseTemp + condicao.tempMod);

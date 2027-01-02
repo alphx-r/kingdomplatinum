@@ -890,7 +890,9 @@
     const okE = e => !bloqAresta(e, reqs).length, okN = id => !bloqNo(id, reqs).length;
     // Fly com Pokémon do Time: sai de onde o grupo está e pousa onde quiser (só locais marcados "sem pouso" ficam de fora)
     // "sem pouso" é regra do Flying Táxi; com o próprio Pokémon o grupo pousa onde quiser, menos em área perigosa
-    const semPouso = tr.id === 'fly' ? (() => false) : semPousoTaxi;
+    // local com os voos fechados por um evento regional também conta como sem pouso: voa até o mais perto e segue a pé
+    const catV = tr.id === 'fly' ? 'fly' : 'taxi', fechado = id => { const p = perigoVoo(px(posLocal(id)), dataPartida(), catV); return !!(p && p.evento); };
+    const semPouso = id => (tr.id === 'fly' ? false : semPousoTaxi(id)) || fechado(id);
     const pousos = locais().map(l => l.id).filter(id => !semPouso(id));
     let ini = [], fim = [], a = orig, b = dest;
     if (semPouso(orig)) {
@@ -916,7 +918,7 @@
     }
     passos.push(...fim);
     const o = opcao(passos, reqs, { orig, dest }, {
-      avisoVoo: [semPouso(orig) ? `${nomeDe(orig)} não tem pouso: a pé até ${nomeDe(a)}` : '', semPouso(dest) ? `${nomeDe(dest)} não tem pouso: voo até ${nomeDe(b)} e o resto a pé` : '', desvioTxt].filter(Boolean),
+      avisoVoo: [semPouso(orig) ? `${nomeDe(orig)} ${fechado(orig) ? 'está sem voos por causa do evento climático' : 'não tem pouso'}: a pé até ${nomeDe(a)}` : '', semPouso(dest) ? `${nomeDe(dest)} ${fechado(dest) ? 'está sem voos por causa do evento climático' : 'não tem pouso'}: voo até ${nomeDe(b)} e o resto a pé` : '', desvioTxt].filter(Boolean),
     });
     return o.bloq.length ? { ok: [], bloq: [o] } : { ok: [o], bloq: [] };
   }
@@ -924,12 +926,17 @@
   // ── Rota aérea: linha reta, contornando áreas perigosas e o mau tempo do dia ──
   // Bloqueia: terrenos marcados "bloqueia voo" e, no dia da partida, condições/eventos que fecham este voo.
   // Se a linha reta passa, voa reto; senão procura o contorno mais curto numa grade (A*) e alisa o traçado.
+  // velocidade que sobra por meio de viagem: tabela do clima ou do evento, mais o que o evento regional fecha (ev.bloqueia)
+  function tabClima(c) {
+    const t = (c.ev && c.ev.efeito) || CLIMA_VIAGEM[c.icon], b = c.ev && c.ev.bloqueia;
+    return b ? Object.assign({}, t, ...b.map(k => ({ [k]: null }))) : t;
+  }
   function perigoVoo(q, data, cat) {
     for (const a of geo().semVoo) if (dentro(q, a.px)) return { tipo: 'area', nome: a.nome || 'uma área perigosa' };
     const c = climaRota(q, data); if (!c) return null;
     if (c.ev && c.ev.fecha_trechos) return { tipo: 'clima', nome: 'o evento ' + nomeEvento(c.ev) };
-    const tab = (c.ev && c.ev.efeito) || CLIMA_VIAGEM[c.icon];
-    return tab && cat in tab && tab[cat] == null ? { tipo: 'clima', nome: (c.ev && c.ev.efeito ? nomeEvento(c.ev) : c.nome).toLowerCase() } : null;
+    const tab = tabClima(c), ev = c.ev && c.ev.bloqueia && c.ev.bloqueia.includes(cat);
+    return tab && cat in tab && tab[cat] == null ? { tipo: 'clima', evento: ev, nome: (ev || c.ev && c.ev.efeito ? nomeEvento(c.ev) : c.nome).toLowerCase() } : null;
   }
   const txtPerigo = (r, staff) => r.tipo === 'area' ? (staff ? r.nome : 'uma área perigosa') : (staff ? r.nome : 'o mau tempo');
   function rotaVoo(a, b, cat, data) {
@@ -937,7 +944,9 @@
     const cache = new Map(), perigo = q => { const k = Math.round(q[0] / (cel / 2)) + ',' + Math.round(q[1] / (cel / 2)); if (!cache.has(k)) cache.set(k, perigoVoo(q, data, cat)); return cache.get(k); };
     const livre = (p, q, ignIni) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.ceil(d / (cel / 2))); for (let k = 1; k <= n; k++) { const r = perigo(lerp(p, q, k / n)); if (r && !(ignIni && dentroIni(lerp(p, q, k / n)))) return r; } return null; };
     const ini = perigo(a), dentroIni = q => ini && Math.hypot(q[0] - a[0], q[1] - a[1]) < cel * 6 && perigo(q); // decolando de dentro de uma área ruim: deixa sair
+    if (ini && ini.evento) return { erro: `Não dá para decolar daqui: ${staff ? 'o evento ' + ini.nome : 'o evento climático'} fecha os voos neste local.` };
     const fim = perigo(b);
+    if (fim && fim.evento) return { erro: `Não dá para pousar no destino: ${staff ? 'o evento ' + fim.nome : 'o evento climático'} fecha os voos neste local.` };
     if (fim) return { erro: `Não dá para pousar no destino: ${txtPerigo(fim, staff)} cobre o local de chegada${fim.tipo === 'clima' ? ' neste dia' : ''}.` };
     const reto = livre(a, b, true);
     if (!reto) return { pts: [a, b] };
@@ -1022,7 +1031,7 @@
       for (let k = 0; k < n; k++) {
         const q = pontoNaLinha(ptsP, (k + 0.5) / n).q, c = climaRota(q, data, !x.voo && x.caminho === 'caverna'); if (!c) continue;
         if (c.ev && c.ev.fecha_trechos) { if (x.voo) continue; pior = { fecha: true, c, q }; break; }
-        const tab = (c.ev && c.ev.efeito) || CLIMA_VIAGEM[c.icon]; if (!tab || !(cat in tab)) continue;
+        const tab = tabClima(c); if (!tab || !(cat in tab)) continue;
         const f = tab[cat];
         if (f == null) { if (!x.voo && (!pior || pior.f != null)) pior = { f: null, c, q }; continue; }
         if (!pior || (pior.f != null && f < pior.f)) pior = { f, c, q };
