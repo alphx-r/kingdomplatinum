@@ -538,6 +538,94 @@ function overrideParaLocalData(local, data){
       || null;
 }
 
+/* ── EVENTOS REGIONAIS (Nendo inteira, com efeito diferente por lugar) ─────────
+   A definição fica aqui; a staff só liga, muda as datas e desliga, no Weather Cast. Gravado em weathercast_overrides:
+   escopo 'local' com escopo_valor '#id' (nenhum local tem esse nome, então versões antigas do site ignoram) e a
+   duração da recuperação, em dias, dentro de `nota` ({"recuperacao":14}).
+   Não troca o clima de uma vez: soma chances às do próprio lugar, na proporção `peso` × força. A força é 1 de data_inicio a
+   data_fim e depois cai um pouco por dia até 0 (recuperação). O sorteio usa os mesmos números de sempre, então cada
+   lugar volta sozinho ao clima que teria. `ritmo` = parte da recuperação que o grupo leva (o interior melhora antes).
+   Ordem: clima forçado pela staff > grupos com locais próprios > evento natural da área > litoral e interior. Cavernas ficam de fora.
+     semVoo: Fly e Flying Táxi não entram nem saem enquanto o evento está com força total
+     cond: chances · vento: km/h a mais · umid: % a mais · seco/molhado: temperatura (média do dia) sem e com chuva */
+const EVENTOS_REGIONAIS = {
+  mar_dourado: {
+    nome: 'Mar Dourado', titulo: 'Mudança súbita de clima em Nendo', meses: 3, recuperacao: 14,
+    texto: 'Um fenômeno que não é natural tomou conta do clima da região: o tempo vira de calor extremo a tempestades severas.',
+    cuidados: ['Hidrate-se', 'Busque abrigo seguro', 'Evite áreas de risco', 'Acompanhe as atualizações'],
+    mar: { img: '/weathercast/mar_dourado.webp', grupo: 'koen', x: 50.5, y: 92 },   // pintura da água (imagem do mapa inteiro) e lugar da etiqueta, em %
+    grupos: {
+      koen: { nome: 'Koen City', locais: ['Koen City', 'Koen City Docks'], nota: 'Mar Dourado', peso: 0.8, ritmo: 1, vento: 20, umid: 10,
+        texto: 'O mar ficou dourado. Os Pokémon estão fugindo do oceano, e os ataques na região são frequentes.',
+        cond: { chuva: 30, tempestade: 20, vento: 30, nublado: 15, granizo: 5 } },
+      extremos: { nome: 'Kraka Town', locais: ['Kraka Town'], nota: 'Climas extremos', peso: 1, ritmo: 1, vento: 10, umid: 0, semVoo: true,
+        texto: 'O tempo vira sem aviso: dias de calor acima de 41 °C e dias de tempestade severa, com raios e risco de granizo. Sem acesso por Fly e Flying Táxi.',
+        cond: { sol: 55, tempestade: 35, granizo: 10 },
+        seco: { nota: 'Calor extremo', tempMin: 36.5, tempMax: 37.5, umid: 18 }, molhado: { nota: 'Tempestade severa', tempMin: 17, tempMax: 21, umid: 92, vento: 30 } },
+      yukon: { nome: 'Yukon City', locais: ['Yukon City'], nota: 'Frio extremo', peso: 1, ritmo: 1, vento: 20, umid: 5, semVoo: true,
+        texto: 'Frio muito abaixo do normal, com nevascas e ventania. Sem acesso por Fly e Flying Táxi.',
+        cond: { neve: 50, vento: 30, nublado: 12, granizo: 8 },
+        seco: { nota: 'Frio extremo', tempMin: -18, tempMax: -14, umid: 70 }, molhado: { nota: 'Nevasca', tempMin: -18, tempMax: -14, umid: 88, vento: 10 } },
+      litoral: { nome: 'Litoral', nota: 'Mar Dourado', peso: 0.8, ritmo: 0.85, vento: 20, umid: 10,
+        texto: 'O mar ficou dourado em toda a costa de Nendo, e os Pokémon estão fugindo do oceano. Chuva constante, ventania forte e tempestades.',
+        cond: { chuva: 35, tempestade: 15, vento: 35, nublado: 12, granizo: 3 } },
+      interior: { nome: 'Interior', locais: ['Shallow Valley'], geral: true, nota: 'Chuvas e ventania', peso: 0.55, ritmo: 0.6, vento: 12, umid: 6,
+        texto: 'Mais chuva e vento que o normal, com dias de trégua.',
+        cond: { chuva: 40, garoa: 10, vento: 35, nublado: 10, tempestade: 5 } },
+    }
+  }
+};
+const semAcento = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+const diaDeStr = s => { const [y, m, d] = String(s).split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
+// linha do banco → { id, def, linha, inicio, fim, recuperacao } (null = não é evento regional)
+function lerRegional(o){
+  const id = o && o.escopo === 'local' && String(o.escopo_valor || '')[0] === '#' ? o.escopo_valor.slice(1) : '', def = EVENTOS_REGIONAIS[id];
+  if (!def) return null;
+  let n = null; try { n = JSON.parse(o.nota); } catch(e){}
+  const rec = n && n.recuperacao != null ? Number(n.recuperacao) : NaN;
+  return { id, def, linha: o, inicio: o.data_inicio, fim: o.data_fim, recuperacao: Number.isFinite(rec) && rec >= 0 ? rec : def.recuperacao };
+}
+// força do evento (0 a 1) num dia, para um grupo com esse ritmo
+function forcaRegional(R, dataStr, ritmo){
+  if (!R || R.linha.ativo === false || dataStr < R.inicio) return 0;
+  if (dataStr <= R.fim) return 1;
+  return Math.max(0, 1 - (diaDeStr(dataStr) - diaDeStr(R.fim)) / (R.recuperacao * (ritmo || 1) + 1));
+}
+// eventos regionais que ainda têm efeito no dia, com fase 'ativo' ou 'recuperacao'
+function eventosRegionais(data, linhas){
+  const s = typeof data === 'string' ? data : fmtData(data || brDe());
+  return (linhas || WEATHER_OVERRIDES).map(lerRegional).filter(R => forcaRegional(R, s) > 0).map(R => Object.assign(R, { fase: s <= R.fim ? 'ativo' : 'recuperacao', forca: forcaRegional(R, s) }));
+}
+function regionalNoPonto(local, faixa, dataStr){
+  if (!WEATHER_OVERRIDES.length || ZONAS_CAVERNA.has(faixa.zona)) return null;
+  const R = eventosRegionais(dataStr)[0]; if (!R) return null;
+  const nome = semAcento(local.nome), gs = Object.entries(R.def.grupos);
+  const g = gs.find(([, x]) => (x.locais || []).some(n => semAcento(n) === nome));
+  const mar = (faixa._mistura || [{ zona: faixa.zona, peso: 1 }]).reduce((s, z) => s + (z.zona === 'Oceânica' ? z.peso : 0), 0);
+  const costa = mar >= 0.25 || ((faixa._micro && faixa._micro.micros) || []).some(m => m.tipo === 'litoral');
+  const id = g ? g[0] : costa ? 'litoral' : 'interior', def = R.def.grupos[id], forca = forcaRegional(R, dataStr, def.ritmo);
+  return forca > 0 ? { R, id, def, forca, proprio: !!g && !def.geral } : null;
+}
+// faixa do lugar + evento regional (não altera a original)
+function aplicarRegional(faixa, g){
+  const { def, forca } = g, w = def.peso * forca, tot = o => Object.values(o).reduce((a, b) => a + b, 0) || 1;
+  const f = Object.assign({}, faixa, { condPesos: {} }), a = faixa.condPesos, ta = tot(a), tb = tot(def.cond);
+  new Set(Object.keys(a).concat(Object.keys(def.cond))).forEach(k => { const v = (a[k] || 0) / ta * 100 * (1 - w) + (def.cond[k] || 0) / tb * 100 * w; if (v > 0) f.condPesos[k] = v; });
+  f.vento = faixa.vento + def.vento * forca; f.umid = Math.min(95, faixa.umid + def.umid * forca);
+  return f;
+}
+// evento do dia, na mesma forma dos forçados; a temperatura extrema depende de ter saído chuva ou não, e mexe na faixa f
+function eventoRegionalDoDia(g, f, icon){
+  const { R, def, forca } = g, seco = !PRECIPITACAO.includes(icon), t = seco ? def.seco : def.molhado, mix = (a, b) => a + (b - a) * forca;
+  if (t){ f.tempMin = mix(f.tempMin, t.tempMin); f.tempMax = mix(f.tempMax, t.tempMax); f.umid = mix(f.umid, t.umid); f.vento += (t.vento || 0) * forca; }
+  const fim = forca < 1;
+  return { regional: R.id, grupo: g.id, forca, escopo: 'regional', condicao: icon, data_inicio: R.inicio, data_fim: R.fim, recuperando: fim,
+    nota: fim ? (['koen', 'litoral'].includes(g.id) ? `${R.def.nome} sumindo` : 'Voltando ao normal') : (t && t.nota) || def.nota,
+    bloqueia: def.semVoo && !fim ? ['fly', 'taxi'] : null,
+    // o calor extremo atrapalha viagens como a onda de calor; chuva, vento e tempestade seguem a tabela normal do PokéNav
+    efeito: g.id === 'extremos' && seco && forca > 0.5 ? { terra: 0.8, fly: 0.9, taxi: 1, surf: 1, balsa: 1, trem: 0.9, mergulho: 1 } : undefined };
+}
+
 /* ── CHUVA × NEVE ────────────────────────────────────────────────
    Conferência final do clima sorteado, na superfície: neve com 4 °C ou mais vira chuva; chuva, garoa ou
    tempestade com −3 °C ou menos vira neve. Entre os dois, vale o que saiu. Eventos não são trocados. */
@@ -569,12 +657,16 @@ function climaDoLocal(local, data, estacaoOverride){
   const seedBase = `${posKey}-${fmtData(data)}`;
   // _faixaFn: usado só pelo protótipo de zonas climáticas desenhadas (climaNoPonto);
   // os locais normais continuam exatamente no cálculo de sempre.
-  const faixa = typeof local._faixaFn === 'function' ? local._faixaFn(estacao) : faixaBlendadaComVizinhos(local, estacao);
+  let faixa = typeof local._faixaFn === 'function' ? local._faixaFn(estacao) : faixaBlendadaComVizinhos(local, estacao);
 
-  const forcado = overrideParaLocalData(local, data);
+  let forcado = overrideParaLocalData(local, data);
+  const reg = !forcado || forcado.escopo === 'area' ? regionalNoPonto(local, faixa, fmtData(data)) : null;
+  const regional = reg && (!forcado || reg.proprio) ? reg : null;
+  if (regional){ forcado = null; faixa = aplicarRegional(faixa, regional); }
   let iconEscolhido = (forcado && CONDICOES[forcado.condicao])
     ? forcado.condicao
     : sortearCondicao(faixa, local, data);
+  if (regional) forcado = eventoRegionalDoDia(regional, faixa, iconEscolhido);
 
   // Onda de calor/frio (dT): soma à faixa do PRÓPRIO local, já com microclima, altitude e ajuste. Temperatura digitada pela staff vale como está.
   const dT = (forcado && Number(forcado.dT)) || 0;
@@ -585,7 +677,8 @@ function climaDoLocal(local, data, estacaoOverride){
   const spread = Math.max(1, tMax - tMin);
   const baseTemp = tMin + (hVar % 100)/100 * spread;
   const modDe = k => (CONDICOES[k] || CONDICOES.parcial).tempMod;
-  if (!forcado && !ZONAS_CAVERNA.has(faixa.zona)) iconEscolhido = precipitacaoCerta(iconEscolhido, Math.round(baseTemp + modDe(iconEscolhido)));
+  if ((!forcado || regional) && !ZONAS_CAVERNA.has(faixa.zona)) iconEscolhido = precipitacaoCerta(iconEscolhido, Math.round(baseTemp + modDe(iconEscolhido)));
+  if (regional) forcado.condicao = iconEscolhido;
   const condicaoDef = CONDICOES[iconEscolhido] || CONDICOES.parcial;
   const condicao = { nome: condicaoDef.nome, icon: iconEscolhido, flavor: condicaoDef.flavor, tempMod: condicaoDef.tempMod };
   let temp = Math.round(baseTemp + condicao.tempMod);
@@ -609,7 +702,7 @@ function climaDoLocal(local, data, estacaoOverride){
 
   return {
     perfil: { bg: faixa.bg }, zona: faixa.zona, gradiente: faixa.gradiente, estacao, condicao, temp, umidade, vento,
-    forcado: forcado ? { escopo: forcado.escopo, nota: forcado.nota || null } : null,
+    forcado: forcado ? { escopo: forcado.escopo, nota: forcado.nota || null, regional: forcado.regional || null, grupo: forcado.grupo || null, recuperando: !!forcado.recuperando } : null,
     _debug: { faixa, limite, travouLimite, baseTemp, forcado }
   };
 }
@@ -1080,6 +1173,7 @@ global.WeathercastCalc = {
   eventosDoCeu, proximosEventosDoCeu, luaDoDia, visibilidadeCeu, CHUVAS_METEOROS,
   hashStr, chaveSorteio, fmtData, zonaDoLocal, estacaoPorMesFallback,
   climaDoLocal, climaNaHora, explicarLocal, explicarPonto,
+  EVENTOS_REGIONAIS, lerRegional, forcaRegional, eventosRegionais,
   overrideParaLocalData, globalVale, precipitacaoCerta,
   periodoDaHora, ehNoite, PERSISTENCIA,
   brDe, estacaoEm, estacaoDoMes, fimDoMes, manualPara, lerConfigEstacao,
