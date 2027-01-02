@@ -6,10 +6,12 @@
 //   atividades: [{ id, nome, icone }]                catálogo reutilizável, só descritivo
 //   locais: { <local_id>: { nucleo, alt_min, alt_max, clima, bioma, biomas[], acesso, atividades[ids],
 //                           sazonal: { primavera|verao|outono|inverno: { titulo, texto, imagem } },
+//                           menores: [{ nome, tipo, texto }]   pontos menores: só texto, sem marcador, imagem ou ficha própria
 //                           galeria: { <url>: { titulo, categoria, estacao, periodo, condicao, ponto } }, rev } }
-//   pontos: { <local_id>: [{ id, nome, tipo, resumo, desc, imagem, galeria:[{ url, titulo, ... }], altitude, atividades[ids], antigo, rev }] }
+//   pontos: { <local_id>: [{ id, nome, tipo, rotulo, resumo, desc, imagem, galeria:[{ url, titulo, ... }], altitude, atividades[ids], antigo, rev }] }
 // }
 // Ponto com o MESMO id de um mini-local da rede (rede.json > pontos) = conteúdo daquele marcador: nome, tipo, posição e altitude valem os da rede.
+// `tipo` só define o ícone. `rotulo` = texto livre mostrado como tipo ("Praia", "Templo"); vazio, aparece o nome da categoria. Vale também para mini-local.
 // `antigo` = nome da linha equivalente em map_local_fichas.pontos_turisticos (a linha continua lá, só não aparece repetida).
 // Imagem principal, resumo, descrição e a lista de URLs da galeria continuam em map_local_fichas; a altitude representativa, no clima do local.
 //
@@ -69,13 +71,15 @@ function limpaLocal(d) {
   const sazonal = {}, galeria = {};
   for (const e of ESTACOES) { const s = obj(obj(d.sazonal)[e]), r = enxuga({ titulo: txt(s.titulo, 120), texto: txt(s.texto, 5000), imagem: url(s.imagem) }); if (Object.keys(r).length) sazonal[e] = r; }
   for (const [u, m] of Object.entries(obj(d.galeria)).slice(0, 80)) { const k = txt(u, 1000), r = metaImagem(m); if (k && k !== '__proto__' && Object.keys(r).length) galeria[k] = r; }
+  const menores = arr(d.menores).slice(0, 60).map(m => { m = obj(m); return enxuga({ nome: txt(m.nome, 80), tipo: txt(m.tipo, 40), texto: txt(m.texto, 300) }); }).filter(m => Object.keys(m).length);
+  if (menores.some(m => !m.nome)) throw erro(400, 'Todo ponto menor precisa de um nome.');
   const min = num(d.alt_min), max = num(d.alt_max);
   if (min != null && max != null && min > max) throw erro(400, 'Na faixa de altitude, a mínima é maior que a máxima.');
   const bioma = txt(d.bioma, 60), vistos = new Set([ST.nrm(bioma)]);
   return enxuga({
     nucleo: idOk(d.nucleo), alt_min: min, alt_max: max, clima: txt(d.clima, 60), bioma,
     biomas: arr(d.biomas).map(b => txt(b, 60)).filter(b => { const k = ST.nrm(b); if (!k || vistos.has(k)) return false; vistos.add(k); return true; }).slice(0, 8),
-    acesso: txt(d.acesso, 120), atividades: ids(d.atividades, 30), sazonal, galeria,
+    acesso: txt(d.acesso, 120), atividades: ids(d.atividades, 30), sazonal, galeria, menores,
   });
 }
 function limpaPonto(p) {
@@ -84,7 +88,7 @@ function limpaPonto(p) {
   if (!id) throw erro(400, 'Ponto de interesse com id inválido.');
   if (!nome) throw erro(400, 'O ponto de interesse precisa de um nome.');
   return enxuga({
-    id, nome, tipo: idOk(p.tipo) || 'ponto', resumo: txt(p.resumo, 300), desc: txt(p.desc, 12000), imagem: url(p.imagem),
+    id, nome, tipo: idOk(p.tipo) || 'ponto', rotulo: txt(p.rotulo, 40), resumo: txt(p.resumo, 300), desc: txt(p.desc, 12000), imagem: url(p.imagem),
     galeria: arr(p.galeria).slice(0, 40).map(g => { const u = url(obj(g).url); return u ? { url: u, ...metaImagem(g) } : null; }).filter(Boolean),
     altitude: num(p.altitude), atividades: ids(p.atividades, 30), antigo: txt(p.antigo, 120),
   });

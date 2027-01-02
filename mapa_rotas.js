@@ -199,6 +199,8 @@
     { id: 'casa', label: 'Casa / prédio' }, { id: 'natureza', label: 'Natureza' }, { id: 'misterio', label: 'Mistério' },
   ];
   const tipoPonto = id => RT_TIPOS_PONTO.find(t => t.id === id) || RT_TIPOS_PONTO[0];
+  // texto do tipo: o campo livre da ficha ("Praia", "Templo"); vazio, o nome da categoria. A categoria em si só define o ícone.
+  const tipoTxt = (local, q) => (window.KPFicha && KPFicha.rotulo(local, q.id)) || tipoPonto(q.tipo).label;
 
   // ── Estado ────────────────────────────────────────────────────────────────
   // versão da imagem do mapa em que tudo é gravado; o que veio de uma versão antiga é convertido (lib/mapa_coord.js)
@@ -2305,7 +2307,7 @@
     const t = terrEm(px(p)), cam = terrenoEm(px(p)) || (t && RT.territorios[t].caminho);
     const m = rtOrigMini ? acharMini(rtOrigMini.id) : null;
     const titulo = m ? esc(m.q.nome) : t ? 'Em ' + esc(nomeDe(t)) : 'Ponto fora de territórios';
-    const sub = m ? esc(tipoPonto(m.q.tipo).label) + ' · ' + esc(nomeDe(m.local)) : (cam ? 'Terreno: ' + esc(camDe(cam).label) : 'Ligado ao caminho mais próximo');
+    const sub = m ? esc(tipoTxt(m.local, m.q)) + ' · ' + esc(nomeDe(m.local)) : (cam ? 'Terreno: ' + esc(camDe(cam).label) : 'Ligado ao caminho mais próximo');
     return `<div class="rt-partida${ativo ? ' on' : ''}">
         <span class="rt-partida-ic">${ic(m ? (m.q.tipo || 'ponto') : 'pin', 18)}</span>
         <div><b>${titulo}</b><small>${ativo ? 'Clique em outro ponto do mapa para trocar' : sub}</small></div>
@@ -2317,7 +2319,7 @@
     const p = rtPonto.d;
     if (!p || rtDest !== '__d') return '';
     const m = rtDestMini ? acharMini(rtDestMini.id) : null;
-    if (m) return `<div class="rt-ponto-info">${esc(tipoPonto(m.q.tipo).label)} em <b>${esc(nomeDe(m.local))}</b> · a viagem vai até o ponto exato</div>`;
+    if (m) return `<div class="rt-ponto-info">${esc(tipoTxt(m.local, m.q))} em <b>${esc(nomeDe(m.local))}</b> · a viagem vai até o ponto exato</div>`;
     return `<div class="rt-ponto-info">Ponto fora de qualquer território</div>`;
   }
   function htmlViagem() {
@@ -3964,7 +3966,7 @@
   function miniHtml({ local, q }, origem, chegada) {
     const cor = corTipo((loc(local) || {}).tipo), on = rtPontoSel === q.id, part = origem === q.id, cheg = chegada === q.id, fm = fichaMini(local, q);
     return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}${part ? ' partida' : ''}${cheg ? ' chegada' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.cliqueMini('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
-          <span class="rt-mp-nome">${esc(q.nome)}</span>${on ? `<span class="rt-mp-desc"><small>${esc(tipoPonto(q.tipo).label)} · ${esc(nomeDe(local))}</small>${esc(fm.texto)}
+          <span class="rt-mp-nome">${esc(q.nome)}</span>${on ? `<span class="rt-mp-desc"><small>${esc(tipoTxt(local, q))} · ${esc(nomeDe(local))}</small>${esc(fm.texto)}
             <span class="rt-mp-acoes"><button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 13)}${part ? 'Partida atual' : 'Partir daqui'}</button>
             <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 13)}${cheg ? 'Chegada atual' : 'Ir até aqui'}</button>${fm.ficha ? btnFicha(q) : ''}</span></span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
   }
@@ -3977,7 +3979,7 @@
       <div class="rt-mg-card"><div class="rt-mg-in"><div class="rt-mg-tit">${esc(g.nome)}<em>${g.itens.length} mini-locais</em></div>
         ${g.itens.map(({ local, q }) => { const fm = fichaMini(local, q); return `<div class="rt-mg-item${rtPontoSel === q.id ? ' on' : ''}" onclick="event.stopPropagation();RTRotas.cliqueItemGrupo('${esc(q.id)}')">
           <span class="rt-mp-ic" style="--c:${corTipo((loc(local) || {}).tipo)}">${ic(q.tipo || 'ponto', 14)}</span>
-          <div class="rt-mg-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}${varios ? ' · ' + esc(nomeDe(local)) : ''}</small>${fm.texto ? `<p>${esc(fm.texto)}</p>` : ''}
+          <div class="rt-mg-txt"><b>${esc(q.nome)}</b><small>${esc(tipoTxt(local, q))}${varios ? ' · ' + esc(nomeDe(local)) : ''}</small>${fm.texto ? `<p>${esc(fm.texto)}</p>` : ''}
             <span class="rt-mp-acoes"><button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 12)}${origem === q.id ? 'Partida atual' : 'Partir daqui'}</button>
             <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 12)}${chegada === q.id ? 'Chegada atual' : 'Ir até aqui'}</button>${fm.ficha ? btnFicha(q) : ''}</span></div></div>`; }).join('')}
       </div></div>`, 'rt-lab-mp rt-mg' + (on ? ' on' : ''));
@@ -4020,7 +4022,7 @@
       <div class="rt-area-sub">Mini-locais <em>${pts.length}</em></div>
       ${pts.length ? `<ul class="rt-area-lista">${pts.map(q => { const on = rtPontoSel === q.id, fm = fichaMini(id, q); return `<li class="${on ? 'on' : ''}" onclick="RTRotas.selPonto('${esc(q.id)}')">
           <span class="rt-mp-ic" style="--c:${cor}">${ic(q.tipo || 'ponto', 14)}</span>
-          <div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}</small>${on && fm.texto ? `<p>${esc(fm.texto)}</p>` : ''}${on && fm.ficha ? `<button class="rt-btn rt-btn-sm" style="margin-top:6px" onclick="event.stopPropagation();RTRotas.abrirFichaMini('${esc(q.id)}')">Ver ficha</button>` : ''}</div>
+          <div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(tipoTxt(id, q))}</small>${on && fm.texto ? `<p>${esc(fm.texto)}</p>` : ''}${on && fm.ficha ? `<button class="rt-btn rt-btn-sm" style="margin-top:6px" onclick="event.stopPropagation();RTRotas.abrirFichaMini('${esc(q.id)}')">Ver ficha</button>` : ''}</div>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')" title="Partir daqui">${ic('pin', 14)}</button>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')" title="Ir até aqui">${ic('alvo', 14)}</button>
           ${adm ? `<button class="rt-ib" onclick="event.stopPropagation();RTRotas.editarPonto('${esc(q.id)}')" title="Editar">${ic('lapis', 14)}</button>
@@ -4111,7 +4113,7 @@
       <div class="rt-body">
         <label class="rt-lbl">Nome</label>
         <input id="rtMpNome" value="${esc(q.nome)}" placeholder="Ex.: Laboratório Pokémon">
-        <label class="rt-lbl">Tipo</label>
+        <label class="rt-lbl">Ícone <small>· o texto do tipo (Praia, Templo…) fica na ficha do ponto</small></label>
         <div class="rt-tipos">${RT_TIPOS_PONTO.map(t => `<button class="${(q.tipo || 'ponto') === t.id ? 'on' : ''}" data-t="${t.id}" onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.classList.remove('on'));this.classList.add('on')" title="${esc(t.label)}">${ic(t.id, 16)}<span>${esc(t.label)}</span></button>`).join('')}</div>
         <label class="rt-lbl">Descrição</label>
         <textarea id="rtMpDesc" rows="3" placeholder="O que há neste lugar?">${esc(q.desc || '')}</textarea>
