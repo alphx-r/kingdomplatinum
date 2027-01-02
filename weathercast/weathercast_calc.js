@@ -641,7 +641,7 @@ function climaNaHora(local, data, hora){
   const oscil = cicloDoDia(hora) * (caverna ? 1 : porMistura(base._debug.faixa, AMPLITUDE_DIA, AMPLITUDE_PADRAO));
   // a madrugada ainda é do dia anterior: a média passa de um dia para o outro até o amanhecer, sem salto à meia-noite
   let media = base.temp;
-  if (!caverna && hora < HORA_MIN){
+  if (hora < HORA_MIN){   // vale também na caverna: a média dela muda aos poucos, não de uma vez
     const ontem = new Date(data.getFullYear(), data.getMonth(), data.getDate() - 1, 12), s = (hora + 1) / (HORA_MIN + 1);
     media = climaDoLocal(local, ontem).temp * (1 - s) + base.temp * s;
   }
@@ -919,6 +919,33 @@ function explicarLocal(local, data, hora){
   return { local: local.nome, temperaturaFinal: tempFinal, passos, clima: dia };
 }
 
+// Explicação de um PONTO do mapa (ou local com camada/altitude em opts, as mesmas de climaNoPonto), em dados,
+// com o id de cada área desenhada que entra na conta. null = sem clima do mapa ali.
+function explicarPonto(ponto, data, opts, hora){
+  opts = opts || {};
+  const dia = climaNoPonto(ponto, data, opts);
+  if (!dia) return null;
+  const est = dia.estacao, f = dia.faixa, mi = f._micro, dbg = dia._debug, ev = dbg.forcado;
+  const { W = 2000, H = 819, kmPorPx = 0.25 } = opts.escala || {}, k = q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx], P = k([ponto.x, ponto.y]);
+  const zonas = dia.mistura.map(m => {
+    const z = (opts.zonas || []).find(q => q.id === m.id), km = z ? z.pts.map(k) : null, fx = faixaPorMistura(ponto, [Object.assign({}, m, { peso: 1 })], est), aj = m.ajustes && m.ajustes[est];
+    return { id: m.id || null, zona: m.zona, nome: m.nome === m.zona ? '' : m.nome, peso: m.peso, tempMin: fx.tempMin, tempMax: fx.tempMax, umid: fx.umid,
+      proprio: !!(aj && ['tempMin', 'tempMax', 'umid'].some(c => aj[c] !== '' && aj[c] != null)), dentro: !!km && dentroPoligono(P, km),
+      dist: km ? Math.min(...km.map((a, i) => distSegmento(P, a, km[(i + 1) % km.length]))) : null };
+  });
+  const tot = Object.values(f.condPesos).reduce((a, b) => a + b, 0) || 1, base = faixaPorMistura(ponto, dia.mistura, est), doLocal = opts.altitude != null && opts.altitude !== '';
+  return {
+    dia, estacao: est, subterraneo: !!dia.subterraneo, zonas, cobertas: dia.mistura.sobrepostas || [],
+    base: { tempMin: base.tempMin, tempMax: base.tempMax, umid: base.umid },
+    micros: dia.micro.map(m => { const d = MICROCLIMAS[m.tipo]; return { id: m.id, tipo: m.tipo, nome: m.nome, peso: m.peso, dTemp: d.dTemp * m.peso, dUmid: d.dUmid * m.peso, alt: m.tipo === 'montanha' ? (Number(m.alt) || d.altitude) * m.peso : 0 }; }),
+    altitude: mi ? mi.altitude : 0, dAlt: mi ? mi.dAlt : 0, altitudeDoLocal: !dia.subterraneo && doLocal, ajusteTemp: Number(opts.ajusteTemp) || 0,
+    faixa: { tempMin: f.tempMin, tempMax: f.tempMax, umid: f.umid },
+    chances: Object.keys(f.condPesos).map(c => ({ k: c, pct: f.condPesos[c] / tot * 100 })).filter(c => c.pct >= 0.5).sort((a, b) => b.pct - a.pct),
+    evento: ev || null, sorteada: dbg.baseTemp, trava: dbg.travouLimite ? dbg.limite : null,
+    hora: climaNaHora(dia._local, data, hora == null ? 12 : hora)
+  };
+}
+
 /* ── EXPORT ──────────────────────────────────────────────────── */
 /* ── EVENTOS DO CÉU (acontecem sozinhos, só pela data; iguais para Nendo inteira) ──────────
    Lua nova / Lua cheia: ciclo sinódico de 29,53 dias (lua nova de 06/01/2000 18:14 UTC).
@@ -1018,7 +1045,7 @@ global.WeathercastCalc = {
   configurar,
   eventosDoCeu, proximosEventosDoCeu, luaDoDia, visibilidadeCeu, CHUVAS_METEOROS,
   hashStr, chaveSorteio, fmtData, zonaDoLocal, estacaoPorMesFallback,
-  climaDoLocal, climaNaHora, explicarLocal,
+  climaDoLocal, climaNaHora, explicarLocal, explicarPonto,
   overrideParaLocalData, globalVale, precipitacaoCerta,
   periodoDaHora, ehNoite, PERSISTENCIA,
   brDe, estacaoEm, estacaoDoMes, fimDoMes, manualPara, lerConfigEstacao,

@@ -84,4 +84,11 @@ async function commit(build, message, opts = {}) {
   throw new Error('Muitos salvamentos ao mesmo tempo. Tente de novo.');
 }
 
-module.exports = { REPO, BRANCH, readFile, listDir, commit };
+// Últimos commits que mexeram num arquivo: [{ sha, data, msg }], do mais novo para o mais antigo
+async function historico(path, n = 30) {
+  const r = await gh('/commits?sha=' + encodeURIComponent(BRANCH) + '&path=' + encodeURIComponent(path) + '&per_page=' + n);
+  if (!r.ok) throw new Error('GitHub (histórico) HTTP ' + r.status);
+  return (await r.json()).map(c => ({ sha: c.sha, data: c.commit.committer.date, msg: String(c.commit.message).split('\n')[0].slice(0, 120) }));
+}
+
+module.exports = { REPO, BRANCH, readFile, listDir, commit, historico };

@@ -16,6 +16,9 @@
      Cada pedaço de um trecho usa o terreno do lugar por onde passa:
        área pintada  →  terreno padrão do território  →  tipo do trecho.
      (trecho marítimo continua sendo balsa o tempo todo)
+   • CAMINHO PRÓPRIO: uma via construída ou escavada (ciclovia, caverna) não vira o chão em
+     volta: vale o tipo do trecho do começo ao fim, mesmo dentro de um território ou sobre
+     água. A administração liga ou desliga isso em cada trecho (campo tipo_fixo).
    • Requisitos e tempo extra de um local valem quando o caminho ATRAVESSA o
      território dele, mesmo sem passar pelo pin.
    • Partida/chegada podem ser um PONTO qualquer clicado no mapa (o sistema diz em
@@ -35,7 +38,7 @@
 
    Formato salvo:
    { versao:1, km_por_px:0.25,
-     trechos:[{ id, a, b, nome?, pts:[[x%,y%],...], caminho, mao_unica, status, requisito, km_manual, nota, rascunho }],
+     trechos:[{ id, a, b, nome?, pts:[[x%,y%],...], caminho, mao_unica, status, requisito, km_manual, nota, rascunho, tipo_fixo? }],
      locais:{ <local_id>:{ requisito, extra_min, extra_max, nota, sem_pouso } },
      territorios:{ <local_id>:{ pts:[[x%,y%],...], caminho } },
      terrenos:[{ id, caminho, pts:[[x%,y%],...] }],
@@ -124,6 +127,9 @@
   const RT_REQ_TRECHO = RT_REQUISITOS.concat(['Balsa', 'Trem']);
   const REQ_PASSAGEM = { Balsa: 'Balsa (passagem)', Trem: 'Trem (passagem)' };
   const baseTrecho = t => (t.caminho !== 'agua' && reqsT(t).includes('Trem')) ? 'trem' : t.caminho;
+  // caminho próprio: o tipo do trecho vale do começo ao fim, sem ser trocado por território ou terreno pintado
+  const CAM_PROPRIO = ['ciclovia', 'caverna'];
+  const tipoFixo = t => !!t && t.caminho !== 'agua' && (typeof t.tipo_fixo === 'boolean' ? t.tipo_fixo : CAM_PROPRIO.includes(t.caminho));
   const reqsT = t => !t ? [] : Array.isArray(t.requisito) ? t.requisito.filter(Boolean) : t.requisito ? [t.requisito] : [];
   const reqRot = q => q === 'Escalada' ? 'Climb' : q;   // 'Escalada' é o valor salvo na rede; na tela aparece "Climb"
   const reqTxt = t => reqsT(t).map(reqRot).join(' ou ');
@@ -528,7 +534,7 @@
 
   // Corta uma linha (em %) nos pontos em que cruza territórios/terrenos e devolve os
   // PEDAÇOS: { pts(px), a, b, km, terr, caminho }. fator = km manual / km medido.
-  function pecasDe(linhaPct, base, agua, fator) {
+  function pecasDe(linhaPct, base, agua, fator, fixo) {
     const G = geo(), L = linhaPct.map(px), out = [];
     for (let i = 1; i < L.length; i++) {
       const a = L[i - 1], b = L[i], ts = [0, 1];
@@ -539,7 +545,7 @@
         if (t1 - t0 < 1e-7) continue;
         const p0 = lerp(a, b, t0), p1 = lerp(a, b, t1), m = lerp(a, b, (t0 + t1) / 2);
         const terr = terrEm(m);
-        const caminho = agua ? 'agua' : base === 'trem' ? 'trem' : (terrenoEm(m) || (terr && RT.territorios[terr].caminho) || base);
+        const caminho = agua ? 'agua' : base === 'trem' || fixo ? base : (terrenoEm(m) || (terr && RT.territorios[terr].caminho) || base);
         const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
         const ult = out[out.length - 1];
         if (ult && ult.terr === terr && ult.caminho === caminho) { ult.b = p1; ult.px += len; ult.pts.push(p1); }
@@ -555,7 +561,7 @@
     const G = geo();
     if (G.pecas.has(t.id)) return G.pecas.get(t.id);
     const l = linhaDo(t);
-    const ps = l ? pecasDe(l, baseTrecho(t), t.caminho === 'agua', fatorTrecho(t)) : [];
+    const ps = l ? pecasDe(l, baseTrecho(t), t.caminho === 'agua', fatorTrecho(t), tipoFixo(t)) : [];
     G.pecas.set(t.id, ps);
     return ps;
   }
@@ -622,12 +628,12 @@
         const X = pct(c.Q), t = c.t, ag = t.caminho === 'agua', f = fatorTrecho(t);
         if (ehOrigem) {
           const lig = pecasDe([pt, X], 'trilha', false, 1);
-          out.push({ de: '__o', para: t.b, chave: '__o>' + t.id + c.tag + 'b', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(c.i)), baseTrecho(t), ag, f)) });
-          if (!t.mao_unica) out.push({ de: '__o', para: t.a, chave: '__o>' + t.id + c.tag + 'a', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(0, c.i).reverse()), baseTrecho(t), ag, f)) });
+          out.push({ de: '__o', para: t.b, chave: '__o>' + t.id + c.tag + 'b', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(c.i)), baseTrecho(t), ag, f, tipoFixo(t))) });
+          if (!t.mao_unica) out.push({ de: '__o', para: t.a, chave: '__o>' + t.id + c.tag + 'a', trecho: t, pecas: lig.concat(pecasDe([X].concat(c.L.slice(0, c.i).reverse()), baseTrecho(t), ag, f, tipoFixo(t))) });
         } else {
           const lig = pecasDe([X, pt], 'trilha', false, 1);
-          out.push({ de: t.a, para: '__d', chave: t.id + c.tag + 'a>__d', trecho: t, pecas: pecasDe(c.L.slice(0, c.i).concat([X]), baseTrecho(t), ag, f).concat(lig) });
-          if (!t.mao_unica) out.push({ de: t.b, para: '__d', chave: t.id + c.tag + 'b>__d', trecho: t, pecas: pecasDe(c.L.slice(c.i).reverse().concat([X]), baseTrecho(t), ag, f).concat(lig) });
+          out.push({ de: t.a, para: '__d', chave: t.id + c.tag + 'a>__d', trecho: t, pecas: pecasDe(c.L.slice(0, c.i).concat([X]), baseTrecho(t), ag, f, tipoFixo(t)).concat(lig) });
+          if (!t.mao_unica) out.push({ de: t.b, para: '__d', chave: t.id + c.tag + 'b>__d', trecho: t, pecas: pecasDe(c.L.slice(c.i).reverse().concat([X]), baseTrecho(t), ag, f, tipoFixo(t)).concat(lig) });
         }
       });
       // sem saídas desenhadas: também liga ao pin do território
@@ -1205,9 +1211,9 @@
       const el = e.target.closest && e.target.closest('.rt-vert,.rt-mid');
       if (!el || !rtVert) return;
       e.stopPropagation(); e.preventDefault();
-      const pts = polAlvo(rtVert); let i = +el.dataset.i;
+      const pts = polAlvo(rtVert), antes = pts.map(p => p.slice()); let i = +el.dataset.i;
       if (el.classList.contains('rt-mid')) { const q = pts[(i + 1) % pts.length]; pts.splice(i + 1, 0, [(pts[i][0] + q[0]) / 2, (pts[i][1] + q[1]) / 2]); i = i + 1; }
-      rtArrasto = { i };
+      rtArrasto = { i, antes };
     };
     s.addEventListener('mousedown', down);
     s.addEventListener('touchstart', down, { passive: false });
@@ -1216,7 +1222,7 @@
       if (!el || !rtVert) return;
       e.stopPropagation();
       const pts = polAlvo(rtVert);
-      if (pts.length > 3) { pts.splice(+el.dataset.i, 1); salvar(); } else toast('Um polígono precisa de pelo menos 3 vértices');
+      if (pts.length > 3) { const antes = pts.map(p => p.slice()); pts.splice(+el.dataset.i, 1); if (!cruzou(pts, antes)) salvar(); } else toast('Um polígono precisa de pelo menos 3 vértices');
     });
     const move = (x, y) => {
       if (!rtArrasto || !rtVert) return;
@@ -1226,7 +1232,13 @@
     };
     window.addEventListener('mousemove', e => move(e.clientX, e.clientY));
     window.addEventListener('touchmove', e => { if (rtArrasto && e.touches[0]) { e.preventDefault(); move(e.touches[0].clientX, e.touches[0].clientY); } }, { passive: false });
-    const up = () => { if (rtArrasto) { rtArrasto = null; salvar(); depoisDeMudarRede(); } };
+    // mudança que faz o contorno cruzar ele mesmo volta atrás (um contorno antigo que já cruzava pode ser mexido)
+    const nCruza = p => window.KPGeo ? KPGeo.problemas(p, escKm()).filter(x => x.tipo !== 'encosta').length : 0;
+    const cruzou = (pts, antes) => {
+      if (nCruza(pts) <= nCruza(antes)) return false;
+      pts.splice(0, pts.length, ...antes); rtRender(); toast('Assim o contorno cruzaria ele mesmo: o canto voltou para onde estava.'); return true;
+    };
+    const up = () => { if (rtArrasto) { const a = rtArrasto.antes; rtArrasto = null; const pts = rtVert && polAlvo(rtVert); if (pts && a && cruzou(pts, a)) return; salvar(); depoisDeMudarRede(); } };
     window.addEventListener('mouseup', up);
     window.addEventListener('touchend', up);
   }
@@ -2471,7 +2483,7 @@
         <div class="rt-row"><select id="rtPatCam" onchange="RTRotas.setPatCam(this.value)">${Object.keys(RT_CAMINHOS).filter(k => !RT_CAMINHOS[k].soTrecho).map(k => `<option value="${k}"${rtPatCam === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}<option value="_voo"${rtPatCam === '_voo' ? ' selected' : ''}>Só bloqueio de voo (não muda o chão)</option></select>
           <button class="rt-btn" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'pat'})">${ic('mais', 15)}Pintar área</button></div>
         ${(RT.terrenos || []).length ? `<ul class="rt-lista">${RT.terrenos.map(p => { const sv = p.caminho === '_voo', c = sv ? { label: 'Bloqueio de voo', cor: '#dc2626' } : camDe(p.caminho), bv = sv || p.bloqueia_voo, ed = rtVert && rtVert.tipo === 'pat' && rtVert.id === p.id; return `<li${ed ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${c.cor}"></span><div class="rt-li-txt"><b>${esc(p.nome || c.label)}</b><small>${p.nome ? esc(c.label) + ' · ' : ''}${p.pts.length} vértices${bv ? ' · <span class="rt-vermelho">bloqueia voo</span>' : ''}${ed ? ' · ajustando' : ''}</small></div>
-          <button class="rt-ib" onclick="RTRotas.nomeTerreno('${esc(p.id)}')" title="Dar nome (aparece para a administração no desvio)">${ic('ajustes', 14)}</button>
+          <button class="rt-ib" onclick="RTRotas.editarTerreno('${esc(p.id)}')" title="Nome, tipo e ordem">${ic('ajustes', 14)}</button>
           ${sv ? '' : `<button class="rt-ib${p.bloqueia_voo ? ' on rt-ib-voo' : ''}" onclick="RTRotas.vooTerreno('${esc(p.id)}')" title="${p.bloqueia_voo ? 'Bloqueia voo: clique para liberar' : 'Bloquear voo nesta área'}">✈︎</button>`}
           <button class="rt-ib${ed ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed ? 'null' : `{tipo:'pat',id:'${esc(p.id)}'}`})" title="${ed ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed ? 'alvo' : 'lapis', 14)}</button>
           ${btnDel(`RTRotas.apagarTerreno('${esc(p.id)}')`)}</li>`; }).join('')}</ul>` : ''}`)}
@@ -2500,6 +2512,37 @@
         </div>`
       : `<button class="rt-btn rt-btn-pri rt-w" onclick="RTRotas.desenharPoli({tipo:'terr',id:'${esc(id)}'})">${ic('mais', 15)}Desenhar território de ${esc(nomeDe(id))}</button>`}
     </div>`;
+  }
+  function editarTerreno(id) {
+    const p = (RT.terrenos || []).find(x => x.id === id); if (!p) return;
+    $('rtModal').innerHTML = `<div class="rt-modal">
+      <div class="rt-head"><div class="rt-tit">${ic('lapis', 16)}Terreno pintado</div><div class="rt-head-acoes"><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body">
+        <label class="rt-lbl">Nome <small>(aparece para a administração no desvio do voo)</small></label>
+        <input id="rtTNome" value="${esc(p.nome || '')}" placeholder="Ex.: Pico de Kaia" maxlength="60">
+        <label class="rt-lbl">Tipo</label>
+        <select id="rtTCam">${Object.keys(RT_CAMINHOS).filter(k => !RT_CAMINHOS[k].soTrecho).map(k => `<option value="${k}"${p.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}<option value="_voo"${p.caminho === '_voo' ? ' selected' : ''}>Só bloqueio de voo (não muda o chão)</option></select>
+        ${htmlOrdem('pat', p.id)}
+        <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarTerreno('${esc(p.id)}')">Salvar</button></div>
+      </div></div>`;
+    abrirModal();
+  }
+  function salvarTerreno(id) {
+    const p = (RT.terrenos || []).find(x => x.id === id); if (!p) return;
+    p.nome = $('rtTNome').value.trim(); if (!p.nome) delete p.nome;
+    p.caminho = $('rtTCam').value; if (p.caminho === '_voo') delete p.bloqueia_voo;
+    aplicarOrdem('pat', id); salvar(); fecharModal(); desenharPainel(); depoisDeMudarRede();
+  }
+  // ordem entre zonas (ou terrenos) que se sobrepõem: vale a última da lista
+  const listaOrdem = tipo => (tipo === 'pat' ? RT.terrenos : RT.climas) || [];
+  function htmlOrdem(tipo, id) {
+    const l = listaOrdem(tipo), i = l.findIndex(x => x.id === id); if (l.length < 2) return '';
+    return `<label class="rt-lbl">Onde se sobrepõe a outra <small>(hoje: ${i + 1}ª de ${l.length}; vale a última)</small></label>
+      <select id="rtOrdem"><option value="">Manter a ordem</option>${i < l.length - 1 ? '<option value="fim">Passar por cima de todas</option>' : ''}${i > 0 ? '<option value="ini">Passar por baixo de todas</option>' : ''}</select>`;
+  }
+  function aplicarOrdem(tipo, id) {
+    const v = $('rtOrdem') && $('rtOrdem').value, l = listaOrdem(tipo), i = l.findIndex(x => x.id === id); if (!v || i < 0) return;
+    const [x] = l.splice(i, 1); if (v === 'fim') l.push(x); else l.unshift(x);
   }
   function resumoRegra(g) {
     const r = [];
@@ -2664,9 +2707,59 @@
       ${f._semTrava ? `<div class="rt-cl-dica">Faixa de temperatura definida na zona ${esc(hoje.mistura[0].nome || hoje.mistura[0].zona)} (a trava de latitude não se aplica).</div>` : ''}
       ${hoje.forcado ? `<div class="rt-cl-aviso">Evento climático forçado ativo.</div>` : ''}
       <div class="rt-cl-sub">Chances de condição</div><div class="rt-cl-ch">${chances}</div>
+      <button class="rt-btn rt-w" style="margin-top:8px" onclick="event.stopPropagation();RTRotas.explicar(null)">Por que este clima?</button>
       <div class="rt-cl-sub">Faixa por estação</div><table class="rt-cl-est"><tr>${estacoes}</tr></table>
     </div>`;
   }
+  // ── Por que este clima? ── explicação de um local ou ponto, com as áreas responsáveis (WeathercastCalc.explicarPonto)
+  let rtExpl = null;   // { p, ref, dia:'AAAA-MM-DD', hora }
+  function explicar(alvo) {
+    const b = WC().brDe(new Date(agora())), hoje = hojeStr();
+    const novo = alvo || rtClimaPt; rtExpl = { p: novo ? novo.p : [50, 50], ref: novo && novo.ref, dia: hoje, hora: b.getHours() };
+    desenharExpl(); abrirModal();
+  }
+  function explLocal(id) { const q = posLocal(id); if (!q) return; rtExpl.p = q; rtExpl.ref = { tipo: 'local', id }; desenharExpl(); }
+  function explMuda(k, v) {
+    if (k === 'xy') { const n = v.replace(/,(?=\d)/g, '.').split(/[;\s]+/).map(Number); if (n.length !== 2 || !n.every(x => x >= 0 && x <= 100)) return toast('Use o formato 57,2; 21,6 (de 0 a 100)'); rtExpl.p = n; rtExpl.ref = null; }
+    else if (k === 'dia') { if (!/^\d{4}-\d\d-\d\d$/.test(v)) return; rtExpl.dia = v; } else rtExpl.hora = Number(v);
+    desenharExpl();
+  }
+  function calcExpl(e) {
+    const [a, m, d] = e.dia.split('-').map(Number), data = new Date(a, m - 1, d, 12);
+    const o = Object.assign(optsClima(undefined, e.ref), { eventosArea: eventosAreaEm(e.p) });
+    return WC().explicarPonto({ x: e.p[0], y: e.p[1] }, data, o, e.hora);
+  }
+  function desenharExpl() {
+    const e = rtExpl, x = calcExpl(e), n1 = v => (Math.round(v * 10) / 10).toLocaleString('pt-BR'), sg = v => (v > 0 ? '+' : '') + n1(v), fx = f => `${n1(f.tempMin)} a ${n1(f.tempMax)} °C`;
+    const ver = (tipo, id) => `<button class="rt-btn" onclick='RTRotas.verNoMapa(${JSON.stringify({ tipo, id })})'>Ver área</button>`;
+    const mini = e.ref && e.ref.tipo === 'mini' ? acharMini(e.ref.id) : null, terr = terrEm(px(e.p));
+    const tit = mini ? mini.q.nome + ' · ' + nomeDe(mini.local) : e.ref ? nomeDe(e.ref.id) : 'Ponto do mapa' + (terr ? ' em ' + nomeDe(terr) : '');
+    const li = (cor, nome, val, det, bt) => `<li><span class="rt-dot" style="background:${cor}"></span><div class="rt-li-txt"><b>${esc(nome)}${val ? ' <em>' + esc(val) + '</em>' : ''}</b><small>${esc(det)}</small></div>${bt || ''}</li>`;
+    const bloco = (t, h) => `<div class="rt-cl-sub">${t}</div>${h}`;
+    let h = '';
+    if (!x) h = '<div class="rt-cl-aviso">Nenhuma zona climática aqui nem na faixa de transição: este ponto não tem clima do mapa.</div>';
+    else {
+      h += `<div class="rt-cl-hoje"><b>${fmtT(x.hora.temp)}</b><span>${esc(x.dia.condicao.nome)} às ${e.hora}h<small>Média do dia ${fmtT(x.dia.temp)} · ${esc(EST_LABEL[x.estacao] || x.estacao)} · umidade ${x.dia.umidade}% · vento ${x.dia.vento} km/h</small></span></div>`;
+      h += bloco(x.subterraneo ? 'Clima de caverna' : 'Zonas que entram na conta', `<ul class="rt-lista">${x.zonas.map(z => li(corZona(z.zona), z.nome ? z.nome + ' (' + z.zona + ')' : z.zona, Math.round(z.peso * 100) + '%', `${fx(z)} nesta estação${z.proprio ? ' (faixa própria da zona)' : ''}${x.subterraneo ? '' : z.dentro ? ' · o ponto está dentro' : ` · borda a ${n1(z.dist)} km`}`, z.id ? ver('clima', z.id) : '')).join('')}</ul>`
+        + (x.cobertas.length ? `<div class="rt-cl-aviso">Também está dentro de ${esc(x.cobertas.join(', '))}, mas vale a zona desenhada por último.</div>` : '')
+        + (!x.subterraneo && !x.zonas.some(z => z.dentro) ? '<div class="rt-cl-aviso">O ponto não está dentro de nenhuma zona: o clima vem só das vizinhas.</div>' : '') + `<div class="rt-dica">Mistura das zonas: <b>${fx(x.base)}</b></div>`);
+      if (x.micros.length) h += bloco('Microclimas', `<ul class="rt-lista">${x.micros.map(m => li(MICRO_COR[m.tipo] || '#555', m.nome || microLabel(m.tipo), Math.round(m.peso * 100) + '%', [m.dTemp ? sg(m.dTemp) + ' °C' : '', m.dUmid ? sg(m.dUmid) + '% de umidade' : '', m.alt ? 'altitude ' + fmtAlt(Math.round(m.alt)) : ''].filter(Boolean).join(' · ') || 'só muda as chances de condição', (RT.microclimas || []).some(q => q.id === m.id) ? ver('micro', m.id) : ver('pat', m.id))).join('')}</ul>`);
+      const aj = []; if (x.altitude) aj.push(`Altitude ${fmtAlt(Math.round(x.altitude))} (${x.altitudeDoLocal ? 'definida no local' : 'vem da montanha'}): ${sg(x.dAlt)} °C`); if (x.ajusteTemp) aj.push(`Ajuste do local: ${sg(x.ajusteTemp)} °C`); if (x.altitudeDoLocal && !x.altitude) aj.push('Altitude 0 definida no local: a montanha em volta não esfria este ponto');
+      h += bloco('Altitude e ajustes', aj.length ? aj.map(t => `<div class="rt-dica">${esc(t)}</div>`).join('') : '<div class="rt-dica">Nenhum.</div>') + `<div class="rt-dica">Faixa final da estação: <b>${fx(x.faixa)}</b></div>`;
+      const ev = x.evento;
+      h += bloco('Eventos climáticos', ev ? `<div class="rt-cl-aviso">${esc(ev.nota || (WC().CONDICOES[ev.condicao] || {}).nome || 'Evento')}: ${esc([ev.dT ? sg(Number(ev.dT)) + ' °C' : '', ev.temp_min != null || ev.temp_max != null ? 'temperatura definida pela administração' : '', (WC().CONDICOES[ev.condicao] || {}).nome ? 'condição ' + WC().CONDICOES[ev.condicao].nome : ''].filter(Boolean).join(' · '))} · de ${esc(ev.data_inicio)} a ${esc(ev.data_fim)} · alcance: ${esc({ area: 'área desenhada', zona: 'zona ' + ev.escopo_valor, local: 'só este local', global: 'Nendo inteira' }[ev.escopo] || ev.escopo)}</div>${ev.escopo === 'area' ? ver(ev.area_tipo === 'micro' ? 'micro' : 'clima', ev.escopo_valor) : ''}` : '<div class="rt-dica">Nenhum evento neste dia e lugar.</div>');
+      h += bloco('Sorteio do dia', `<div class="rt-dica">Temperatura sorteada ${n1(x.sorteada)} °C, ${esc(x.dia.condicao.nome.toLowerCase())} ${sg(x.dia.condicao.tempMod)} °C${x.trava ? `, trava de latitude ${x.trava.floor} a ${x.trava.ceiling} °C` : ''} = <b>${fmtT(x.dia.temp)}</b>. Às ${e.hora}h: <b>${fmtT(x.hora.temp)}</b>.</div>
+        <div class="rt-cl-ch">${x.chances.map(c => `<span>${esc((WC().CONDICOES[c.k] || {}).nome || c.k)} <b>${n1(c.pct)}%</b></span>`).join('')}</div><div class="rt-dica">Chances da estação neste ponto. O sorteio segue o dia anterior e a região, então o tempo costuma durar mais de um dia.</div>`);
+    }
+    $('rtModal').innerHTML = `<div class="rt-modal"><div class="rt-head"><div class="rt-tit">${ic('termo', 16)}Por que este clima?<small class="rt-min-so">${esc(tit)}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body"><div class="rt-modal-od"><b>${esc(tit)}</b></div>
+        <div class="rt-grid2"><div><label class="rt-lbl">Local</label><select onchange="RTRotas.explLocal(this.value)">${opcoesLocais(e.ref && e.ref.tipo === 'local' ? e.ref.id : '')}</select></div>
+          <div><label class="rt-lbl">Ou coordenada <small>(x; y em % do mapa)</small></label><input value="${n3(e.p[0])}; ${n3(e.p[1])}" onchange="RTRotas.explMuda('xy',this.value)"></div>
+          <div><label class="rt-lbl">Dia</label><input type="date" value="${esc(e.dia)}" onchange="RTRotas.explMuda('dia',this.value)"></div>
+          <div><label class="rt-lbl">Hora</label><select onchange="RTRotas.explMuda('hora',this.value)">${Array.from({ length: 24 }, (_, i) => `<option${i === e.hora ? ' selected' : ''} value="${i}">${i}h</option>`).join('')}</select></div></div>
+        ${h}</div></div>`;
+  }
+  const n3 = v => String(Math.round(v * 1000) / 1000).replace('.', ',');
   function consultarClima(v) { rtClimaOn = !!v; if (!v) rtClimaPt = null; barra(); desenharPainel(); rtRender(); }
   function htmlClima() {
     if (!WC()) return '<div class="rt-vazio">O motor do Weather Cast (weathercast_calc.js) não carregou.</div>';
@@ -2677,6 +2770,7 @@
       ${htmlLugares()}
       <div class="rt-row rt-wrap" style="margin-top:10px">
         <button class="rt-btn${rtClimaOn ? ' rt-btn-pri' : ''}" onclick="RTRotas.consultarClima(${!rtClimaOn})">${ic('alvo', 15)}${rtClimaOn ? 'Consultando… (clique no mapa)' : 'Consultar clima no mapa'}</button>
+        <button class="rt-btn" onclick="RTRotas.explicar(null)">Por que este clima?</button>
       </div>
       <div class="rt-mostrar" style="margin-top:10px"><span>Mapa de temperatura</span>
         <label class="rt-tog"><input type="checkbox" ${rtCalor ? 'checked' : ''} onchange="RTRotas.setCalor(this.checked)"><i></i>Mostrar</label>
@@ -2697,7 +2791,7 @@
     const opZ = opcoesZona;
     const ed = z => rtVert && rtVert.tipo === 'clima' && rtVert.id === z.id;
     return sec('cl-zona', 'Zonas climáticas', zs.length, `
-      <div class="rt-dica">Desenhe o contorno de cada zona (ex.: o deserto do centro). O clima de <b>qualquer ponto</b> sai da zona em que ele está; perto da borda de outra zona os dois climas se misturam pela distância. Os vértices grudam nas bordas vizinhas. Protótipo: o Weather Cast real ainda não usa isto.</div>
+      <div class="rt-dica">Desenhe o contorno de cada zona (ex.: o deserto do centro). O clima de <b>qualquer ponto</b> sai da zona em que ele está; perto da borda de outra zona os dois climas se misturam pela distância. Os vértices grudam nas bordas vizinhas. O Weather Cast e o rolador usam estas zonas.</div>
       <div class="rt-row"><select onchange="RTRotas.setZonaSel(this.value)">${opZ(rtZonaSel)}</select>
         <button class="rt-btn rt-btn-pri" style="white-space:nowrap" onclick="RTRotas.desenharPoli({tipo:'clima'})">${ic('mais', 15)}Desenhar zona</button></div>
       <label class="rt-lbl">Faixa de transição entre zonas <small>(km; na borda é meio a meio, no fim da faixa a vizinha não influencia mais)</small></label>
@@ -2864,6 +2958,7 @@
         <table class="rt-zt"><tr><th></th><th>Mín °C</th><th>Máx °C</th><th>Umidade %</th></tr><tbody id="rtZLinhas">${linhasZona(z)}</tbody></table>
         <div class="rt-dica">Com mínima ou máxima preenchida, a trava de latitude não corta a temperatura desta zona naquela estação. Perto das bordas, a faixa continua se misturando com as zonas vizinhas.</div>
         ${htmlEvArea(z, 'zona')}
+        ${htmlOrdem('clima', z.id)}
         <div class="rt-row rt-wrap">
           <button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarZona('${esc(z.id)}')">Salvar</button>
           <button class="rt-btn" onclick="RTRotas.preencherSugestao()" title="Copia a sugestão para os campos vazios, para ajustar a partir dela">Preencher com a sugestão</button>
@@ -2875,7 +2970,7 @@
   function salvarZona(id) {
     const z = (RT.climas || []).find(x => x.id === id); if (!z) return;
     z.nome = $('rtZNome').value.trim(); if (!z.nome) delete z.nome;
-    z.zona = $('rtZTipo').value;
+    z.zona = $('rtZTipo').value; aplicarOrdem('clima', id);
     const aj = {};
     document.querySelectorAll('#rtZLinhas input').forEach(i => {
       const v = i.value.trim(); if (v === '' || !Number.isFinite(Number(v))) return;
@@ -3072,13 +3167,16 @@
       <div class="rt-dica">Cria trechos retos entre cada local e os vizinhos da sua <b>rosa dos ventos</b> (fichas atuais) e usa os km do campo <b>rotas</b> quando existir.</div>
       <button class="rt-btn" onclick="RTRotas.gerarRascunho()">Gerar rascunho pela rosa dos ventos</button>
 
+      ${htmlConferir()}
+
       <div class="rt-sub">Dados da rede</div>
       <div class="rt-row rt-wrap">
         <button class="rt-btn" onclick="RTRotas.exportar()">Exportar JSON</button>
         <button class="rt-btn" onclick="RTRotas.copiar()">Copiar JSON</button>
-        <label class="rt-btn">Importar<input type="file" accept="application/json,.json" style="display:none" onchange="RTRotas.importar(this.files[0])"></label>
+        <label class="rt-btn">Importar<input type="file" accept="application/json,.json" style="display:none" onchange="RTRotas.importar(this.files[0]);this.value=''"></label>
+        <button class="rt-btn" onclick="RTRotas.versoes()">Versões salvas</button>
       </div>
-      <div class="rt-dica">A rede (trechos, territórios, terrenos, clima e regras) fica salva no site e vale para todos. Exporte o JSON para guardar uma cópia. <b>Importar substitui a rede do site inteira</b> (serve para trazer o que foi montado no mapa-teste).</div>`;
+      <div class="rt-dica">A rede (trechos, territórios, terrenos, clima e regras) fica salva no site e vale para todos. Exporte o JSON para guardar uma cópia. <b>Importar substitui a rede do site inteira</b>: o arquivo é conferido antes e você vê o que muda. Em <b>Versões salvas</b> dá para voltar a uma gravação anterior.</div>`;
   }
   // depois de mudar a tabela de capacidades: reavalia os Pokémon escolhidos
   function refrescarPk() { if (rtFicha === FICHA_TESTE) rtTime = timeTeste(); if (!rtTime) return; MODOS_PK.forEach(m => { const c = capazes(m.id), a = rtPk[m.id]; rtPk[m.id] = a ? c.find(p => p.i === a.i) || c[0] || null : c[0] || null; }); }
@@ -3127,15 +3225,88 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   function copiar() { navigator.clipboard.writeText(JSON.stringify(comLocais(), null, 2)).then(() => toast('JSON copiado'), () => toast('Não foi possível copiar')); }
-  function importar(arq) {
+  const contaRede = d => [['trechos', (d.trechos || []).length], ['territórios', Object.keys(d.territorios || {}).length], ['terrenos', (d.terrenos || []).length], ['zonas climáticas', (d.climas || []).length], ['microclimas', (d.microclimas || []).length], ['locais com clima próprio', Object.keys(d.lugares_clima || {}).length]];
+  function trocarRede(d, msg) { RT = Object.assign(vazio(), d); rtOpcoes = null; rtVert = null; rtClimaCache.clear(); salvar(); aplicarEventos(); desenharPainel(); toast(msg); }
+  // Confere o arquivo antes de trocar a rede: estrutura errada não entra; o resto é mostrado para a pessoa decidir.
+  async function importar(arq) {
     if (!arq) return;
-    arq.text().then(txt => {
-      const d = JSON.parse(txt);
-      if (!d || !Array.isArray(d.trechos)) throw new Error('formato');
-      delete d._locais;
-      const conv = !(d.mapa >= MAPA_ATUAL);
-      RT = Object.assign(vazio(), migrarRT(d)); rtOpcoes = null; rtClimaCache.clear(); salvar(); aplicarEventos(); desenharPainel(); toast('Rede importada: ' + RT.trechos.length + ' trechos' + (conv ? ' (convertida para o mapa novo)' : ''));
-    }).catch(() => toast('Arquivo inválido'));
+    let d; try { d = JSON.parse(await arq.text()); } catch (e) { return toast('O arquivo não é um JSON válido. Nada foi mudado.'); }
+    const er = window.KPGeo ? KPGeo.conferirRede(d) : d && Array.isArray(d.trechos) ? [] : ['formato'];
+    if (er.length) return avisar('O arquivo não pode ser importado', 'Nada foi mudado no mapa. Problemas encontrados:', er);
+    delete d._locais;
+    const conv = !(d.mapa >= MAPA_ATUAL); d = migrarRT(d);
+    const a = contaRede(RT), b = contaRede(d), inv = window.KPGeo ? KPGeo.areas(d).filter(x => KPGeo.problemas(x.pts, { kmPorPx: d.km_por_px }).length).length : 0;
+    const dif = b.map((x, i) => `${x[0]}: ${a[i][1]} → ${x[1]}`).join(' · ');
+    if (!await confirmar(`Importar e substituir a rede do site? ${dif}.${conv ? ' O arquivo é do mapa antigo e será convertido.' : ''}${inv ? ` ${inv} contorno(s) precisam de correção: use “Conferir o mapa” depois.` : ''} Dá para voltar atrás em Versões salvas.`, 'Importar')) return;
+    trocarRede(d, 'Rede importada: ' + d.trechos.length + ' trechos' + (conv ? ' (convertida para o mapa novo)' : ''));
+  }
+  function avisar(tit, txt, itens) {
+    $('rtModal').innerHTML = `<div class="rt-modal"><div class="rt-head"><div class="rt-tit">${esc(tit)}</div><div class="rt-head-acoes"><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+      <div class="rt-body"><div class="rt-dica">${esc(txt)}</div><ul class="rt-achados">${itens.slice(0, 40).map(m => `<li class="erro"><span>${esc(m)}</span></li>`).join('')}${itens.length > 40 ? `<li>e mais ${itens.length - 40}</li>` : ''}</ul></div></div>`;
+    abrirModal();
+  }
+  // ── Versões salvas: cada gravação do mapa fica guardada no repositório de dados; aqui dá para voltar a uma delas ──
+  async function pedirVersoes(extra) {
+    const c = await KPAdm.cred('Confirme a senha do seu player para ver as versões salvas.'); if (!c) return null;
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ action: 'mapa_versoes', adm_nome: c.n, adm_senha: c.s }, extra)) });
+    const j = await r.json().catch(() => ({})); if (!r.ok) { if (r.status === 401 || r.status === 403) KPAdm.credLimpar(); throw new Error(j.error || 'Erro ' + r.status); } return j;
+  }
+  async function versoes() {
+    if (!staffOk()) return;
+    try {
+      const j = await pedirVersoes(); if (!j) return;
+      $('rtModal').innerHTML = `<div class="rt-modal"><div class="rt-head"><div class="rt-tit">Versões salvas do mapa</div><div class="rt-head-acoes"><button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
+        <div class="rt-body"><div class="rt-dica">As últimas gravações do mapa (trechos, territórios, terrenos e clima). Voltar a uma versão troca o mapa do site inteiro e entra como gravação nova, então também dá para desfazer.</div>
+        <ul class="rt-lista">${(j.versoes || []).map((v, i) => `<li><div class="rt-li-txt"><b>${esc(new Date(v.data).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}</b><small>${esc(v.msg)}</small></div>${i ? `<button class="rt-btn" onclick="RTRotas.voltarVersao('${esc(v.sha)}')">Voltar a esta</button>` : '<small>atual</small>'}</li>`).join('') || '<li>Nenhuma versão encontrada.</li>'}</ul></div></div>`;
+      abrirModal();
+    } catch (e) { toast('Não foi possível ler as versões: ' + e.message); }
+  }
+  async function voltarVersao(sha) {
+    try {
+      const j = await pedirVersoes({ sha }); if (!j) return;
+      const er = window.KPGeo ? KPGeo.conferirRede(j.rede) : []; if (er.length) return toast('Essa versão está com problema e não pode voltar: ' + er[0]);
+      const a = contaRede(RT), dif = contaRede(j.rede).map((x, i) => `${x[0]}: ${a[i][1]} → ${x[1]}`).join(' · ');
+      if (!await confirmar(`Voltar o mapa do site a esta versão? ${dif}.`, 'Voltar')) return;
+      fecharModal(); trocarRede(j.rede, 'O mapa voltou à versão escolhida.');
+    } catch (e) { toast('Não foi possível voltar: ' + e.message); }
+  }
+  // ── Conferência do mapa (lib/mapa_geometria.js) ──
+  let rtConf = null;   // último resultado
+  function conferir_() {
+    const l = KPGeo.auditar(RT, { locais: locais().filter(x => !x._excluido), nome: nomeDe, microLabel, camLabel: k => camDe(k).label });
+    // trecho de terra que só raspa na água: exige Surf ou passagem de balsa por alguns metros
+    RT.trechos.forEach(t => pecasTrecho(t).forEach(x => { if (x.aguaAuto && x.km > 0.01 && x.km < 0.5) l.splice(l.findIndex(y => y.nivel === 'ok'), 0, { nivel: 'aviso', grupo: 'Trecho', alvo: { tipo: 'trecho', id: t.id }, msg: `Trecho ${nomeTrecho(t)}: passa por só ${Math.round(x.km * 1000)} m de água${x.terr ? ' (' + nomeDe(x.terr) + ')' : ''} e por isso pede Surf ou balsa. Se ali é terra, marque “Manter este tipo do começo ao fim”.` }); }));
+    return l;
+  }
+  function conferirMapa() {
+    if (!window.KPGeo) return toast('A conferência não carregou. Recarregue a página.');
+    rtConf = conferir_(); desenharPainel();
+  }
+  function corrigirContornos(i) {
+    let n = 0; const l = i == null ? rtConf : [rtConf[i]];
+    l.forEach(x => { if (!x || !x.corrigivel) return; const p = polAlvo(x.alvo), c = p && KPGeo.corrigir(p, escKm()); if (c) { p.splice(0, p.length, ...c.pts); n++; } });
+    if (n) { salvar(); aplicarEventos(); depoisDeMudarRede(); } rtConf = conferir_(); desenharPainel(); toast(n ? n + ' contorno(s) corrigido(s)' : 'Nada para corrigir');
+  }
+  function verAchado(i) {
+    const x = rtConf && rtConf[i]; if (!x) return;
+    verNoMapa(x.alvo, x.em);
+  }
+  // abre a aba certa, destaca a área e leva o mapa até o ponto
+  function verNoMapa(alvo, em) {
+    const tipo = alvo && alvo.tipo, pol = alvo && polAlvo(alvo);
+    fecharModal(); if (!painelAberto()) abrirPainel(true);
+    trocarAba(tipo === 'clima' || tipo === 'micro' || (!alvo && em) || tipo === 'local' ? 'clima' : 'rede');
+    if (pol && tipo !== 'local' && tipo !== 'trecho') editarVertices(alvo);
+    if (tipo === 'trecho') return editarTrecho(alvo.id);
+    const pts = em ? [[em[0] - 3, em[1] - 6], [em[0] + 3, em[1] + 6]] : pol; if (pts) enquadrar(null, pts);
+  }
+  function htmlConferir() {
+    const l = rtConf, n = k => l.filter(x => x.nivel === k).length, fix = l ? l.filter(x => x.corrigivel).length : 0;
+    const grupo = (k, tit, ab) => { const q = l.map((x, i) => [x, i]).filter(([x]) => x.nivel === k); return q.length ? `<details class="rt-conf-g" ${ab ? 'open' : ''}><summary>${tit} (${q.length})</summary><ul class="rt-achados">${q.map(([x, i]) => `<li class="${k}"><span><small>${esc(x.grupo)}</small>${esc(x.msg)}</span>${x.em || x.alvo ? `<button class="rt-btn" onclick="RTRotas.verAchado(${i})">Ver</button>` : ''}${x.corrigivel ? `<button class="rt-btn" onclick="RTRotas.corrigirContornos(${i})">Corrigir</button>` : ''}</li>`).join('')}</ul></details>` : ''; };
+    return `<div class="rt-sub">Conferir o mapa</div>
+      <div class="rt-dica">Procura contornos com defeito, áreas sobrepostas, locais fora de zona climática e ligações quebradas. Não muda nada sozinho.</div>
+      <div class="rt-row rt-wrap"><button class="rt-btn" onclick="RTRotas.conferirMapa()">${l ? 'Conferir de novo' : 'Conferir o mapa'}</button>${fix ? `<button class="rt-btn rt-btn-pri" onclick="RTRotas.corrigirContornos()">Corrigir ${fix} contorno(s)</button>` : ''}</div>
+      ${l ? `<div class="rt-dica"><b>${n('erro')}</b> erro(s), <b>${n('aviso')}</b> aviso(s), <b>${n('ok')}</b> situação(ões) normal(is).${fix ? ' A correção mantém o traçado: tira cantos repetidos e afasta 20 m as bordas que encostam nelas mesmas.' : ''}</div>${grupo('erro', 'Erros', true)}${grupo('aviso', 'Avisos', true)}${grupo('ok', 'Situações normais', false)}` : ''}`;
   }
   async function limpar() { if (!await confirmar('Apagar a rede inteira do site? Isso vale para todos os jogadores.')) return; RT = vazio(); rtOpcoes = null; rtVert = null; salvar(); desenharPainel(); }
 
@@ -3155,6 +3326,7 @@
     const d = rtDraw;
     if (!d || d.modo !== 'poli') return;
     if (d.pts.length < 3) return toast('Marque pelo menos 3 cantos');
+    const pts = contornoOk(d.pts); if (!pts) return; d.pts = pts;
     cancelarDesenho();
     if (d.alvo.tipo === 'terr') {
       const ant = RT.territorios[d.alvo.id] || {};
@@ -3182,6 +3354,16 @@
     const aba = d.alvo.tipo === 'clima' || d.alvo.tipo === 'micro' ? 'clima' : 'rede';
     if (rtAba !== aba) trocarAba(aba); else desenharPainel();
     depoisDeMudarRede();
+  }
+  // Contorno novo: o que dá para arrumar sozinho (canto repetido, borda que encosta nela mesma) é arrumado;
+  // se a linha cruza ela mesma, o desenho continua aberto para a pessoa corrigir.
+  const escKm = () => ({ kmPorPx: RT.km_por_px });
+  function contornoOk(pts) {
+    if (!window.KPGeo) return pts;
+    const pr = KPGeo.problemas(pts, escKm()); if (!pr.length) return pts;
+    const c = KPGeo.corrigir(pts, escKm()); if (c) return c.pts;
+    toast(pr[0].tipo === 'cruza' ? 'O contorno cruza ele mesmo. Desfaça os últimos cantos e refaça sem cruzar a linha.' : 'O contorno ' + pr[0].msg + '. Ajuste os cantos antes de concluir.');
+    return null;
   }
   function editarVertices(alvo) { rtVert = alvo && polAlvo(alvo) ? alvo : null; barra(); desenharPainel(); rtRender(); }
   async function apagarTerritorio(id) {
@@ -3499,7 +3681,8 @@
         <div class="rt-dica">Traçado medido: <b>${fmtKm(kmMedido(t))}</b> (${(t.pts || []).length} ponto(s) intermediários) · direção: ${direcao(t.a, t.b)}</div>
         ${composicao}
         <label class="rt-lbl">Tipo de caminho <small>(vale onde não há território com terreno nem área pintada)</small></label>
-        <select id="rtMdCam">${Object.keys(RT_CAMINHOS).map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
+        <select id="rtMdCam" onchange="RTRotas.camMudou(this.value)">${Object.keys(RT_CAMINHOS).map(k => `<option value="${k}"${t.caminho === k ? ' selected' : ''}>${esc(RT_CAMINHOS[k].label)}</option>`).join('')}</select>
+        <label class="rt-check" id="rtMdFixoL" style="${t.caminho === 'agua' ? 'display:none' : ''}"><input type="checkbox" id="rtMdFixo" ${tipoFixo(t) ? 'checked' : ''}> Manter este tipo do começo ao fim <small>(não vira o chão do território nem da área pintada; numa ciclovia sobre água, é ponte)</small></label>
         <div class="rt-grid2">
           <div><label class="rt-lbl">Situação</label>
             <select id="rtMdStatus"><option value="aberta"${t.status !== 'fechada' ? ' selected' : ''}>Aberta</option><option value="fechada"${t.status === 'fechada' ? ' selected' : ''}>Fechada (evento)</option></select></div>
@@ -3562,6 +3745,7 @@
     t.nome = $('rtMdNome').value.trim(); if (!t.nome) delete t.nome;
     t.caminho = $('rtMdCam').value; t.status = $('rtMdStatus').value; t.requisito = [...document.querySelectorAll('#rtMdReq input:checked')].map(i => i.value);
     t.mao_unica = $('rtMdMao').checked; t.km_manual = Math.max(0, num($('rtMdKm').value)); t.nota = $('rtMdNota').value.trim();
+    const fx = $('rtMdFixo').checked; if (t.caminho === 'agua' || fx === CAM_PROPRIO.includes(t.caminho)) delete t.tipo_fixo; else t.tipo_fixo = fx;
     t.rascunho = false;
     salvar(); fecharModal(); if (rtAba === 'rede') desenharPainel(); depoisDeMudarRede();
   }
@@ -3589,14 +3773,15 @@
     }).filter(x => x.nome && !ja.has(x.nome.toLowerCase()));
   }
   // enquadra o território (ou os arredores do pin) com uma animação de zoom
-  function enquadrar(id) {
+  function enquadrar(id, area) {
     const wrap = $('mapaWrap'), canvas = $('mapaCanvas');
     if (!wrap || !canvas || typeof _mapaScale === 'undefined') return;
     const { W, H } = imgTam();
     let P;
-    if (temTerr(id)) P = RT.territorios[id].pts.map(px);
+    if (area) P = area.map(px);
+    else if (temTerr(id)) P = RT.territorios[id].pts.map(px);
     else { const c = px(posLocal(id)); P = [[c[0] - 70, c[1] - 50], [c[0] + 70, c[1] + 50]]; }
-    pontosDe(id).forEach(q => P.push(px([q.x, q.y])));
+    if (!area) pontosDe(id).forEach(q => P.push(px([q.x, q.y])));
     const xs = P.map(p => p[0]), ys = P.map(p => p[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const mob = window.matchMedia('(max-width:768px)').matches;
@@ -3962,11 +4147,14 @@
       const h = WC().brDe(d).getHours(), n = WC().ehNoite(h), k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
       return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n) };
     },
+    explicar, explLocal, explMuda, verNoMapa, conferirMapa, corrigirContornos, verAchado, versoes, voltarVersao,
     consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,
     setMicroSel(v) { rtMicroSel = v; },
     setTrava(v) { RT.clima_trava = v; salvar(); desenharPainel(); },
     setMicroEntrada(v) { const n = num(v); if (n > 0) { RT.micro_entrada_km = n; salvar(); desenharPainel(); } },
     vooTerreno(id) { const t = (RT.terrenos || []).find(x => x.id === id); if (!t) return; t.bloqueia_voo = !t.bloqueia_voo; salvar(); desenharPainel(); rtRender(); },
+    editarTerreno, salvarTerreno,
+    camMudou(v) { const c = $('rtMdFixo'), l = $('rtMdFixoL'); if (!c || !l) return; l.style.display = v === 'agua' ? 'none' : ''; c.checked = CAM_PROPRIO.includes(v); },
     async nomeTerreno(id) { const t = (RT.terrenos || []).find(x => x.id === id); if (!t) return; const n = await pedirTexto('Nome da área', t.nome || '', 'Ex.: Pico de Kaia'); if (n == null) return; t.nome = n.trim(); salvar(); desenharPainel(); rtRender(); },
     setMicroTerrenos(v) { RT.micro_terrenos = !!v; salvar(); desenharPainel(); },
     trocarTipoZona(id, v) { const z = (RT.climas || []).find(x => x.id === id); const t = $('rtZLinhas'); if (z && t) t.innerHTML = linhasZona(Object.assign({}, z, { zona: v, ajustes: lerAjustesModal() })); },
