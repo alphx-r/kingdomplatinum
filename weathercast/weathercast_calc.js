@@ -676,16 +676,19 @@ function dentroPoligono(p, poly){
   return d;
 }
 // zonas: [{ id, zona, nome?, ajustes?, pts:[[x%,y%],...] }] · escala: { W, H, kmPorPx } (tamanho da imagem)
+//   transicao_km (opcional): até onde ESTA zona influencia as vizinhas; vazio = faixaKm (geral). Como a largura é sempre
+//   a da zona que influencia, na borda continua meio a meio e o clima não dá saltos.
 //   ajustes (opcional): { primavera:{ tempMin, tempMax, umid }, verao:{...}, ... } — valores finais
 //   da zona naquela estação (o que ficar vazio segue o tipo + pins norte/sul).
 // Devolve a mistura no ponto: [{ id, zona, nome, ajustes, peso }] (pesos somam 1), ou [] se não há zona
 // perto. .sobrepostas = outras zonas que também cobrem o ponto (vale a desenhada por último).
+const larguraKm = (v, geral) => v != null && v !== '' && Number(v) > 0 ? Number(v) : geral;   // faixa própria da área ou a geral
 function misturaDeZonas(ponto, zonas, escala, faixaKm){
   const { W = 2000, H = 819, kmPorPx = 0.25 } = escala || {};
   const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
   const B = Math.max(1, Number(faixaKm) || 30);
   const polys = (zonas || []).filter(z => z && perfilZona(z.zona) && (z.pts || []).length >= 3)
-    .map(z => ({ id: z.id, zona: z.zona, nome: z.nome || '', ajustes: z.ajustes || null, km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
+    .map(z => ({ id: z.id, zona: z.zona, nome: z.nome || '', ajustes: z.ajustes || null, B: larguraKm(z.transicao_km, B), km: z.pts.map(q => [q[0] / 100 * W * kmPorPx, q[1] / 100 * H * kmPorPx]) }));
   // dentro de mais de uma (sobreposição): vale a desenhada por último
   let casa = -1;
   const dentro = [];
@@ -700,8 +703,8 @@ function misturaDeZonas(ponto, zonas, escala, faixaKm){
       const borda = dentro.includes(z) ? polys[casa].km : z.km;
       let d = Infinity;
       for (let k = 0; k < borda.length; k++) d = Math.min(d, distSegmento(P, borda[k], borda[(k + 1) % borda.length]));
-      if (d >= B) return;
-      const s = 1 - d / B; w = s * s * (3 - 2 * s); // suave na saída da faixa
+      if (d >= z.B) return;
+      const s = 1 - d / z.B; w = s * s * (3 - 2 * s); // suave na saída da faixa
     }
     pesos.push({ id: z.id, zona: z.zona, nome: z.nome, ajustes: z.ajustes, w });
   });
@@ -768,7 +771,7 @@ const MICROCLIMAS = {
   tundra:        { label:'Tundra',                    dTemp:-4,   dUmid:-8,  amp: 1.1,  cond:{ vento:15, neve:10, sol:-5 } },
 };
 const GRADIENTE_ALTITUDE = 6.5 / 1000; // °C por metro
-// micro: [{ tipo, alt?, pts }] · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)
+// micro: [{ tipo, alt?, transicao_km?, pts }] (transicao_km = entrada própria; vazio = entradaKm) · devolve [{ tipo, nome, alt, peso }] com peso 0..1 (entrada suave)
 function microNoPonto(ponto, micro, escala, entradaKm){
   const { W = 2000, H = 819, kmPorPx = 0.25 } = escala || {};
   const P = [ponto.x / 100 * W * kmPorPx, ponto.y / 100 * H * kmPorPx];
@@ -780,7 +783,7 @@ function microNoPonto(ponto, micro, escala, entradaKm){
     if (!dentroPoligono(P, km)) return;
     let d = Infinity;
     for (let k = 0; k < km.length; k++) d = Math.min(d, distSegmento(P, km[k], km[(k + 1) % km.length]));
-    const u = Math.min(1, d / F), w = u * u * (3 - 2 * u);
+    const u = Math.min(1, d / larguraKm(m.transicao_km, F)), w = u * u * (3 - 2 * u);
     if (w > 0.001) out.push({ id: m.id, tipo: m.tipo, nome: m.nome || '', alt: m.alt, peso: w });
   });
   return out;
