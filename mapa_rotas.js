@@ -2735,7 +2735,7 @@
     else if (k === 'dia') { if (!/^\d{4}-\d\d-\d\d$/.test(v)) return; rtExpl.dia = v; } else rtExpl.hora = Number(v);
     desenharExpl();
   }
-  const alcanceZona = id => Number(((RT.climas || []).find(z => z.id === id) || {}).transicao_km) || RT.clima_faixa_km || 30;
+  const alcanceZona = id => ((RT.climas || []).find(z => z.id === id) || {}).transicao_km;
   function calcExpl(e) {
     const [a, m, d] = e.dia.split('-').map(Number), data = new Date(a, m - 1, d, 12);
     const o = Object.assign(optsClima(undefined, e.ref), { eventosArea: eventosAreaEm(e.p) });
@@ -2752,7 +2752,7 @@
     if (!x) h = '<div class="rt-cl-aviso">Nenhuma zona climática aqui nem na faixa de transição: este ponto não tem clima do mapa.</div>';
     else {
       h += `<div class="rt-cl-hoje"><b>${fmtT(x.hora.temp)}</b><span>${esc(x.dia.condicao.nome)} às ${e.hora}h<small>Média do dia ${fmtT(x.dia.temp)} · ${esc(EST_LABEL[x.estacao] || x.estacao)} · umidade ${x.dia.umidade}% · vento ${x.dia.vento} km/h</small></span></div>`;
-      h += bloco(x.subterraneo ? 'Clima de caverna' : 'Zonas que entram na conta', `<ul class="rt-lista">${x.zonas.map(z => li(corZona(z.zona), z.nome ? z.nome + ' (' + z.zona + ')' : z.zona, Math.round(z.peso * 100) + '%', `${fx(z)} nesta estação${z.proprio ? ' (faixa própria da zona)' : ''}${x.subterraneo ? '' : z.dentro ? ' · o ponto está dentro' : ` · borda a ${n1(z.dist)} km`}${x.subterraneo || z.dentro ? '' : ', influencia até ' + n1(alcanceZona(z.id)) + ' km'}`, z.id ? ver('clima', z.id) : '')).join('')}</ul>`
+      h += bloco(x.subterraneo ? 'Clima de caverna' : 'Zonas que entram na conta', `<ul class="rt-lista">${x.zonas.map(z => li(corZona(z.zona), z.nome ? z.nome + ' (' + z.zona + ')' : z.zona, Math.round(z.peso * 100) + '%', `${fx(z)} nesta estação${z.proprio ? ' (faixa própria da zona)' : ''}${x.subterraneo ? '' : z.dentro ? ' · o ponto está dentro' : ` · borda a ${n1(z.dist)} km`}${x.subterraneo || z.dentro ? '' : ', influencia até ' + origemKm(alcanceZona(z.id), RT.clima_faixa_km || 30)}`, z.id ? ver('clima', z.id) : '')).join('')}</ul>`
         + (x.cobertas.length ? `<div class="rt-cl-aviso">Também está dentro de ${esc(x.cobertas.join(', '))}, mas vale a zona desenhada por último.</div>` : '')
         + (!x.subterraneo && !x.zonas.some(z => z.dentro) ? '<div class="rt-cl-aviso">O ponto não está dentro de nenhuma zona: o clima vem só das vizinhas.</div>' : '') + `<div class="rt-dica">Mistura das zonas: <b>${fx(x.base)}</b></div>`);
       if (x.micros.length) h += bloco('Microclimas', `<ul class="rt-lista">${x.micros.map(m => li(MICRO_COR[m.tipo] || '#555', m.nome || microLabel(m.tipo), Math.round(m.peso * 100) + '%', [m.dTemp ? sg(m.dTemp) + ' °C' : '', m.dUmid ? sg(m.dUmid) + '% de umidade' : '', m.alt ? 'altitude ' + fmtAlt(Math.round(m.alt)) : ''].filter(Boolean).join(' · ') || 'só muda as chances de condição', (RT.microclimas || []).some(q => q.id === m.id) ? ver('micro', m.id) : ver('pat', m.id))).join('')}</ul>`);
@@ -2810,7 +2810,7 @@
       <input type="number" min="1" step="1" value="${RT.clima_faixa_km || 30}" onchange="RTRotas.setFaixaClima(this.value)">
       <label class="rt-lbl">Zonas desenhadas <small>· onde duas se sobrepõem, vale a de baixo na lista (desenhada por último)</small></label>
       ${zs.length ? `<ul class="rt-lista">${zs.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot" style="background:${corZona(z.zona)}"></span>
-        <div class="rt-li-txt"><b>${esc(z.nome || z.zona)}</b><small>${z.nome ? esc(z.zona) + ' · ' : ''}${z.pts.length} vértices${temAjuste(z) ? ' · temperatura própria' : ''}${vazioN(z.transicao_km) ? '' : ' · transição ' + fmtKmN(z.transicao_km)}${ed(z) ? ' · ajustando' : ''}</small></div>
+        <div class="rt-li-txt"><b>${esc(z.nome || z.zona)}</b><small>${z.nome ? esc(z.zona) + ' · ' : ''}${z.pts.length} vértices${temAjuste(z) ? ' · temperatura própria' : ''}${' · transição ' + origemKm(z.transicao_km, RT.clima_faixa_km || 30)}${ed(z) ? ' · ajustando' : ''}</small></div>
         <button class="rt-ib" onclick="RTRotas.editarZona('${esc(z.id)}')" title="Nome, tipo e faixa de temperatura">${ic('ajustes', 14)}</button>
         <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'clima',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
         ${btnDel(`RTRotas.apagarZona('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhuma zona ainda.</div>'}`);
@@ -2970,7 +2970,8 @@
         <table class="rt-zt"><tr><th></th><th>Mín °C</th><th>Máx °C</th><th>Umidade %</th></tr><tbody id="rtZLinhas">${linhasZona(z)}</tbody></table>
         <div class="rt-dica">Com mínima ou máxima preenchida, a trava de latitude não corta a temperatura desta zona naquela estação. Perto das bordas, a faixa continua se misturando com as zonas vizinhas.</div>
         <label class="rt-lbl">Transição desta zona <small>(km para fora da borda: até onde o clima dela influencia as vizinhas. Vazio = faixa global)</small></label>
-        <input id="rtZTrans" type="number" min="0.5" max="300" step="0.5" value="${vazioN(z.transicao_km) ? '' : esc(z.transicao_km)}" placeholder="${RT.clima_faixa_km || 30} (global)">
+        <input id="rtZTrans" type="number" min="0.5" max="300" step="0.5" oninput="document.getElementById('rtZTransEf').innerHTML=RTRotas.efetivo(this.value,${RT.clima_faixa_km || 30})" value="${vazioN(z.transicao_km) ? '' : esc(z.transicao_km)}" placeholder="${RT.clima_faixa_km || 30} (global)">
+        <div class="rt-dica" id="rtZTransEf">${efetivo(z.transicao_km, RT.clima_faixa_km || 30)}</div>
         <div class="rt-dica">Vale só para o que esta zona espalha. Para deixar uma divisa mais brusca ou mais suave dos dois lados, ajuste as duas zonas. Na borda continua meio a meio.</div>
         ${htmlEvArea(z, 'zona')}
         ${htmlOrdem('clima', z.id)}
@@ -2982,8 +2983,12 @@
       </div></div>`;
     abrirModal();
   }
+  // valor efetivamente usado e de onde ele vem
+  const temKm = v => !vazioN(v) && num(v) > 0, limKm = v => Math.max(0.5, Math.min(300, num(v)));
+  const origemKm = (v, g) => temKm(v) ? fmtKmN(num(v)) + ' (individual)' : fmtKmN(g) + ' (global)';
+  const efetivo = (v, g) => temKm(v) ? `Em uso: <b>${fmtKmN(limKm(v))}</b>, definido individualmente (a global é ${fmtKmN(g)}).` : `Em uso: <b>${fmtKmN(g)}</b>, herdado da configuração global.`;
   const fmtKmN = v => Number(v).toLocaleString('pt-BR') + ' km';
-  function lerTransicao(z, campo) { const v = $(campo).value.trim(), n = num(v); if (v !== '' && n > 0) z.transicao_km = Math.max(0.5, Math.min(300, n)); else delete z.transicao_km; }
+  function lerTransicao(z, campo) { const v = $(campo).value.trim(), n = num(v); if (v !== '' && n > 0) z.transicao_km = limKm(v); else delete z.transicao_km; }
   function salvarZona(id) {
     const z = (RT.climas || []).find(x => x.id === id); if (!z) return;
     z.nome = $('rtZNome').value.trim(); if (!z.nome) delete z.nome;
@@ -3017,7 +3022,7 @@
       </div>
       ${RT.micro_terrenos ? '<div class="rt-dica">Os terrenos pintados da aba Rede de Pântano, Floresta densa e Montanha (1.500 m) também contam como microclima.</div>' : ''}
       ${ms.length ? `<ul class="rt-lista">${ms.map(z => `<li${ed(z) ? ' class="rt-li-on"' : ''}><span class="rt-dot rt-dot-h" style="--c:${MICRO_COR[z.tipo] || '#555'}"></span>
-        <div class="rt-li-txt"><b>${esc(z.nome || microLabel(z.tipo))}</b><small>${z.nome ? esc(microLabel(z.tipo)) + ' · ' : ''}${z.tipo === 'montanha' ? 'altitude ' + fmtAlt(z.alt) + ' · ' : ''}${z.pts.length} vértices${vazioN(z.transicao_km) ? '' : ' · entrada ' + fmtKmN(z.transicao_km)}</small></div>
+        <div class="rt-li-txt"><b>${esc(z.nome || microLabel(z.tipo))}</b><small>${z.nome ? esc(microLabel(z.tipo)) + ' · ' : ''}${z.tipo === 'montanha' ? 'altitude ' + fmtAlt(z.alt) + ' · ' : ''}${z.pts.length} vértices${' · entrada ' + origemKm(z.transicao_km, RT.micro_entrada_km || 8)}</small></div>
         <button class="rt-ib" onclick="RTRotas.editarMicro('${esc(z.id)}')" title="Nome, tipo e altitude">${ic('ajustes', 14)}</button>
         <button class="rt-ib${ed(z) ? ' on' : ''}" onclick="RTRotas.editarVertices(${ed(z) ? 'null' : `{tipo:'micro',id:'${esc(z.id)}'}`})" title="${ed(z) ? 'Concluir ajuste' : 'Ajustar vértices'}">${ic(ed(z) ? 'alvo' : 'lapis', 14)}</button>
         ${btnDel(`RTRotas.apagarMicro('${esc(z.id)}')`)}</li>`).join('')}</ul>` : '<div class="rt-vazio">Nenhum microclima ainda.</div>'}`);
@@ -3049,7 +3054,8 @@
           <input id="rtUAlt" type="number" min="0" step="50" value="${esc(z.alt != null ? z.alt : 1500)}">
         </div>
         <label class="rt-lbl">Entrada suave deste microclima <small>(km da borda para dentro até o efeito chegar a 100%; na Montanha, é a encosta. Vazio = global)</small></label>
-        <input id="rtUTrans" type="number" min="0.5" max="300" step="0.5" value="${vazioN(z.transicao_km) ? '' : esc(z.transicao_km)}" placeholder="${RT.micro_entrada_km || 8} (global)">
+        <input id="rtUTrans" type="number" min="0.5" max="300" step="0.5" oninput="document.getElementById('rtUTransEf').innerHTML=RTRotas.efetivo(this.value,${RT.micro_entrada_km || 8})" value="${vazioN(z.transicao_km) ? '' : esc(z.transicao_km)}" placeholder="${RT.micro_entrada_km || 8} (global)">
+        <div class="rt-dica" id="rtUTransEf">${efetivo(z.transicao_km, RT.micro_entrada_km || 8)}</div>
         <div class="rt-dica">${esc(descMicro(z.tipo))}</div>
         ${htmlEvArea(z, 'micro')}
         <div class="rt-row rt-wrap"><button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarMicro('${esc(z.id)}')">Salvar</button></div>
@@ -4225,7 +4231,7 @@
       const h = WC().brDe(d).getHours(), n = WC().ehNoite(h), k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
       return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n) };
     },
-    verMudancas, salvarTeste, descartarTeste,
+    efetivo, verMudancas, salvarTeste, descartarTeste,
     explicar, explLocal, explMuda, verNoMapa, conferirMapa, corrigirContornos, verAchado, versoes, voltarVersao,
     consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,
     setMicroSel(v) { rtMicroSel = v; },
