@@ -2830,7 +2830,7 @@
     const e = { id: novoId('ev'), nota: (g('rtEvNome') || '').trim() || (mod ? mod.nome : ''), condicao: mod ? mod.condicao : g('rtEvCond'), escopo: esc_, escopo_valor: esc_ === 'area' ? (arObj ? arObj.id : null) : esc_ === 'zona' ? g('rtEvZ') : esc_ === 'local' ? g('rtEvL') : onde === 'global_cavernas' ? 'cavernas' : null,
       data_inicio: g('rtEvIni') || hojeStr(), data_fim: g('rtEvFim') || g('rtEvIni') || hojeStr(), temp_min: g('rtEvTmin') === '' ? null : Number(g('rtEvTmin')), temp_max: g('rtEvTmax') === '' ? null : Number(g('rtEvTmax')), fecha_trechos: !!($('rtEvFecha') && $('rtEvFecha').checked) };
     if (e.data_fim < e.data_inicio) { const t = e.data_fim; e.data_fim = e.data_inicio; e.data_inicio = t; }
-    if (mod) { e.tipo = mod.tipo; e.efeito = mod.efeito; e.fecha_trechos = e.fecha_trechos || !!mod.fecha; if (mod.dT && e.temp_min == null && e.temp_max == null) e.dT = mod.dT; }
+    if (mod) { e.tipo = mod.tipo; e.efeito = mod.efeito; e.fecha_trechos = e.fecha_trechos || !!mod.fecha; if (mod.dT && e.temp_min == null && e.temp_max == null) e.dT = CM().dTDe(mod, arObj ? arObj.zona : esc_ === 'zona' ? e.escopo_valor : null); }
     if (arObj) { e.area_tipo = ar[0]; e.area_nome = nomeArea(arObj, ar[0]); e._teste = true; }
     if (esc_ !== 'global' && !e.escopo_valor) return toast('Escolha a área, a zona ou o local.');
     RT.eventos_teste = (RT.eventos_teste || []).concat(e); salvar(); aplicarEventos(); desenharPainel(); rtRender(); atualizarViajantes();
@@ -3959,7 +3959,7 @@
     climaPin(id) {   // prévia do clima no pin e no modal do local (mapa.html)
       const L = loc(id); if (!L) return null;
       const d = new Date(agora()), c = climaResumo([L.x, L.y], d, refDe(id)); if (!c) return null;
-      const h = WC().brDe(d).getHours(), n = h < 6 || h >= 19, k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
+      const h = WC().brDe(d).getHours(), n = WC().ehNoite(h), k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
       return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n) };
     },
     consultarClima, apagarZona, editarZona, salvarZona, editarMicro, salvarMicro, apagarMicro, editarLugar, salvarLugar,

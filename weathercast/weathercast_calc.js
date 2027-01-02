@@ -97,11 +97,12 @@ const ZONA_PERFIL = {
     outono:   { tempMin:-12, tempMax:-3,  umid:70, vento:26, condPesos:{ neve:35, vento:30, neblina:20, sol:15 } },
     inverno:  { tempMin:-25, tempMax:-14, umid:65, vento:30, condPesos:{ neve:45, vento:35, neblina:20 } }
   }},
+  // Referência: Saara (normais de In Salah). Faixas = média do DIA; a variação do dia é de ±8 °C (AMPLITUDE_DIA).
   'Desértica': { bg:['#a6672f','#4a2e17'], estacoes:{
-    primavera:{ tempMin:20, tempMax:30, umid:22, vento:16, condPesos:{ sol:45, vento:20, parcial:17, lua:10, areia:8 } },
-    verao:    { tempMin:28, tempMax:42, umid:12, vento:18, condPesos:{ sol:50, vento:20, lua:15, areia:15 } },
-    outono:   { tempMin:18, tempMax:28, umid:20, vento:17, condPesos:{ sol:40, vento:22, parcial:18, lua:10, areia:10 } },
-    inverno:  { tempMin:8,  tempMax:18, umid:25, vento:15, condPesos:{ sol:35, vento:30, parcial:25, lua:10 } }
+    primavera:{ tempMin:23, tempMax:30, umid:30, vento:16, condPesos:{ sol:55, vento:20, parcial:17, areia:8 } },
+    verao:    { tempMin:33, tempMax:38, umid:25, vento:18, condPesos:{ sol:65, vento:20, areia:15 } },
+    outono:   { tempMin:24, tempMax:31, umid:35, vento:17, condPesos:{ sol:50, vento:22, parcial:18, areia:10 } },
+    inverno:  { tempMin:12, tempMax:19, umid:40, vento:15, condPesos:{ sol:45, vento:30, parcial:25 } }
   }},
   'Oceânica': { bg:['#3c7fa0','#154864'], estacoes:{
     primavera:{ tempMin:15, tempMax:22, umid:70, vento:20, condPesos:{ parcial:30, sol:25, vento:25, chuva:12, garoa:10 } },
@@ -115,11 +116,12 @@ const ZONA_PERFIL = {
     outono:   { tempMin:13, tempMax:17, umid:76, vento:4, condPesos:{ escuro:30, neblina:30, vento:14, nublado:26 } },
     inverno:  { tempMin:11, tempMax:15, umid:78, vento:5, condPesos:{ escuro:32, neblina:28, vento:16, nublado:24 } }
   }},
+  // Vulcão adormecido: sem cinzas no sorteio. A condição 'cinzas' continua existindo para eventos da staff.
   'Vulcânica': { bg:['#a1451f','#4a1b0b'], estacoes:{
-    primavera:{ tempMin:28, tempMax:38, umid:18, vento:8, condPesos:{ sol:35, cinzas:30, neblina:20, lua:15 } },
-    verao:    { tempMin:32, tempMax:44, umid:15, vento:9, condPesos:{ sol:45, cinzas:25, lua:15, neblina:15 } },
-    outono:   { tempMin:26, tempMax:36, umid:20, vento:8, condPesos:{ cinzas:35, sol:30, neblina:20, lua:15 } },
-    inverno:  { tempMin:22, tempMax:32, umid:22, vento:8, condPesos:{ cinzas:30, sol:25, neblina:25, lua:20 } }
+    primavera:{ tempMin:28, tempMax:38, umid:18, vento:8, condPesos:{ sol:50, parcial:20, neblina:20, vento:10 } },
+    verao:    { tempMin:32, tempMax:44, umid:15, vento:9, condPesos:{ sol:60, parcial:15, neblina:15, vento:10 } },
+    outono:   { tempMin:26, tempMax:36, umid:20, vento:8, condPesos:{ sol:45, parcial:20, neblina:20, vento:15 } },
+    inverno:  { tempMin:22, tempMax:32, umid:22, vento:8, condPesos:{ sol:45, parcial:20, neblina:25, vento:10 } }
   }}
 };
 
@@ -195,10 +197,10 @@ const CAVERNA_PERFIL = {
     inverno:  { tempMin:-16, tempMax:-8, umid:70, vento:8, condPesos:{ escuro:30, neve:30, neblina:25, nublado:15 } }
   }},
   'Caverna Quente': { rotulo:'Quente / magmática', bg:['#6b2a14','#2a0e06'], estacoes:{
-    primavera:{ tempMin:34, tempMax:44, umid:25, vento:5, condPesos:{ escuro:30, cinzas:30, neblina:25, nublado:15 } },
-    verao:    { tempMin:37, tempMax:48, umid:22, vento:5, condPesos:{ escuro:28, cinzas:35, neblina:22, nublado:15 } },
-    outono:   { tempMin:33, tempMax:43, umid:26, vento:5, condPesos:{ escuro:30, cinzas:30, neblina:25, nublado:15 } },
-    inverno:  { tempMin:30, tempMax:40, umid:28, vento:5, condPesos:{ escuro:30, cinzas:28, neblina:27, nublado:15 } }
+    primavera:{ tempMin:34, tempMax:44, umid:25, vento:5, condPesos:{ escuro:50, neblina:25, nublado:25 } },
+    verao:    { tempMin:37, tempMax:48, umid:22, vento:5, condPesos:{ escuro:53, neblina:22, nublado:25 } },
+    outono:   { tempMin:33, tempMax:43, umid:26, vento:5, condPesos:{ escuro:50, neblina:25, nublado:25 } },
+    inverno:  { tempMin:30, tempMax:40, umid:28, vento:5, condPesos:{ escuro:48, neblina:27, nublado:25 } }
   }},
   'Caverna Úmida': { rotulo:'Úmida / alagada', bg:['#22434a','#0c1b1f'], estacoes:{
     primavera:{ tempMin:14, tempMax:18, umid:92, vento:3, condPesos:{ escuro:30, neblina:35, garoa:20, nublado:15 } },
@@ -440,16 +442,73 @@ function faixaBlendadaComVizinhos(localOriginal, estacao){
   };
 }
 
-function sortearCondicao(condPesos, seed){
-  const chaves = Object.keys(condPesos);
-  const totalPeso = chaves.reduce((s,k)=>s+condPesos[k],0) || 1;
-  const h = hashStr(seed) % totalPeso;
-  let roll = h, escolhida = chaves[0];
-  for (const k of chaves){
-    if (roll < condPesos[k]){ escolhida = k; break; }
-    roll -= condPesos[k];
-  }
-  return escolhida;
+/* ── SORTEIO DA CONDIÇÃO, COM DURAÇÃO E VIZINHANÇA ───────────────
+   Dois números de 0 a 1 por ponto e dia: um decide se há precipitação, o outro qual condição. Cada número é uma
+   soma de inovações normais dos últimos dias, com peso a^k (a = PERSISTENCIA da zona), passada pela curva normal:
+   dias seguidos ficam parecidos, mas a chance de cada condição continua sendo exatamente o peso da zona.
+   As inovações vêm de uma grade de CELULA_KM sobre o mapa, mais uma parte só do ponto (PARTE_LOCAL): locais perto
+   uns dos outros têm tempo parecido. Tudo sai de hashStr: nada é gravado, e qualquer dia pode ser
+   consultado em qualquer ordem. Trocar SORTEIO_V muda toda a previsão. */
+const SORTEIO_V = 'b1';
+const PERSISTENCIA = { 'Temperada':0.65, 'Tropical':0.65, 'Fria':0.65, 'Vulcânica':0.65, 'Oceânica':0.80, 'Polar':0.75, 'Desértica':0.20 };
+const PERSISTENCIA_PADRAO = 0.65, PERSISTENCIA_TIPO = 0.35;
+const CELULA_KM = 24, PARTE_LOCAL = 0.10, DIAS_MEMORIA = 21;
+const PRECIPITACAO = ['garoa', 'chuva', 'granizo', 'tempestade', 'neve'];
+// ordem fixa: com o mesmo número sorteado, pontos vizinhos com pesos parecidos caem na mesma condição
+const SEM_PRECIPITACAO = ['sol', 'lua', 'parcial', 'nublado', 'neblina', 'escuro', 'cinzas', 'vento', 'areia'];
+// média de um valor por zona, pela mistura do ponto (na transição, passa aos poucos de uma zona para a outra)
+function porMistura(faixa, tabela, padrao){
+  const v = z => tabela[z] != null ? tabela[z] : padrao;
+  const m = faixa && faixa._mistura;
+  return m && m.length ? m.reduce((s, z) => s + v(z.zona) * z.peso, 0) : v(faixa && faixa.zona);
+}
+const memoria = new Map();
+function guardar(k, f){
+  let v = memoria.get(k);
+  if (v === undefined){ v = f(); if (memoria.size > 60000) memoria.clear(); memoria.set(k, v); }
+  return v;
+}
+const normalDe = k => guardar(k, () => {
+  const u = (hashStr(k + '|a') + 0.5) / 4294967296, v = (hashStr(k + '|b') + 0.5) / 4294967296;
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+});
+function acumuladaNormal(x){
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const d = 0.3989422804 * Math.exp(-x * x / 2) * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return x > 0 ? 1 - d : d;
+}
+const diaAbsoluto = data => Math.round(Date.UTC(data.getFullYear(), data.getMonth(), data.getDate()) / 864e5);
+function uniformeDoDia(local, data, canal, a, emGrade){
+  const chave = chaveSorteio(local), dia = diaAbsoluto(data), pre = SORTEIO_V + canal;
+  return guardar(`U${pre}|${chave}|${dia}|${a.toFixed(6)}`, () => {
+    let cantos = null;
+    if (emGrade && local.pos_x != null && local.pos_y != null){
+      const [x, y] = chave.split(',').map(Number), X = x * 3.5 / CELULA_KM, Y = y * 2.0475 / CELULA_KM;   // % da imagem de 1400×819 → km
+      const i = Math.floor(X), j = Math.floor(Y), u = X - i, v = Y - j;
+      const w = [(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v], n = Math.sqrt(w.reduce((s, p) => s + p * p, 0));
+      cantos = [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]].map((c, k) => [`${pre}|${c[0]},${c[1]}|`, w[k] / n * Math.sqrt(1 - PARTE_LOCAL)]);
+    }
+    const proprio = cantos ? Math.sqrt(PARTE_LOCAL) : 1;
+    let soma = 0, norma = 0, p = 1;
+    for (let k = 0; k < DIAS_MEMORIA; k++, p *= a){
+      let inov = proprio * normalDe(`${pre}|L${chave}|${dia - k}`);
+      if (cantos) for (const [c, peso] of cantos) inov += peso * normalDe(c + (dia - k));
+      soma += p * inov; norma += p * p;
+    }
+    // 6 casas: a última casa de log/cos/exp pode variar entre navegadores e não deve decidir o clima
+    return Math.max(0, Math.min(0.999999, Math.round(acumuladaNormal(soma / Math.sqrt(norma)) * 1e6) / 1e6));
+  });
+}
+function sortearCondicao(faixa, local, data){
+  const P = faixa.condPesos, somaDe = ks => ks.reduce((s, k) => s + (P[k] || 0), 0);
+  const molhado = somaDe(PRECIPITACAO), total = molhado + somaDe(SEM_PRECIPITACAO);
+  if (!total) return 'parcial';
+  const caverna = ZONAS_CAVERNA.has(faixa.zona), c = caverna ? 'sub' : '';   // o tempo de uma caverna não acompanha o da superfície
+  const ks = uniformeDoDia(local, data, c + 'molhado', porMistura(faixa, PERSISTENCIA, PERSISTENCIA_PADRAO), !caverna) < molhado / total ? PRECIPITACAO : SEM_PRECIPITACAO;
+  const usadas = ks.filter(k => P[k] > 0);
+  let r = uniformeDoDia(local, data, c + 'tipo', PERSISTENCIA_TIPO, !caverna) * somaDe(usadas);
+  for (const k of usadas){ if (r < P[k]) return k; r -= P[k]; }
+  return usadas[usadas.length - 1];
 }
 
 /* ── EVENTOS FORÇADOS (weathercast_overrides) ───────────────── */
@@ -515,7 +574,7 @@ function climaDoLocal(local, data, estacaoOverride){
   const forcado = overrideParaLocalData(local, data);
   let iconEscolhido = (forcado && CONDICOES[forcado.condicao])
     ? forcado.condicao
-    : sortearCondicao(faixa.condPesos, seedBase + '-cond');
+    : sortearCondicao(faixa, local, data);
 
   // Onda de calor/frio (dT): soma à faixa do PRÓPRIO local, já com microclima, altitude e ajuste. Temperatura digitada pela staff vale como está.
   const dT = (forcado && Number(forcado.dT)) || 0;
@@ -555,18 +614,40 @@ function climaDoLocal(local, data, estacaoOverride){
   };
 }
 
+// Períodos do dia, os mesmos do rolador (EncontrosCalc.periodoDaHora): amanhecer 5–7h, dia 7–17h, entardecer 17–19h, noite 19–5h
+function periodoDaHora(hora){
+  const h = ((Number(hora) % 24) + 24) % 24;
+  return h < 5 || h >= 19 ? 'noite' : h < 7 ? 'amanhecer' : h < 17 ? 'dia' : 'entardecer';
+}
+const ehNoite = hora => periodoDaHora(hora) === 'noite';
+// Variação do dia, em °C para cima e para baixo da média (o deserto esquenta e esfria mais)
+const AMPLITUDE_DIA = { 'Desértica': 8 }, AMPLITUDE_PADRAO = 4;
+const HORA_MIN = 5, HORA_MAX = 15;   // mais frio ao amanhecer, mais quente no meio da tarde
+// −1 (mais frio) a 1 (mais quente)
+function cicloDoDia(hora){
+  const h = (Number(hora) - HORA_MIN + 24) % 24, sobe = HORA_MAX - HORA_MIN;
+  return h <= sobe ? -Math.cos(Math.PI * h / sobe) : Math.cos(Math.PI * (h - sobe) / (24 - sobe));
+}
+// Pequena variação sorteada (±1,5 °C) que muda aos poucos: um valor a cada 6 horas, ligado suavemente ao seguinte
+function variacaoDaHora(local, data, hora){
+  const n = diaAbsoluto(data) * 4 + Math.floor(hora / 6), u = (hora % 6) / 6, s = u * u * (3 - 2 * u);
+  const no = k => guardar(`H|${chaveSorteio(local)}|${k}`, () => hashStr(`${chaveSorteio(local)}|hora|${k}`) % 1001 / 1000 * 3 - 1.5);
+  return no(n) * (1 - s) + no(n + 1) * s;
+}
 function climaNaHora(local, data, hora){
-  const posKey = chaveSorteio(local);
-  const seed = `${posKey}-${fmtData(data)}-h${hora}`;
   const base = climaDoLocal(local, data);
-  const hVar = hashStr(seed + '-hvar');
   // caverna não sente o sol: só ±1 °C no dia, sem variação sorteada
   const caverna = base.subterraneo || ZONAS_CAVERNA.has(base.zona);
-  const oscil = Math.sin((hora/24)*Math.PI*2 - Math.PI/2) * (caverna ? 1 : 4);
-  const temp = Math.round(base.temp + oscil + (caverna ? 0 : (hVar % 5) - 2));
+  const oscil = cicloDoDia(hora) * (caverna ? 1 : porMistura(base._debug.faixa, AMPLITUDE_DIA, AMPLITUDE_PADRAO));
+  // a madrugada ainda é do dia anterior: a média passa de um dia para o outro até o amanhecer, sem salto à meia-noite
+  let media = base.temp;
+  if (!caverna && hora < HORA_MIN){
+    const ontem = new Date(data.getFullYear(), data.getMonth(), data.getDate() - 1, 12), s = (hora + 1) / (HORA_MIN + 1);
+    media = climaDoLocal(local, ontem).temp * (1 - s) + base.temp * s;
+  }
+  const temp = Math.round(media + oscil + (caverna ? 0 : variacaoDaHora(local, data, hora)));
   let icon = base.condicao.icon;
-  const noite = hora < 6 || hora >= 19;
-  if (icon === 'sol' && noite) icon = 'lua';
+  if (icon === 'sol' && ehNoite(hora)) icon = 'lua';   // só o desenho: a condição do dia continua sendo 'sol'
   return { temp, icon, _base: base, _oscil: oscil };
 }
 
@@ -939,6 +1020,7 @@ global.WeathercastCalc = {
   hashStr, chaveSorteio, fmtData, zonaDoLocal, estacaoPorMesFallback,
   climaDoLocal, climaNaHora, explicarLocal,
   overrideParaLocalData, globalVale, precipitacaoCerta,
+  periodoDaHora, ehNoite, PERSISTENCIA,
   brDe, estacaoEm, estacaoDoMes, fimDoMes, manualPara, lerConfigEstacao,
   get estacaoManual(){ return ESTACAO_MANUAL; },
   ZONA_PERFIL_EXTRA, CAVERNA_PERFIL, perfilZona, sensacaoTermica,

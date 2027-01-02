@@ -305,7 +305,7 @@ function clima(l, data){
 }
 function horaDe(l, data, h){ return WeathercastCalc.climaNaHora(objCalc(l), data, h); }
 function tempAgora(l){ const d = agoraBR(), k = l.id + '|h' + fmtD(d) + d.getHours(); return S.info[k] != null ? S.info[k] : (S.info[k] = horaDe(l, d, d.getHours()).temp); }
-function noite(h){ return h < 6 || h >= 19; }
+const noite = h => WeathercastCalc.ehNoite(h);   // mesmos períodos do rolador
 function iconAgora(l){ const h = agoraBR().getHours(); const c = clima(l, agoraBR()).condicao.icon; return svgIcon(c === 'sol' && noite(h) ? 'lua' : c, noite(h)); }
 function alertaDe(l, info){
   if (info.forcado) return info.forcado.nota || 'Evento climático';
@@ -505,11 +505,6 @@ function selecionar(id){
   desenharLista(); desenharMapa(); desenharDetalhe();
   document.body.classList.add('det-aberto');
 }
-function solDe(l, d){
-  const key = WeathercastCalc.chaveSorteio(objCalc(l));
-  const h1 = WeathercastCalc.hashStr(key + fmtD(d) + 'sun'), h2 = WeathercastCalc.hashStr(key + fmtD(d) + 'set');
-  return [`0${5 + (h1 % 3)}:${String((h1 * 7) % 60).padStart(2, '0')}`.slice(-5), `${18 + (h2 % 3)}:${String((h2 * 13) % 60).padStart(2, '0')}`];
-}
 function desenharDetalhe(){
   const el = document.getElementById('wc-det'); if (!el) return;
   const l = S.locais.find(x => x.id === S.sel);
@@ -517,7 +512,6 @@ function desenharDetalhe(){
   const agora = agoraBR(), info = clima(l, agora), h = agora.getHours();
   const tAg = tempAgora(l);
   const sens = WeathercastCalc.sensacaoTermica ? WeathercastCalc.sensacaoTermica(tAg, info.umidade, info.vento).valor : tAg;
-  const [nasce, poe] = solDe(l, agora);
   const favOn = S.fav.some(f => f.local_nome === l.nome);
   let horas = '';
   for (let i = 0; i < 8; i++) {
@@ -528,7 +522,7 @@ function desenharDetalhe(){
   for (let i = -2; i <= 8; i++) {
     const d = new Date(agora); d.setDate(d.getDate() + i);
     let hi = -Infinity, lo = Infinity;
-    for (let k = 0; k < 24; k += 2) { const t = horaDe(l, d, k).temp; if (t > hi) hi = t; if (t < lo) lo = t; }
+    for (let k = 1; k < 24; k += 2) { const t = horaDe(l, d, k).temp; if (t > hi) hi = t; if (t < lo) lo = t; }
     dias.push({ i, d, c: clima(l, d), hi, lo });
   }
   const min = Math.min(...dias.map(x => x.lo)), max = Math.max(...dias.map(x => x.hi)), sp = Math.max(1, max - min);
@@ -539,7 +533,7 @@ function desenharDetalhe(){
       <div class="meta">${esc([l.sigla, tipo, agora.toLocaleDateString('pt-BR', { weekday:'long', day:'2-digit', month:'long' })].filter(Boolean).join(' · '))}</div>
       <div class="big"><div><div class="temp">${tAg}°</div><div class="cond">${esc(info.condicao.nome)}</div><div class="flavor">${esc(info.condicao.flavor || '')}</div></div>${iconAgora(l)}</div>
       ${al ? `<span class="badge">Alerta: ${esc(al)}</span>` : ''}</div>
-    <div class="air"><div>Sensação<b>${sens}°</b></div><div>Umidade<b>${info.umidade}%</b></div><div>Vento<b>${info.vento} km/h</b></div><div>Sol<b>${nasce}–${poe}</b></div></div>
+    <div class="air"><div>Sensação<b>${sens}°</b></div><div>Umidade<b>${info.umidade}%</b></div><div>Vento<b>${info.vento} km/h</b></div><div title="Amanhecer das 5h às 7h, entardecer das 17h às 19h, como no rolador">Sol<b>6h–18h</b></div></div>
     ${ceuDetalhe(l)}<div class="det-sec">PRÓXIMAS HORAS</div><div class="hours">${horas}</div>
     <div class="det-sec">11 DIAS</div><div class="days">${dias.map(x => `<div class="d${x.i === 0 ? ' hoje' : ''}${x.i < 0 ? ' passado' : ''}"><span>${x.i === 0 ? 'Hoje' : DIAS[x.d.getDay()] + ' ' + x.d.getDate()}${ceuDoDia(x.d).map(e => `<span title="${esc(e.nome)}">${svgIcon(e.icone).replace('<svg ', '<svg class="ceu-mini" ')}</span>`).join('')}</span>${svgIcon(x.c.condicao.icon)}<div class="bar-w"><div class="bar" style="left:${(x.lo - min) / sp * 100}%;right:${(max - x.hi) / sp * 100}%"></div></div><span class="rg">${x.hi}° <span>${x.lo}°</span></span></div>`).join('')}</div>
     ${staff() ? editHtml(l, info) : ''}`;
