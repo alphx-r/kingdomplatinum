@@ -8,16 +8,18 @@
 //                               a posição durante a viagem é calculada no navegador pelo relógio.
 // GET  /api/ficha-salvar?mapa=1                        -> { rede, viagens }
 // POST { action:'mapa_rede', adm_nome, adm_senha, rede }
+// POST { action:'mapa_versoes', adm_nome, adm_senha, sha? } -> gravações anteriores da rede
 // POST { action:'mapa_viagens', token?, adm_nome?, adm_senha?, salvar:[viagem], remover:[id], por? }
 //   - player: token da ficha (o mesmo do Fichário); só mexe nas viagens dos próprios personagens.
 //   - administração: nome+senha do player com papel no site "mapa".
 //   - partida nova com Flying Táxi / balsa: o dinheiro e os Ferry Tickets saem de cada ficha do grupo no MESMO commit;
 //     se faltar, nada é gravado e a viagem não sai.
-const { readFile, commit } = require('./_gh');
+const { readFile, commit, historico } = require('./_gh');
 const { aplicar } = require('./_itens');
 const { entradas, eventosItens, mudancaHist } = require('./_historico');
 const ST = require('./_staff');
 const MC = require('../lib/mapa_coord');
+const KG = require('../lib/mapa_geometria');
 
 const REDE = 'data/mapa/rede.json', VIAG = 'data/mapa/viagens.json';
 const MAX_REDE = 3 * 1024 * 1024;    // corpo da Vercel: 4,5 MB
@@ -61,12 +63,28 @@ async function salvarRede(b, res) {
   const rede = b.rede;
   if (!rede || typeof rede !== 'object' || !Array.isArray(rede.trechos)) throw erro(400, 'Rede inválida.');
   conferePagina(rede.mapa);
+  // dados quebrados (canto sem posição, id repetido...) não entram; contorno com defeito só gera aviso no PokéNav
+  const er = KG.conferirRede(rede);
+  if (er.length) throw erro(400, 'O mapa não foi salvo, há dados com problema: ' + er.slice(0, 3).join('; '));
   await guardaPrevia(REDE);
   delete rede._locais;
   const txt = JSON.stringify(rede);
   if (txt.length > MAX_REDE) throw erro(413, 'A rede ficou grande demais para salvar.');
   await commit(async () => [{ path: REDE, content: txt }], `mapa: rede de rotas (${eu.nome})`);
   return res.json({ ok: true, atualizado_em: new Date().toISOString() });
+}
+
+// versões gravadas do mapa (histórico do próprio arquivo no repositório; nada novo é guardado)
+// POST { action:'mapa_versoes', adm_nome, adm_senha }      -> { versoes:[{ sha, data, msg }] }
+// POST { action:'mapa_versoes', adm_nome, adm_senha, sha } -> { rede } (só lê; voltar = gravar com mapa_rede)
+async function versoes(b, res) {
+  const eu = await staffDe(b);
+  if (!eu) throw erro(401, 'Confirme a senha do seu player.');
+  if (!b.sha) return res.json({ versoes: await historico(REDE, 30) });
+  if (!/^[0-9a-f]{40}$/.test(String(b.sha))) throw erro(400, 'Versão inválida.');
+  const rede = await lerRede(b.sha);
+  if (!rede) throw erro(404, 'Esta versão não foi encontrada.');
+  return res.json({ rede });
 }
 
 // cancelar / restaurar um evento natural automático (Weather Cast ADM ou mapa), sem reenviar a rede inteira
@@ -330,6 +348,7 @@ async function convite(b, res, ctx) {
 async function acao(action, b, res, ctx) {
   try {
     if (action === 'mapa_rede') return await salvarRede(b, res);
+    if (action === 'mapa_versoes') return await versoes(b, res);
     if (action === 'mapa_viagens') return await salvarViagens(b, res, ctx);
     if (action === 'mapa_convite') return await convite(b, res, ctx);
     if (action === 'mapa_natural') return await eventoNatural(b, res);
