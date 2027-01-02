@@ -3508,7 +3508,7 @@
     } else if (rtAddPonto) {
       const q = rtAddPonto.mover ? pontosDe(rtArea).find(x => x.id === rtAddPonto.mover) : null;
       txt = `Clique no mapa para posicionar <b>${esc(q ? q.nome : (rtAddPonto.pre && rtAddPonto.pre.nome) || 'o novo mini-local')}</b>`;
-      bts = '<button onclick="RTRotas.cancelarPonto()">Cancelar</button>';
+      bts = '<button class="rt-bar-ok" onclick="RTRotas.novoPontoXY()">Digitar X e Y</button><button onclick="RTRotas.cancelarPonto()">Cancelar</button>';
     } else if (rtMarcar) {
       txt = rtMarcar === 'o' ? 'Clique no mapa onde o grupo está para definir a <b>partida</b> · aproxime o zoom para ver os mini-locais'
         : 'Clique no mapa, num local ou num mini-local para definir a <b>chegada</b>';
@@ -3936,7 +3936,8 @@
           ${adm ? `<button class="rt-ib" onclick="event.stopPropagation();RTRotas.editarPonto('${esc(q.id)}')" title="Editar">${ic('lapis', 14)}</button>
           <button class="rt-ib rt-del" onclick="event.stopPropagation();RTRotas.apagarPonto('${esc(q.id)}')" title="Excluir">${ic('lixo', 14)}</button>` : ''}</li>`; }).join('')}</ul>`
         : '<div class="rt-vazio">Nenhum mini-local ainda.</div>'}
-      ${adm ? `<button class="rt-btn rt-btn-pri rt-w" onclick="RTRotas.novoPonto()">${ic('mais', 15)}Adicionar mini-local</button>` : ''}
+      ${adm ? `<button class="rt-btn rt-btn-pri rt-w" onclick="RTRotas.novoPonto()">${ic('mais', 15)}Adicionar mini-local</button>
+        <button class="rt-btn rt-w" style="margin-top:6px" onclick="RTRotas.novoPontoXY()">${ic('alvo', 15)}Adicionar por X e Y</button>` : ''}
       ${adm && soltos.length ? `<div class="rt-area-sub">Pontos turísticos da ficha <em>${soltos.length}</em></div>
         <div class="rt-dica">Já cadastrados na ficha do local, ainda sem lugar no mapa. Clique em posicionar e depois no mapa.</div>
         <ul class="rt-area-lista">${soltos.map((x, i) => `<li><span class="rt-mp-ic rt-mp-ic-off">${ic('marco', 14)}</span><div class="rt-li-txt"><b>${esc(x.nome)}</b>${x.desc ? `<small>${esc(x.desc)}</small>` : ''}</div>
@@ -3982,6 +3983,21 @@
   }
   function soAdm() { if (staffOk()) return true; toast('Só a administração pode mexer nos mini-locais.'); return false; }
   function novoPonto(pre) { if (!soAdm()) return; rtAddPonto = { pre: pre || null }; barra(); rtRender(); }
+  // Mini-local pela posição digitada (X e Y em % da imagem do mapa, como no cadastro de locais): só é criado ao salvar.
+  // Vindo da barra "Clique no mapa…", aproveita o que já estava sendo posicionado.
+  let rtMpRasc = null;
+  function novoPontoXY() {
+    if (!soAdm() || !rtArea) return;
+    const a = rtAddPonto || {}, pre = a.pre || {};
+    rtAddPonto = null; barra(); rtRender();
+    if (a.mover) return editarPonto(a.mover);
+    rtMpRasc = { local: rtArea, q: { id: '', nome: pre.nome || '', tipo: pre.tipo || 'ponto', desc: pre.desc || '', x: null, y: null } };
+    editarPonto('', true);
+  }
+  function lerXY() {
+    const v = ['rtMpX', 'rtMpY'].map(i => { const t = $(i).value.trim(); return t === '' ? NaN : Number(t.replace(',', '.')); });
+    return v.every(n => n >= 0 && n <= 100) ? v : null;
+  }
   function posicionarTuristico(i) { if (!soAdm()) return; const x = turisticosSoltos(rtArea)[i]; if (x) novoPonto({ nome: x.nome, desc: x.desc, tipo: 'marco' }); }
   function colocarPonto(p) {
     const a = rtAddPonto; rtAddPonto = null;
@@ -3996,8 +4012,8 @@
   }
   function editarPonto(pid, novo) {
     if (!soAdm()) return;
-    const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
-    const m = $('rtModal');
+    const q = pid ? pontosDe(rtArea).find(x => x.id === pid) : rtMpRasc && rtMpRasc.q; if (!q) return;
+    const m = $('rtModal'), xy = v => v == null ? '' : esc(String(v).replace('.', ','));
     m.innerHTML = `<div class="rt-modal">
       <div class="rt-head"><div class="rt-tit">${novo ? 'Novo mini-local' : 'Mini-local'} <small>${esc(nomeDe(rtArea))}</small></div><div class="rt-head-acoes">${btnMinModal()}<button class="rt-x" onclick="RTRotas.fecharModal()">${ic('x', 16)}</button></div></div>
       <div class="rt-body">
@@ -4007,11 +4023,16 @@
         <div class="rt-tipos">${RT_TIPOS_PONTO.map(t => `<button class="${(q.tipo || 'ponto') === t.id ? 'on' : ''}" data-t="${t.id}" onclick="this.parentNode.querySelectorAll('button').forEach(b=>b.classList.remove('on'));this.classList.add('on')" title="${esc(t.label)}">${ic(t.id, 16)}<span>${esc(t.label)}</span></button>`).join('')}</div>
         <label class="rt-lbl">Descrição</label>
         <textarea id="rtMpDesc" rows="3" placeholder="O que há neste lugar?">${esc(q.desc || '')}</textarea>
-        ${camposLugar({ camada: q.camada, altitude: q.altitude })}
+        <label class="rt-lbl">Posição no mapa <small>· em % da imagem, de 0 a 100</small></label>
+        <div class="rt-row" style="margin-top:0">
+          <label for="rtMpX">X</label><input id="rtMpX" inputmode="decimal" style="flex:1;min-width:0" value="${xy(q.x)}" placeholder="Ex.: 44,56" title="% da largura, da esquerda para a direita">
+          <label for="rtMpY">Y</label><input id="rtMpY" inputmode="decimal" style="flex:1;min-width:0" value="${xy(q.y)}" placeholder="Ex.: 61,2" title="% da altura, de cima para baixo">
+        </div>
+        ${camposLugar({ camada: q.camada, altitude: q.altitude, perfil_sub: q.perfil_sub, ajuste_temp: q.ajuste_temp })}
         <div class="rt-row rt-wrap">
           <button class="rt-btn rt-btn-pri" onclick="RTRotas.salvarPonto('${esc(q.id)}')">Salvar</button>
-          <button class="rt-btn" onclick="RTRotas.moverPonto('${esc(q.id)}')">${ic('pin', 14)}Reposicionar</button>
-          <button class="rt-btn rt-btn-del" onclick="RTRotas.apagarPonto('${esc(q.id)}')">${ic('lixo', 14)}Excluir</button>
+          ${!pid ? '<button class="rt-btn" onclick="RTRotas.fecharModal()">Cancelar</button>' : `<button class="rt-btn" onclick="RTRotas.moverPonto('${esc(q.id)}')">${ic('pin', 14)}Reposicionar</button>
+          <button class="rt-btn rt-btn-del" onclick="RTRotas.apagarPonto('${esc(q.id)}')">${ic('lixo', 14)}Excluir</button>`}
         </div>
       </div></div>`;
     abrirModal();
@@ -4019,14 +4040,28 @@
   }
   function salvarPonto(pid) {
     if (!soAdm()) return;
-    const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
-    q.nome = $('rtMpNome').value.trim() || q.nome;
+    const local = pid ? rtArea : rtMpRasc && rtMpRasc.local;
+    const q = pid ? pontosDe(local).find(x => x.id === pid) : rtMpRasc && rtMpRasc.q; if (!q) return;
+    const nome = $('rtMpNome').value.trim(), p = lerXY();
+    if (!pid && !nome) return toast('Dê um nome ao mini-local.');
+    if (!p) return toast('X e Y precisam ser de 0 a 100, como 44,56.');
+    const mudou = p[0] !== q.x || p[1] !== q.y;
+    q.nome = nome || q.nome; q.x = p[0]; q.y = p[1];
     const t = document.querySelector('#rtModal .rt-tipos button.on'); q.tipo = t ? t.dataset.t : 'ponto';
     q.desc = $('rtMpDesc').value.trim();
     const lg = lerLugar();
     if (lg.camada === 'subterraneo') q.camada = lg.camada; else delete q.camada;
     if (lg.altitude != null) q.altitude = lg.altitude; else delete q.altitude;
+    if (lg.perfil_sub) q.perfil_sub = lg.perfil_sub; else delete q.perfil_sub;
+    if (lg.ajuste_temp != null) q.ajuste_temp = lg.ajuste_temp; else delete q.ajuste_temp;
+    if (!pid) {
+      q.id = novoId('m'); RT.pontos = RT.pontos || {};
+      (RT.pontos[local] = RT.pontos[local] || []).push(q); rtMpRasc = null; rtPontoSel = q.id;
+    }
     salvar(); fecharModal(); desenharArea();
+    if (!mudou) return;
+    if (rtArea === local) enquadrar(local);   // mostra onde o ponto ficou
+    if (temTerr(local) && !dentro(px(p), RT.territorios[local].pts.map(px))) toast('Salvo, mas ' + q.nome + ' ficou fora do território de ' + nomeDe(local) + '. Confira o X e o Y.');
   }
   function moverPonto(pid) { if (!soAdm()) return; fecharModal(); rtAddPonto = { mover: pid }; barra(); rtRender(); }
   async function apagarPonto(pid) {
@@ -4251,7 +4286,7 @@
     setFaixaClima(v) { const n = num(v); if (n > 0) { RT.clima_faixa_km = n; salvar(); desenharPainel(); } },
     setCalor(v) { rtCalor = !!v; desenharPainel(); rtRender(); },
     setCalorEst(v) { rtCalorEst = v; desenharPainel(); rtRender(); },
-    entrarArea, sairArea, selPonto, cliqueMini, origemMini, destinoMini, novoPonto, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
+    entrarArea, sairArea, selPonto, cliqueMini, origemMini, destinoMini, novoPonto, novoPontoXY, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
     cancelarPonto() { rtAddPonto = null; barra(); rtRender(); },
     secToggle(k, aberto) { if (aberto) rtSecAbertas.add(k); else rtSecAbertas.delete(k); },
     mostrar(k, v) { rtVer_[k] = !!v; rtRender(); },
