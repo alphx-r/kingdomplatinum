@@ -17,6 +17,7 @@ const BR = require('./_berries');    // berries do RPG em JSON (data/berries.jso
 const BK = require('./_bank');       // Chrysos Bank e Banco de Nendo em JSON (data/bank/<banco>/<id>.json)
 const PV = require('./_provas');     // Provas de Valor (página editável) em JSON (data/provasdevalor.json)
 const MP = require('./_mapa');       // Mapa de Nendo: rede de rotas e viagens em JSON (data/mapa/...)
+const AT = require('./_atlas');      // Atlas: conteúdo descritivo das fichas de localidades (data/mapa/atlas.json)
 const LC = require('./_locais');     // Cadastro único de locais (data/locais.json)
 const KH = require('./_khionepost'); // cartas ao Papai Noel em JSON (data/khionepost/...)
 const WT = require('./_wondertrade'); // Wonder Trade do Pokétch (data/wondertrade.json)
@@ -530,6 +531,7 @@ module.exports = async (req, res) => {
       if (q.provas) return await PV.obter(res);
       if (q.mapa) return await MP.obter(res);
       if (q.locais) return await LC.obter(res);
+      if (q.atlas) return await AT.obter(res);
       if (q.khione) return await KH.obter(q.khione, res);
       if (q.npcs) return await NP.lista(res);
       if (q.npc) return await NP.obter(q.npc, res);
@@ -563,6 +565,7 @@ module.exports = async (req, res) => {
     if (/^ambrosia_galeria_/.test(action)) return await GA.acao(action, b, res);   // ADM/MOD com nome+senha do player
     if (/^ambrosia_/.test(action)) return await AM.acao(action, b, res, donoOk);   // aluno usa o token da ficha; ADM/MOD usam nome+senha
     if (/^locais_/.test(action)) return await LC.acao(action, b, res);   // ADM/MOD com nome+senha do player
+    if (/^atlas_/.test(action)) return await AT.acao(action, b, res);   // ADM/MOD do mapa com nome+senha do player
     if (/^mapa_/.test(action)) return await MP.acao(action, b, res, { donoOk, sbRpc });   // ADM com nome+senha; player com o token da ficha
     if (/^npc_/.test(action)) return await NP.acao(action, b, res);   // ADM edita NPC com nome+senha do player
     if (/^evento_/.test(action)) return await T.acao(action, b, res, sbRpc);   // ADM usa nome+senha; player usa o token da ficha
