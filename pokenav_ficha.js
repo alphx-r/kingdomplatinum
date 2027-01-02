@@ -92,6 +92,8 @@
   const altitudeDe = id => (RTR().altitudeDe ? RTR().altitudeDe(id) : null);   // a mesma do Weather Cast
   const tipos = () => (RTR().tiposPonto ? RTR().tiposPonto() : [{ id: 'ponto', label: 'Ponto' }]);
   const tipoLabel = t => (tipos().find(x => x.id === t) || tipos()[0]).label;
+  const MENOR_MAX = 60;
+  const rotulosUsados = () => Object.values(A().pontos).flat().map(p => p.rotulo).concat(Object.values(A().locais).flatMap(d => (d.menores || []).map(m => m.tipo)));
   const icPonto = (t, s) => (RTR().icPonto ? RTR().icPonto(t, s) : ic('nucleo', s));
   const conteudoDe = (local, pid) => (A().pontos[local] || []).find(p => p.id === pid) || null;
   const galeriaDe = f => String(f.galeria || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
@@ -106,7 +108,7 @@
     const antigoDe = (...nomes) => { const k = nomes.filter(Boolean).map(nrm), i = antigos.findIndex(a => k.includes(nrm(a.nome))); if (i >= 0) usados.add(i); return i >= 0 ? antigos[i] : null; };
     const junta = (q, c, mini) => {
       const a = antigoDe(c && c.antigo, q.nome), base = [a && a.desc, mini && q.desc].filter(Boolean).sort((x, y) => y.length - x.length)[0] || '';
-      lista.push({ id: q.id, nome: q.nome, tipo: q.tipo || 'ponto', altitude: q.altitude, mini, conteudo: !!c, resumo: (c && c.resumo) || '', desc: (c && c.desc) || base,
+      lista.push({ id: q.id, nome: q.nome, tipo: q.tipo || 'ponto', rotulo: (c && c.rotulo) || '', altitude: q.altitude, mini, conteudo: !!c, resumo: (c && c.resumo) || '', desc: (c && c.desc) || base,
         imagem: (c && c.imagem) || '', galeria: (c && c.galeria) || [], atividades: (c && c.atividades) || [] });
     };
     const minis = minisDe(local), ids = new Set(minis.map(q => q.id));
@@ -116,6 +118,7 @@
     return lista;
   }
   const achar = (local, pid) => pontosDe(local).find(p => p.id === pid) || null;
+  const tipoDe = p => p.rotulo || tipoLabel(p.tipo);   // texto livre; sem ele, o nome da categoria
   const resumoDe = p => p.resumo || trecho(p.desc, 110);
   const temFicha = p => !!(p.desc || p.resumo || p.imagem || p.galeria.length || p.atividades.length);
 
@@ -155,16 +158,18 @@
     return sec('Pontos de interesse', `<ul class="kpf-pontos">${l.map((p, i) => {
       const abre = !p.antigo || p.desc, r = resumoDe(p);
       return `<li><button type="button" ${abre ? `onclick="KPFicha.ponto(${i})"` : 'disabled'}><div class="kpf-mini">${mini_(p.imagem, p.tipo)}</div>
-        <div class="kpf-pt"><b>${esc(p.nome)}</b>${p.antigo ? '' : `<small>${esc(tipoLabel(p.tipo))}</small>`}${r ? `<p>${esc(r)}</p>` : ''}</div>${abre ? ic('ir', 16) : ''}</button></li>`;
+        <div class="kpf-pt"><b>${esc(p.nome)}</b>${p.antigo ? '' : `<small>${esc(tipoDe(p))}</small>`}${r ? `<p>${esc(r)}</p>` : ''}</div>${abre ? ic('ir', 16) : ''}</button></li>`;
     }).join('')}</ul>`);
   }
+  // pontos menores: só texto, sem ficha nem marcador
+  const menoresHtml = id => sec('Outros lugares', (l => l.length ? `<ul class="kpf-menores">${l.map(m => `<li><b>${esc(m.nome)}</b>${m.tipo ? `<small>${esc(m.tipo)}</small>` : ''}${m.texto ? `<p>${esc(m.texto)}</p>` : ''}</li>`).join('')}</ul>` : '')(dadosDe(id).menores || []));
   const legendaTags = m => [rotulo(CATEGORIAS, m.categoria), rotulo(ESTACOES, m.estacao), rotulo(PERIODOS, m.periodo), m.condicao].filter(Boolean);
   function pontoHtml(local, p) {
     const l = localDe(local) || {};
     return `<button type="button" class="kpf-volta" onclick="KPFicha.voltar()">${ic('voltar', 15)}Pontos de interesse</button>
       ${p.imagem ? `<img class="kpf-capa" src="${esc(img(p.imagem))}" alt="${esc(p.nome)}" onclick="KPFicha.ampliar('ponto', 0)">` : ''}
       <h3 class="kpf-h">${esc(p.nome)}</h3>
-      <div class="kpf-sub">${p.antigo ? '' : `<span>${icPonto(p.tipo, 13)}${esc(tipoLabel(p.tipo))}</span>`}<span>${ic('nucleo', 13)}${esc(l.nome || local)}</span>${tem(p.altitude) ? `<span>${ic('altitude', 13)}${metros(p.altitude)} m</span>` : ''}</div>
+      <div class="kpf-sub">${p.antigo ? '' : `<span>${icPonto(p.tipo, 13)}${esc(tipoDe(p))}</span>`}<span>${ic('nucleo', 13)}${esc(l.nome || local)}</span>${tem(p.altitude) ? `<span>${ic('altitude', 13)}${metros(p.altitude)} m</span>` : ''}</div>
       ${p.mini ? `<div class="kpf-acoes"><button type="button" onclick="KPFicha.verNoMapa()">${ic('mapa', 15)}Ver no mapa</button><button type="button" onclick="KPFicha.irAoPonto()">${ic('alvo', 15)}Ir até este ponto</button></div>` : ''}
       ${p.resumo ? `<div class="mapa-ficha-resumo">${esc(p.resumo)}</div>` : ''}
       ${p.desc ? `<div class="mapa-ficha-desc kpf-esp">${rico(p.desc)}</div>` : ''}
@@ -176,7 +181,7 @@
     const box = $('kpfExploracao'), resto = $('kpfExpResto'); if (!box || !aberto) return;
     const p = pontoAberto && achar(aberto, pontoAberto);
     if (!p) pontoAberto = null;
-    box.innerHTML = p ? pontoHtml(aberto, p) : pontosHtml(aberto) + sec('Características e atividades', atividadesHtml(dadosDe(aberto).atividades));
+    box.innerHTML = p ? pontoHtml(aberto, p) : pontosHtml(aberto) + menoresHtml(aberto) + sec('Características e atividades', atividadesHtml(dadosDe(aberto).atividades));
     if (resto) resto.style.display = p ? 'none' : '';
   }
   // parte da aba Sobre que vem do Atlas; devolve se há algo para mostrar
@@ -265,11 +270,23 @@
     $('kpfEdEst').innerHTML = '<div class="kpf-dica">Preencha só as estações que já têm conteúdo. As outras não aparecem na ficha.</div>' + ESTACOES.map(([k, l]) => { const e = s[k] || {};
       return `<fieldset class="kpf-campos" data-est="${k}"><legend>${ic(k, 15)}${l}</legend>${campo('Título (opcional)', `<input data-e="titulo" maxlength="120" value="${esc(e.titulo)}">`)}${campo('Descrição', `<textarea data-e="texto" rows="3">${esc(e.texto)}</textarea>`)}${campo('Imagem (URL, opcional)', `<input data-e="imagem" value="${esc(e.imagem)}" placeholder="https://...">`)}</fieldset>`; }).join('');
     $('kpfEdAtiv').innerHTML = '<div class="kpf-dica">São sugestões de interpretação: não liberam encontros, itens nem acessos. Para criar ou renomear, use a aba Atividades do painel.</div>' + ativEditor(d.atividades);
+    $('kpfEdMenores').innerHTML = datalist('kpfLTipos', [], rotulosUsados());
+    (d.menores || []).forEach(m => linhaMenor(m));
     galeriaEditor($('kpfEdGaleria'), $('mapaFichaGaleria'), ed.meta, pontosDe(id).filter(p => !p.antigo));
   }
+  function linhaMenor(m) {
+    const box = $('kpfEdMenores'), el = document.createElement('div'); el.className = 'kpf-menor';
+    el.innerHTML = `<div class="kpf-g2"><input data-n="nome" maxlength="80" value="${esc(m.nome)}" placeholder="Nome" aria-label="Nome"><input data-n="tipo" list="kpfLTipos" maxlength="40" value="${esc(m.tipo)}" placeholder="Tipo (opcional). Ex.: Praça" aria-label="Tipo"></div>
+      <textarea data-n="texto" rows="2" maxlength="300" placeholder="Uma frase sobre o lugar (opcional)" aria-label="Descrição curta">${esc(m.texto)}</textarea>
+      <div class="kpf-pe"><span></span><button type="button" class="btn btn-sm" data-sobe aria-label="Subir">↑</button><button type="button" class="btn btn-sm" data-tira>Excluir</button></div>`;
+    el.querySelector('[data-sobe]').onclick = () => { const a = el.previousElementSibling; if (a && a.classList.contains('kpf-menor')) box.insertBefore(el, a); };
+    el.querySelector('[data-tira]').onclick = () => el.remove();
+    box.appendChild(el); return el;
+  }
+  const lerMenores = () => [...document.querySelectorAll('#kpfEdMenores .kpf-menor')].map(el => { const m = {}; el.querySelectorAll('[data-n]').forEach(i => { if (i.value.trim()) m[i.dataset.n] = i.value.trim(); }); return m; }).filter(m => Object.keys(m).length);
   function desenharPontosEd() {
     const el = $('kpfEdPontos'); if (!el || !ed) return;
-    el.innerHTML = pontosDe(ed.id).map(p => `<div class="kpf-edp"><div class="kpf-mini">${mini_(p.imagem, p.tipo)}</div><div><b>${esc(p.nome)}</b><small>${p.antigo ? 'Só texto, da lista abaixo' : esc(tipoLabel(p.tipo)) + (p.mini ? ' · no mapa' : ' · sem posição no mapa')}</small></div>
+    el.innerHTML = pontosDe(ed.id).map(p => `<div class="kpf-edp"><div class="kpf-mini">${mini_(p.imagem, p.tipo)}</div><div><b>${esc(p.nome)}</b><small>${p.antigo ? 'Só texto, da lista abaixo' : esc(tipoDe(p)) + (p.mini ? ' · no mapa' : ' · sem posição no mapa')}</small></div>
       <button type="button" class="btn btn-sm" onclick="KPFicha.editarPonto('${esc(ed.id)}','${esc(p.id)}')">${p.antigo ? 'Completar' : 'Editar'}</button></div>`).join('') || '<div class="kpf-dica">Nenhum ponto de interesse ainda.</div>';
   }
   function lerEditor() {
@@ -277,7 +294,7 @@
     document.querySelectorAll('#kpfEdEst [data-est]').forEach(f => { const e = {}; f.querySelectorAll('[data-e]').forEach(i => { if (i.value.trim()) e[i.dataset.e] = i.value.trim(); }); if (Object.keys(e).length) sazonal[f.dataset.est] = e; });
     const inteiro = id => (v(id) === '' ? null : Number(v(id)));
     return { nucleo: v('kpfNucleo'), alt_min: inteiro('kpfAltMin'), alt_max: inteiro('kpfAltMax'), clima: v('kpfClima'), bioma: v('kpfBioma'), biomas: v('kpfBiomas').split(',').map(x => x.trim()).filter(Boolean),
-      acesso: v('kpfAcesso'), atividades: lerAtiv($('kpfEdAtiv')), sazonal, galeria: metaLimpa(ed.meta, galeriaDe({ galeria: $('mapaFichaGaleria').value })) };
+      acesso: v('kpfAcesso'), atividades: lerAtiv($('kpfEdAtiv')), sazonal, menores: lerMenores(), galeria: metaLimpa(ed.meta, galeriaDe({ galeria: $('mapaFichaGaleria').value })) };
   }
   function abrirEditor(id) {
     const abre = () => { ed = { id, rev: dadosDe(id).rev || null, meta: copia(dadosDe(id).galeria), ok: !!ATLAS }; preencherEditor(id); ed.antes = JSON.stringify(lerEditor()); desenharPontosEd(); };
@@ -291,6 +308,7 @@
     if (!ed) return '';
     const d = lerEditor();
     if (tem(d.alt_min) && tem(d.alt_max) && d.alt_min > d.alt_max) { secao('geo'); return 'Na faixa de altitude, a mínima é maior que a máxima.'; }
+    if (d.menores.some(m => !m.nome)) { secao('pontos'); return 'Há um ponto menor sem nome. Dê um nome a ele ou exclua a linha.'; }
     const est = Object.entries(d.sazonal).find(([, e]) => e.imagem && !/^(https?:\/\/|\/?sprites\/)/i.test(e.imagem));
     if (est) { secao('est'); return 'A imagem de ' + rotulo(ESTACOES, est[0]) + ' precisa ser um link que comece com https://'; }
     return '';
@@ -318,8 +336,9 @@
     const ov = document.createElement('div'); ov.id = 'kpfModal'; ov.className = 'mapa-ficha-modal-overlay open'; ov.style.zIndex = 9300;
     ov.innerHTML = `<div class="mapa-ficha-modal"><div class="mapa-ficha-modal-header"><div class="mapa-ficha-modal-titulo">${p ? esc(p.nome) : 'Novo ponto de interesse'}</div><button class="mapa-ficha-modal-close" data-x aria-label="Fechar">×</button></div>
       <div class="mapa-ficha-modal-body kpf-form">
-      ${mini ? `<div class="kpf-fixo"><div><b>${esc(tipoLabel(p.tipo))}${tem(p.altitude) ? ' · ' + metros(p.altitude) + ' m' : ''}</b><small>Nome, categoria, altitude e posição vêm do marcador no mapa.</small></div><button type="button" class="btn btn-sm" data-marcador>Editar marcador</button></div>`
-        : campo('Nome', `<input data-p="nome" maxlength="80" value="${esc(p ? p.nome : '')}">`) + `<div class="kpf-g2">${campo('Categoria', `<select data-p="tipo">${tipos().map(t => `<option value="${esc(t.id)}"${t.id === (p ? p.tipo : 'ponto') ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}</select>`)}${campo('Altitude (m, opcional)', `<input type="number" onwheel="this.blur()" data-p="altitude" value="${esc(p ? p.altitude : '')}">`)}</div>`}
+      ${mini ? `<div class="kpf-fixo"><div><b>${icPonto(p.tipo, 14)} ${esc(tipoLabel(p.tipo))}${tem(p.altitude) ? ' · ' + metros(p.altitude) + ' m' : ''}</b><small>Nome, ícone, altitude e posição vêm do marcador no mapa.</small></div><button type="button" class="btn btn-sm" data-marcador>Editar marcador</button></div>`
+        : campo('Nome', `<input data-p="nome" maxlength="80" value="${esc(p ? p.nome : '')}">`) + `<div class="kpf-g2">${campo('Ícone', `<select data-p="tipo">${tipos().map(t => `<option value="${esc(t.id)}"${t.id === (p ? p.tipo : 'ponto') ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}</select>`)}${campo('Altitude (m, opcional)', `<input type="number" onwheel="this.blur()" data-p="altitude" value="${esc(p ? p.altitude : '')}">`)}</div>`}
+      ${campo('Tipo (texto livre)', `<input data-p="rotulo" list="kpfLTiposP" maxlength="40" value="${esc((c && c.rotulo) || '')}" placeholder="Ex.: Praia, Templo, Distrito">${datalist('kpfLTiposP', [], rotulosUsados())}`, 'É o texto que aparece abaixo do nome. Vazio, aparece o nome do ícone escolhido.')}
       ${campo('Resumo curto (opcional)', `<textarea data-p="resumo" rows="2" maxlength="300">${esc((c && c.resumo) || '')}</textarea>`, 'Aparece na lista e no marcador do mapa. Sem ele, aparece o começo da descrição.')}
       ${campo('Descrição completa', `<textarea data-p="desc" rows="6">${esc(p ? p.desc : '')}</textarea>`)}
       ${campo('Imagem principal (URL, opcional)', `<input data-p="imagem" value="${esc((c && c.imagem) || '')}" placeholder="https://...">`)}
@@ -338,7 +357,7 @@
       const nome = mini ? p.nome : q('nome').value.trim(); if (!nome) return falha(new Error('dê um nome ao ponto.'));
       const urls = [...new Set(galeriaDe({ galeria: q('galeria').value }))], m = metaLimpa(meta, urls);
       const alt = mini ? null : q('altitude').value;
-      const ponto = { id, nome, tipo: mini ? p.tipo : q('tipo').value, altitude: alt === '' ? null : alt, resumo: q('resumo').value, desc: q('desc').value, imagem: q('imagem').value, galeria: urls.map(u => Object.assign({ url: u }, m[u])), atividades: lerAtiv(ov), antigo: q('antigo') ? q('antigo').value : antigo };
+      const ponto = { id, nome, tipo: mini ? p.tipo : q('tipo').value, rotulo: q('rotulo').value, altitude: alt === '' ? null : alt, resumo: q('resumo').value, desc: q('desc').value, imagem: q('imagem').value, galeria: urls.map(u => Object.assign({ url: u }, m[u])), atividades: lerAtiv(ov), antigo: q('antigo') ? q('antigo').value : antigo };
       this.disabled = true; er.style.display = 'none';
       try { await gravar({ action: 'atlas_ponto', local, ponto, rev: (c && c.rev) || null }); if (pontoAberto === pid && novo) pontoAberto = id; redesenhar(); depois(); } catch (e) { falha(e); this.disabled = false; }
     };
@@ -408,6 +427,9 @@
   .kpf-mini{width:72px;height:54px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface2);color:var(--muted);display:flex;align-items:center;justify-content:center}.kpf-mini img{width:100%;height:100%;object-fit:cover;display:block}
   .kpf-pt{flex:1;min-width:0}.kpf-pt b{display:block;font-size:13.5px;line-height:1.3}.kpf-pt small{display:block;font-size:11.5px;color:var(--brand-mid);font-weight:600}
   .kpf-pt p{margin:1px 0 0;font-size:12px;line-height:1.4;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .kpf-menores{list-style:none;margin:0;padding:0}.kpf-menores li{padding:8px 0;border-top:1px solid var(--border);line-height:1.4}.kpf-menores li:first-child{border-top:0;padding-top:0}
+  .kpf-menores b{font-size:13px;color:var(--text)}.kpf-menores small{margin-left:8px;font-size:11.5px;color:var(--brand-mid);font-weight:600}.kpf-menores p{margin:1px 0 0;font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
+  .kpf-menor{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--border)}.kpf-menor:first-of-type{margin-top:8px}.kpf-menor .kpf-g2{gap:6px}.kpf-menor .kpf-pe{margin-top:0}
   .kpf-ativ{display:flex;flex-wrap:wrap;gap:6px}.kpf-ativ li{display:inline-flex;align-items:center;gap:6px;padding:5px 11px 5px 8px;border-radius:20px;background:var(--surface2);font-size:12px;font-weight:600;color:var(--text)}.kpf-ativ .kpf-ic{color:var(--brand-mid)}
   .kpf-volta{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:4px 8px 4px 0;margin:-2px 0 8px;font:700 12.5px var(--font-body);color:var(--brand-mid);cursor:pointer}
   .kpf-h{margin:0;font-family:var(--font-title);font-size:16px;color:var(--text);line-height:1.3}
@@ -440,6 +462,8 @@
 
   window.KPFicha = {
     carregar, render, redesenhar, abrirPonto, legendaGaleria, legendasDe, secao, abrirEditor, validarEditor, salvarEditor, mudouEditor, editarPonto, catalogo, pontosDe, desenharPontosEd,
+    novoMenor() { if (!ed) return; if (document.querySelectorAll('#kpfEdMenores .kpf-menor').length >= MENOR_MAX) return alert('O limite é de ' + MENOR_MAX + ' pontos menores por localidade.'); linhaMenor({}).querySelector('input').focus(); },
+    rotulo: (local, pid) => (conteudoDe(local, pid) || {}).rotulo || '',
     novoPonto: () => ed && editarPonto(ed.id, null),
     estacao(k) { estSel = k; desenharSobre(); },
     ponto(i) { const p = pontosDe(aberto)[i]; if (p) mostrarPonto(p.id); },
