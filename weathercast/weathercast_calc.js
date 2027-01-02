@@ -248,10 +248,13 @@ function configurar({ locais, pinsClimaticos, overrides, limiteLatitude, estacao
 }
 
 /* ── UTILITÁRIOS ─────────────────────────────────────────────── */
+// Semente de todos os sorteios do clima: FNV-1a + embaralhamento final. O hash antigo (h*31 + letra) mudava sempre
+// o mesmo tanto de um dia para o outro, e o clima alternava (chuva, sol, chuva, sol). Mudar isto muda toda a previsão.
 function hashStr(str){
-  let h = 0;
-  for (let i=0;i<str.length;i++) h = (h*31 + str.charCodeAt(i)) >>> 0;
-  return h;
+  let h = 2166136261;
+  for (let i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15;
+  return h >>> 0;
 }
 
 function fmtData(d){
@@ -791,7 +794,7 @@ const CHUVAS_METEOROS = [
   ['01-03', 'Quadrântidas'], ['04-21', 'Líridas'], ['05-05', 'Eta Aquáridas'], ['08-12', 'Perseidas'],
   ['10-21', 'Oriônidas'], ['11-17', 'Leônidas'], ['12-13', 'Gemínidas'],
 ];
-const fnvCeu = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15; return h >>> 0; };
+const fnvCeu = hashStr;
 function luaDoDia(data){
   const t = (data.getTime() - REF_LUA) / 86400000;
   const dias = ((t % CICLO_LUA) + CICLO_LUA) % CICLO_LUA;
