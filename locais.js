@@ -150,10 +150,14 @@
         '<div class="kpl-g">' +
         '<div class="s2"><label>Nome</label><input data-k="nome" value="' + esc(l.nome || '') + '" placeholder="Ex.: Ambrosia Academy"></div>' +
         '<div><label>Sigla (Weather Cast)</label><input data-k="sigla" maxlength="5" value="' + esc(l.sigla || '') + '" placeholder="automática"></div>' +
-        '<div><label>Tipo</label><select data-k="tipo">' + opt('', '— sem tipo —') + (TIPOS || TIPOS_PADRAO).map(function (t) { return opt(t.id, (t.emoji ? t.emoji + ' ' : '') + t.label, t.id === l.tipo); }).join('') + '</select></div>' +
+        '<div><label>Tipo</label><select data-k="tipo">' + opt('', '— sem tipo —') + (l.tipo && !(TIPOS || TIPOS_PADRAO).some(function (t) { return t.id === l.tipo; }) ? opt(l.tipo, l.tipo, true) : '') + (TIPOS || TIPOS_PADRAO).map(function (t) { return opt(t.id, (t.emoji ? t.emoji + ' ' : '') + t.label, t.id === l.tipo); }).join('') + '</select></div>' +
         '<div><label>Fica dentro de</label><select data-k="pai">' + opt('', '— nenhum —') + pais.map(function (p) { return opt(p.id, p.nome, p.id === l.pai); }).join('') + '</select></div>' +
         '<div><label>Outros nomes (separe por vírgula)</label><input data-k="apelidos" value="' + esc((l.apelidos || []).join(', ')) + '"></div>' +
         '</div>' +
+        // pin já colocado: posição exata em % da imagem do mapa (o mesmo que arrastar o pin)
+        (temPin(l) ? '<div class="kpl-sec">POSIÇÃO DO PIN NO MAPA</div><div class="kpl-g">' +
+        '<div><label>X (% da largura)</label><input data-k="x" inputmode="decimal" value="' + esc(String(l.x).replace('.', ',')) + '"></div>' +
+        '<div><label>Y (% da altura)</label><input data-k="y" inputmode="decimal" value="' + esc(String(l.y).replace('.', ',')) + '"></div></div>' : '') +
         '<div class="kpl-sec">CLIMA</div><div class="kpl-g">' +
         '<label class="kpl-ck s2"><input type="checkbox" data-k="wc"' + (l.clima.weathercast !== false ? ' checked' : '') + '> Aparece no Weather Cast</label>' +
         '<div><label>Camada</label><select data-k="camada">' + opt('superficie', 'Superfície', l.clima.camada !== 'subterraneo') + opt('subterraneo', 'Subterrânea (caverna)', l.clima.camada === 'subterraneo') + '</select></div>' +
@@ -174,11 +178,12 @@
       ov.querySelector('[data-salvar]').onclick = function () {
         var nome = q('nome').value.trim(); if (!nome) { msg.textContent = 'Dê um nome ao local.'; msg.style.color = '#c0392b'; return; }
         var outro = achar(nome); if (outro && outro.id !== l.id) { msg.textContent = 'Já existe: ' + outro.nome + '.'; msg.style.color = '#c0392b'; return; }
-        var alt = q('altitude').value;
+        var alt = q('altitude').value, px = temPin(l) ? [q('x'), q('y')].map(function (c) { return c.value.trim() === '' ? NaN : Number(c.value.trim().replace(',', '.')); }) : [null, null];
+        if (temPin(l) && !px.every(function (v) { return v >= 0 && v <= 100; })) { msg.textContent = 'A posição do pin precisa ser de 0 a 100, como 44,56.'; msg.style.color = '#c0392b'; return; }
         var reg = Object.assign({}, l, {
           id: l.id || novoId(nome), nome: nome, sigla: (q('sigla').value.trim() || siglaDe(nome)).toUpperCase(), tipo: q('tipo').value, pai: q('pai').value,
           apelidos: q('apelidos').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
-          x: temPin(l) ? l.x : null, y: temPin(l) ? l.y : null,
+          x: px[0], y: px[1],
           clima: { weathercast: q('wc').checked, camada: q('camada').value, altitude: alt === '' ? null : +alt, zona: q('zona').value },
           rolador: { ativo: q('rol').checked, grupo: q('grupo').value },
           npc: { emoji: q('emoji').value.trim(), cor: q('emoji').value.trim() || l.npc.cor ? q('cor').value : '' },
