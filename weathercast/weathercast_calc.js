@@ -24,7 +24,9 @@ let LOCAIS = [];
 // sistema de "zonas climáticas marcadas" (múltiplos pontos com raio).
 let PINS_CLIMATICOS = { norte: null, sul: null }; // {x,y,ajuste} cada
 let WEATHER_OVERRIDES = [];
-let ESTACAO_ATIVA = null;
+let ESTACAO_ATIVA = null;   // força UMA estação para qualquer data (só ferramentas/simulação; o site não usa)
+// Estação trocada à mão pela staff: { estacao, inicio, fim } (datas inclusivas). Fora do período vale o calendário.
+let ESTACAO_MANUAL = null;
 // Ligação com o mapa (clima_mapa.js → ClimaMapa.ligar): { pontoDe(local) -> {x,y,camada,altitude,eventosArea}|null, opts(estacao) }.
 // Com ela, o local que existe no mapa e fica dentro de uma zona desenhada usa o clima do ponto dele no mapa
 // (zonas, microclimas, altitude, camada, eventos por área) — o mesmo que o /mapa mostra.
@@ -238,13 +240,14 @@ function sensacaoTermica(temp, umid, ventoKmh){
 // Chame isso depois de carregar os dados do Supabase (locais, pontos
 // climáticos, overrides, config de gradiente, estação ativa). Os dois
 // HTMLs (weathercast e weathercast_adm) usam a mesma assinatura.
-function configurar({ locais, pinsClimaticos, overrides, limiteLatitude, estacaoAtiva, mapa } = {}){
+function configurar({ locais, pinsClimaticos, overrides, limiteLatitude, estacaoAtiva, estacaoManual, mapa } = {}){
   if (mapa !== undefined) MAPA = mapa;
   if (locais) LOCAIS = locais;
   if (pinsClimaticos) PINS_CLIMATICOS = pinsClimaticos;
   if (overrides) WEATHER_OVERRIDES = overrides;
   if (limiteLatitude) Object.assign(LIMITE_LATITUDE, limiteLatitude);
-  if (estacaoAtiva) ESTACAO_ATIVA = estacaoAtiva;
+  if (estacaoAtiva !== undefined) ESTACAO_ATIVA = estacaoAtiva || null;
+  if (estacaoManual !== undefined) ESTACAO_MANUAL = manualValido(estacaoManual);
 }
 
 /* ── UTILITÁRIOS ─────────────────────────────────────────────── */
@@ -278,7 +281,7 @@ function zonaNoMapa(local){
   const p = pontoNoMapa(local);
   if (!p) return null;
   if (p.camada === 'subterraneo') return zonaCaverna(p.perfil_sub);
-  const o = MAPA.opts(ESTACAO_ATIVA || estacaoPorMesFallback());
+  const o = MAPA.opts(estacaoEm());
   const m = misturaDeZonas({ x: p.x, y: p.y }, o.zonas, o.escala, o.faixaKm);
   return m.length ? m[0].zona : null;
 }
@@ -286,8 +289,44 @@ function zonaNoMapa(local){
 function estacaoPorMesFallback(){
   const agora = new Date();
   const mesBR = parseInt(new Intl.DateTimeFormat('pt-BR', { timeZone:'America/Sao_Paulo', month:'numeric' }).format(agora), 10);
-  const mapa = {1:'primavera',2:'verao',3:'outono',4:'inverno',5:'primavera',6:'verao',7:'outono',8:'inverno',9:'primavera',10:'verao',11:'outono',12:'inverno'};
-  return mapa[mesBR] || 'primavera';
+  return estacaoDoMes(mesBR);
+}
+// Calendário do jogo: um mês por estação (jan = primavera, fev = verão, mar = outono, abr = inverno, e repete)
+const ESTACOES_CAL = ['primavera', 'verao', 'outono', 'inverno'];
+const estacaoDoMes = mes => ESTACOES_CAL[(Number(mes) - 1) % 4] || 'primavera';
+// Estação de uma data (Date ou 'AAAA-MM-DD'): a trocada pela staff, se a data cai no período dela; senão a do mês da data.
+function estacaoEm(data){
+  if (ESTACAO_ATIVA) return ESTACAO_ATIVA;
+  const s = typeof data === 'string' ? data : fmtData(data || brDe());
+  const m = ESTACAO_MANUAL;
+  return m && m.inicio <= s && s <= m.fim ? m.estacao : estacaoDoMes(+s.slice(5, 7));
+}
+const DATA_OK = /^\d{4}-\d{2}-\d{2}$/;
+function manualValido(v){
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch(e){ return null; } }
+  return v && ESTACOES_CAL.includes(v.estacao) && DATA_OK.test(v.inicio) && DATA_OK.test(v.fim) && v.inicio <= v.fim ? { estacao: v.estacao, inicio: v.inicio, fim: v.fim } : null;
+}
+// linhas da tabela config (estacao_ativa, estacao_manual) → { ativa, manual }
+function lerConfigEstacao(linhas){
+  const de = k => { const r = (linhas || []).find(x => x && x.chave === k); return r ? r.valor : null; };
+  return { ativa: de('estacao_ativa'), manual: manualValido(de('estacao_manual')) };
+}
+const fimDoMes = s => { const [y, m] = s.split('-').map(Number); return `${s.slice(0, 7)}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
+// O que gravar quando a staff escolhe uma estação até uma data. null = o calendário já dá essa estação no período todo.
+function manualPara(estacao, fim, hoje){
+  hoje = hoje || fmtData(brDe());
+  if (estacao === estacaoDoMes(+hoje.slice(5, 7)) && fim <= fimDoMes(hoje)) return null;
+  return manualValido({ estacao, inicio: hoje, fim });
+}
+
+/* ── RELÓGIO DO JOGO (horário de Brasília) ───────────────────────
+   Devolve um Date cujos getHours/getDate/… dão a hora de Brasília, qualquer que seja o fuso do aparelho.
+   Passe para climaDoLocal/climaNaHora/fmtData; não use getTime() dele para contar tempo real. */
+const FMT_BR = new Intl.DateTimeFormat('en-US', { timeZone:'America/Sao_Paulo', year:'numeric', month:'numeric', day:'numeric', hour:'numeric', minute:'numeric', second:'numeric', hourCycle:'h23' });
+function brDe(quando){
+  const d = quando == null ? new Date() : new Date(quando), p = {};
+  FMT_BR.formatToParts(d).forEach(x => { p[x.type] = +x.value; });
+  return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
 }
 
 /* ── GRADIENTE DE LATITUDE ───────────────────────────────────── */
@@ -421,6 +460,10 @@ function eventoDaArea(local, dataStr){
   if (!l || !l.length) return null;
   return l.find(o => o.ativo !== false && o.data_inicio <= dataStr && dataStr <= o.data_fim) || null;
 }
+// Cavernas: o tempo da superfície não entra. Evento "Nendo inteira" só vale lá se a staff marcou que alcança as
+// cavernas (escopo_valor 'cavernas'); evento da própria zona de caverna ou do local vale sempre.
+const ZONAS_CAVERNA = new Set(['Subterrânea'].concat(Object.keys(CAVERNA_PERFIL)));
+const globalVale = (o, zona) => o.escopo === 'global' && (!ZONAS_CAVERNA.has(zona) || o.escopo_valor === 'cavernas');
 function overrideParaLocalData(local, data){
   if (!WEATHER_OVERRIDES.length && !(local && local._eventosArea && local._eventosArea.length)) return null;
   const dataStr = fmtData(data);
@@ -431,14 +474,24 @@ function overrideParaLocalData(local, data){
   if (!ativos.length) return eventoDaArea(local, dataStr);
   return ativos.find(o => o.escopo === 'local' && o.escopo_valor === local.nome)
       || ativos.find(o => o.escopo === 'zona' && o.escopo_valor === zona)
-      || ativos.find(o => o.escopo === 'global')
+      || ativos.find(o => globalVale(o, zona))
       || eventoDaArea(local, dataStr)
       || null;
 }
 
+/* ── CHUVA × NEVE ────────────────────────────────────────────────
+   Conferência final do clima sorteado, na superfície: neve com 4 °C ou mais vira chuva; chuva, garoa ou
+   tempestade com −3 °C ou menos vira neve. Entre os dois, vale o que saiu. Eventos não são trocados. */
+const NEVE_MAX = 4, CHUVA_MIN = -3;
+function precipitacaoCerta(icon, temp){
+  if (icon === 'neve' && temp >= NEVE_MAX) return 'chuva';
+  if (['chuva', 'garoa', 'tempestade'].includes(icon) && temp <= CHUVA_MIN) return 'neve';
+  return icon;
+}
+
 /* ── CLIMA FINAL DO DIA / DA HORA ────────────────────────────── */
 function climaDoLocal(local, data, estacaoOverride){
-  const estacao = estacaoOverride || ESTACAO_ATIVA || estacaoPorMesFallback();
+  const estacao = estacaoOverride || estacaoEm(data);
   const pm = pontoNoMapa(local);
   if (pm){
     // os pins norte/sul do banco estão no sistema do mapa antigo; no ponto do mapa valem os convertidos (MAPA.pins)
@@ -460,21 +513,25 @@ function climaDoLocal(local, data, estacaoOverride){
   const faixa = typeof local._faixaFn === 'function' ? local._faixaFn(estacao) : faixaBlendadaComVizinhos(local, estacao);
 
   const forcado = overrideParaLocalData(local, data);
-  const iconEscolhido = (forcado && CONDICOES[forcado.condicao])
+  let iconEscolhido = (forcado && CONDICOES[forcado.condicao])
     ? forcado.condicao
     : sortearCondicao(faixa.condPesos, seedBase + '-cond');
-  const condicaoDef = CONDICOES[iconEscolhido] || CONDICOES.parcial;
-  const condicao = { nome: condicaoDef.nome, icon: iconEscolhido, flavor: condicaoDef.flavor, tempMod: condicaoDef.tempMod };
 
-  const tMin = (forcado && forcado.temp_min != null) ? Number(forcado.temp_min) : faixa.tempMin;
-  const tMax = (forcado && forcado.temp_max != null) ? Number(forcado.temp_max) : faixa.tempMax;
+  // Onda de calor/frio (dT): soma à faixa do PRÓPRIO local, já com microclima, altitude e ajuste. Temperatura digitada pela staff vale como está.
+  const dT = (forcado && Number(forcado.dT)) || 0;
+  const tMin = (forcado && forcado.temp_min != null) ? Number(forcado.temp_min) : faixa.tempMin + dT;
+  const tMax = (forcado && forcado.temp_max != null) ? Number(forcado.temp_max) : faixa.tempMax + dT;
 
   const hVar = hashStr(seedBase + '-temp');
   const spread = Math.max(1, tMax - tMin);
   const baseTemp = tMin + (hVar % 100)/100 * spread;
+  const modDe = k => (CONDICOES[k] || CONDICOES.parcial).tempMod;
+  if (!forcado && !ZONAS_CAVERNA.has(faixa.zona)) iconEscolhido = precipitacaoCerta(iconEscolhido, Math.round(baseTemp + modDe(iconEscolhido)));
+  const condicaoDef = CONDICOES[iconEscolhido] || CONDICOES.parcial;
+  const condicao = { nome: condicaoDef.nome, icon: iconEscolhido, flavor: condicaoDef.flavor, tempMod: condicaoDef.tempMod };
   let temp = Math.round(baseTemp + condicao.tempMod);
 
-  const semEventoDeTemp = !(forcado && (forcado.temp_min != null || forcado.temp_max != null));
+  const semEventoDeTemp = !(forcado && (forcado.temp_min != null || forcado.temp_max != null || dT));
   let limite = null, travouLimite = false;
   if (semEventoDeTemp && !faixa._semTrava){
     limite = limiteDeLatitude(local, faixa.zona);
@@ -503,14 +560,14 @@ function climaNaHora(local, data, hora){
   const seed = `${posKey}-${fmtData(data)}-h${hora}`;
   const base = climaDoLocal(local, data);
   const hVar = hashStr(seed + '-hvar');
-  const oscil = Math.sin((hora/24)*Math.PI*2 - Math.PI/2) * 4;
-  const temp = Math.round(base.temp + oscil + ((hVar % 5) - 2));
-  const hProb = hashStr(seed + '-prob');
-  const chuva = ['chuva','tempestade','neve','garoa','granizo'].includes(base.condicao.icon) ? 40 + (hProb % 45) : (hProb % 18);
+  // caverna não sente o sol: só ±1 °C no dia, sem variação sorteada
+  const caverna = base.subterraneo || ZONAS_CAVERNA.has(base.zona);
+  const oscil = Math.sin((hora/24)*Math.PI*2 - Math.PI/2) * (caverna ? 1 : 4);
+  const temp = Math.round(base.temp + oscil + (caverna ? 0 : (hVar % 5) - 2));
   let icon = base.condicao.icon;
   const noite = hora < 6 || hora >= 19;
   if (icon === 'sol' && noite) icon = 'lua';
-  return { temp, chuva, icon, _base: base, _oscil: oscil };
+  return { temp, icon, _base: base, _oscil: oscil };
 }
 
 
@@ -881,12 +938,9 @@ global.WeathercastCalc = {
   eventosDoCeu, proximosEventosDoCeu, luaDoDia, visibilidadeCeu, CHUVAS_METEOROS,
   hashStr, chaveSorteio, fmtData, zonaDoLocal, estacaoPorMesFallback,
   climaDoLocal, climaNaHora, explicarLocal,
-  overrideParaLocalData, chanceChuvaDia: function(local, data, condicaoIcon){
-    const posKey = chaveSorteio(local);
-    const h = hashStr(posKey + fmtData(data) + 'p');
-    if (['chuva','tempestade','neve','garoa','granizo'].includes(condicaoIcon)) return 45 + (h % 45);
-    return Math.max(4, h % 35);
-  },
+  overrideParaLocalData, globalVale, precipitacaoCerta,
+  brDe, estacaoEm, estacaoDoMes, fimDoMes, manualPara, lerConfigEstacao,
+  get estacaoManual(){ return ESTACAO_MANUAL; },
   ZONA_PERFIL_EXTRA, CAVERNA_PERFIL, perfilZona, sensacaoTermica,
   misturaDeZonas, faixaPorMistura, climaNoPonto, faixaNoPonto, microNoPonto, aplicarMicro, MICROCLIMAS,
   BIOMA_TO_ZONA, CONDICOES, ZONA_PERFIL, LIMITE_LATITUDE, RAIO_INFLUENCIA_VIZINHOS,

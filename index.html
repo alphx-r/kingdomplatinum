@@ -6434,6 +6434,7 @@ document.addEventListener('change',e=>{
               <button class="btn" id="est-btn-outono"   onclick="setEstacao('outono')"   style="font-size:15px;padding:14px;border:2px solid var(--border);display:flex;align-items:center;justify-content:center;gap:8px"><span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#a05020;flex-shrink:0"><svg viewBox="0 0 24 24" width="15" height="15"><ellipse cx="12" cy="12" rx="8.6" ry="4.6" fill="#fff" transform="rotate(-45 12 12)"/></svg></span> Outono</button>
               <button class="btn" id="est-btn-inverno"  onclick="setEstacao('inverno')"  style="font-size:15px;padding:14px;border:2px solid var(--border);display:flex;align-items:center;justify-content:center;gap:8px"><span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#3a80c8;flex-shrink:0"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="22"/><line x1="4" y1="6" x2="20" y2="18"/><line x1="20" y1="6" x2="4" y2="18"/><line x1="12" y1="2" x2="9.3" y2="4.8"/><line x1="12" y1="2" x2="14.7" y2="4.8"/><line x1="12" y1="22" x2="9.3" y2="19.2"/><line x1="12" y1="22" x2="14.7" y2="19.2"/><line x1="4" y1="6" x2="7.2" y2="6"/><line x1="4" y1="6" x2="5.4" y2="9"/><line x1="20" y1="18" x2="16.8" y2="18"/><line x1="20" y1="18" x2="18.6" y2="15"/></svg></span> Inverno</button>
             </div>
+            <label style="display:block;margin:-4px 0 14px;font-size:13px">Vale até <input type="date" id="estacao-fim" style="width:auto;margin-left:6px"> <small>Sem data, vale até o fim do mês. Depois o site volta ao calendário.</small></label>
             <div class="fb fb-ok" id="estacao-fb" style="display:none">✓ Estação atualizada!</div>
             <div class="fb fb-err" id="estacao-fb-err" style="display:none">Erro ao salvar.</div>
           </div>
@@ -7766,8 +7767,8 @@ async function init(){
     aplicarVars(estilo);
 
     // A estação vale só para o jogo (encontros, calendário): o visual da página não muda com ela
-    const _cfgEstacaoInit = await dbGet('config','chave=eq.estacao_ativa').catch(()=>[]);
-    if(_cfgEstacaoInit&&_cfgEstacaoInit[0]) estacaoAtiva = _cfgEstacaoInit[0].valor;
+    const _cfgEstacaoInit = await dbGet('config','chave=in.(estacao_ativa,estacao_manual)').catch(()=>null);
+    if(_cfgEstacaoInit) estacaoAtiva = lerEstacaoCfg(_cfgEstacaoInit);
     // Páginas marcadas no ADM, para valer também ao abrir outra aba direto pelo link
     const _cfgPagInit = await dbGet('config','chave=eq.estacao_paginas').catch(()=>[]);
     if(_cfgPagInit&&_cfgPagInit[0]){ try{ estacaoPaginas=JSON.parse(_cfgPagInit[0].valor); }catch(e){} }
@@ -7936,18 +7937,18 @@ async function carregarAba(page){
       const [_biomas,_pokemons,_cfg,_cfgPag] = await Promise.all([
         dbGet('biomas').catch(_tol('biomas')),
         PK.load(),
-        dbGet('config','chave=eq.estacao_ativa').catch(_tol('estacao_ativa')),
+        dbGet('config','chave=in.(estacao_ativa,estacao_manual)').catch(_tol('estacao_ativa')),
         dbGet('config','chave=eq.estacao_paginas').catch(_tol('estacao_paginas')),
       ]);
       biomas=(_biomas||[]).sort((a,b)=>a.nome?.localeCompare(b.nome,'pt-BR')); pokemonDB=_pokemons||[];
-      estacaoAtiva = (_cfg&&_cfg[0]) ? _cfg[0].valor : null;
+      estacaoAtiva = lerEstacaoCfg(_cfg);
       if(_cfgPag&&_cfgPag[0]){ try{ estacaoPaginas=JSON.parse(_cfgPag[0].valor); }catch(e){} }
       else { dbPost('config',{chave:'estacao_paginas',valor:JSON.stringify(estacaoPaginas)}).catch(()=>{}); }
-      // Verifica se a estação do mês atual bate com a salva; se não, atualiza automaticamente
-      const _estacaoDoMes = estacaoPorMes();
-      if(_estacaoDoMes && _estacaoDoMes !== estacaoAtiva){
-        estacaoAtiva = _estacaoDoMes;
-        dbPatch('config','chave=eq.estacao_ativa',{valor:estacaoAtiva}).catch(()=>{});
+      // Estação de hoje: a trocada pela staff (até a data de fim) ou a do calendário; se a salva for outra, atualiza
+      const _estacaoHoje = estacaoVigente();
+      if(_estacaoHoje && _estacaoHoje !== estacaoAtiva){
+        estacaoAtiva = _estacaoHoje;
+        if(_cfg) dbPatch('config','chave=eq.estacao_ativa',{valor:estacaoAtiva}).catch(()=>{});
       }
       renderEstacaoFab();
       // Momento do encontro: campos + clima do Weather Cast (não trava o carregamento)
@@ -13641,6 +13642,14 @@ function estacaoPorMes(){
   }).format(agora), 10);
   return estacaoDoMesNum(mesBR);
 }
+// linhas da config → estação salva; guarda no motor do clima a troca manual da staff (com data de fim)
+function lerEstacaoCfg(linhas){
+  if(typeof WeathercastCalc==='undefined'){ const r=(linhas||[]).find(x=>x.chave==='estacao_ativa'); return r?r.valor:null; }
+  const c=WeathercastCalc.lerConfigEstacao(linhas);
+  if(linhas) WeathercastCalc.configurar({estacaoManual:c.manual});
+  return c.ativa;
+}
+function estacaoVigente(){ return typeof WeathercastCalc!=='undefined'?WeathercastCalc.estacaoEm(WeathercastCalc.brDe()):estacaoPorMes(); }
 
 // Agenda verificação de troca de estação à meia-noite horário de Brasília
 function agendarVerificacaoEstacao() {
@@ -13677,7 +13686,7 @@ function agendarVerificacaoEstacao() {
 }
 
 async function verificarEAtualizarEstacao() {
-  const nova = estacaoPorMes();
+  const nova = estacaoVigente();
   if (!nova || nova === estacaoAtiva) return;
   estacaoAtiva = nova;
   // Atualiza no banco
@@ -13745,6 +13754,13 @@ async function setEstacao(val){
   const fbe=document.getElementById('estacao-fb-err');
   fb.style.display='none'; fbe.style.display='none';
   try{
+    const W=WeathercastCalc, hoje=W.fmtData(W.brDe()), campo=document.getElementById('estacao-fim');
+    const fim=(campo&&campo.value)||W.fimDoMes(hoje);
+    if(fim<hoje) throw new Error('a data de fim já passou.');
+    const manual=W.manualPara(val,fim,hoje), valor=JSON.stringify(manual);
+    const r=await dbPatch('config','chave=eq.estacao_manual',{valor});
+    if(!r||!r.length) await dbPost('config',{chave:'estacao_manual',valor});
+    W.configurar({estacaoManual:manual});
     await dbPatch('config','chave=eq.estacao_ativa',{valor:val});
     estacaoAtiva=val;
     renderEstacaoFab();
@@ -14077,14 +14093,11 @@ async function encCarregarWeatherCast(){
     const temPin=l=>!!(window.KPLocais&&KPLocais.temPin(l));
     ENC_WC.locais=(cad||[]).filter(l=>!l.clima||l.clima.weathercast!==false);
     ENC_WC.obj=l=>({id:l.id,nome:l.nome,sigla:l.sigla,pos_x:temPin(l)?l.x:null,pos_y:temPin(l)?l.y:null,zona_climatica:(l.clima&&l.clima.zona)||null,bioma_primario:null});
-    W.configurar({locais:ENC_WC.locais.map(ENC_WC.obj),pinsClimaticos:{norte:null,sul:null},overrides:ov,limiteLatitude:{ativo:false},estacaoAtiva:estacaoAtiva||undefined});
+    W.configurar({locais:ENC_WC.locais.map(ENC_WC.obj),pinsClimaticos:{norte:null,sul:null},overrides:ov,limiteLatitude:{ativo:false}});   // a estação sai da data (estacaoEm)
     const rede=rj&&rj.rede;
     if(rede&&typeof ClimaMapa!=='undefined'){
-      // camada e altitude do cadastro valem por cima das do mapa (igual ao Weather Cast)
-      const lugares=Object.assign({},rede.lugares_clima||{});
-      ENC_WC.locais.forEach(l=>{ const c=l.clima||{}; if(c.camada==='subterraneo'||c.altitude!=null) lugares[l.id]=Object.assign({},lugares[l.id],{camada:c.camada||'superficie',altitude:c.altitude}); });
       const pins=ENC_WC.locais.filter(temPin).map(l=>({id:l.id,nome:l.nome,x:l.x,y:l.y}));
-      try{ ENC_WC.ligado=ClimaMapa.ligar(W,Object.assign({},rede,{lugares_clima:lugares}),pins,{overridesReais:ov,estacao:estacaoAtiva||undefined}); }
+      try{ ENC_WC.ligado=ClimaMapa.ligar(W,rede,pins,{overridesReais:ov,cadastro:ENC_WC.locais}); }
       catch(e){ console.warn('[encontros] mapa do clima:',e); }
     }
     ENC_WC.pronto=true;
@@ -14098,15 +14111,15 @@ function encClimaDoLocal(local){
   const l=c?ENC_WC.locais.find(x=>x.id===c.id):ENC_WC.locais.find(x=>String(x.nome||'').trim().toLowerCase()===String(local).trim().toLowerCase());
   if(!l) return null;
   try{
-    const d=WeathercastCalc.climaDoLocal(ENC_WC.obj(l),new Date()), ic=d.condicao.icon;
+    const d=WeathercastCalc.climaDoLocal(ENC_WC.obj(l),WeathercastCalc.brDe()), ic=d.condicao.icon;
     const chave=(ic in EncontrosCalc.CLIMA_DO_WEATHERCAST)?EncontrosCalc.CLIMA_DO_WEATHERCAST[ic]:ic;
     return {chave,nome:d.condicao.nome,temp:d.temp};
   }catch(e){ console.warn('[encontros] clima do local:',e); return null; }
 }
 // Eventos que estão acontecendo sozinhos hoje no Local: [{id, titulo}]
 function encEventosAuto(local){
-  const out=[], hoje=new Date();
   const W=typeof WeathercastCalc!=='undefined'?WeathercastCalc:null;
+  const out=[], hoje=W?W.brDe():new Date();
   if(!W||!W.eventosDoCeu){ const lua=EncontrosCalc.faseDaLua(hoje).id; if(lua) out.push({id:lua,titulo:'Pela data de hoje'}); return out; }
   const c=local?localDoCadastro(local):null;
   const l=!local?null:c?ENC_WC.locais.find(x=>x.id===c.id):ENC_WC.locais.find(x=>String(x.nome||'').trim().toLowerCase()===String(local).trim().toLowerCase());
@@ -22540,7 +22553,7 @@ init();
         dbGet('biomas').then(r=>{ if(r) biomas=(r||[]).sort((a,b)=>a.name?.localeCompare(b.name,'pt-BR')); }),
         carregarPersonagensDeFichas(true).then(r=>{ if(r) personagens=r||[]; }),
         dbGet('players','select=id,nome').then(r=>{ if(r) players=r||[]; }),
-        dbGet('config','chave=eq.estacao_ativa').then(r=>{ if(r&&r[0]) estacaoAtiva=r[0].valor; })
+        dbGet('config','chave=in.(estacao_ativa,estacao_manual)').then(r=>{ if(r){ lerEstacaoCfg(r); estacaoAtiva=estacaoVigente(); } })
       );
 
       // Recarrega histórico e dados extras conforme abas já carregadas
