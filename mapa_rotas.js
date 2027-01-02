@@ -3851,13 +3851,10 @@
 
   // ══ VISÃO DA ÁREA + MINI-LOCAIS ═══════════════════════════════════════════
   const pontosDe = id => (RT.pontos && RT.pontos[id]) || [];
-  // pontos turísticos da ficha do local ("Nome | descrição" por linha) ainda sem posição no mapa
+  // pontos da ficha do local (com ficha própria ou linha "Nome | descrição") ainda sem posição no mapa
   function turisticosSoltos(id) {
-    const f = (typeof _mapaFichas !== 'undefined' && _mapaFichas[id]) || {};
-    const ja = new Set(pontosDe(id).map(p => String(p.nome).trim().toLowerCase()));
-    return String(f.pontos_turisticos || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-      const [nome, ...r] = l.split('|'); return { nome: nome.trim(), desc: r.join('|').trim() };
-    }).filter(x => x.nome && !ja.has(x.nome.toLowerCase()));
+    if (window.KPFicha) return KPFicha.semPosicao(id).map(p => ({ id: p.antigo ? '' : p.id, nome: p.nome, desc: p.antigo ? p.desc : '', tipo: p.antigo ? 'marco' : p.tipo, altitude: p.altitude, resumo: p.resumo || p.desc }));
+    return [];
   }
   // enquadra o território (ou os arredores do pin) com uma animação de zoom
   function enquadrar(id, area) {
@@ -3939,12 +3936,15 @@
     rtGrupoSig = sigGrupos(gs);
     return gs.map(g => g.itens.length > 1 ? grupoHtml(g, origem, chegada) : miniHtml(g.itens[0], origem, chegada)).join('');
   }
+  // texto e atalho da ficha do ponto (pokenav_ficha.js): o mesmo registro que aparece na ficha da localidade
+  const fichaMini = (local, q) => (window.KPFicha && KPFicha.marcador(local, q.id)) || { texto: q.desc || '', ficha: false, imagem: '' };
+  const btnFicha = q => `<button class="rt-mp-partir rt-mp-ficha" onclick="event.stopPropagation();RTRotas.abrirFichaMini('${esc(q.id)}')">Ver ficha</button>`;
   function miniHtml({ local, q }, origem, chegada) {
-    const cor = corTipo((loc(local) || {}).tipo), on = rtPontoSel === q.id, part = origem === q.id, cheg = chegada === q.id;
+    const cor = corTipo((loc(local) || {}).tipo), on = rtPontoSel === q.id, part = origem === q.id, cheg = chegada === q.id, fm = fichaMini(local, q);
     return lab(px([q.x, q.y]), `<button class="rt-mp${on ? ' on' : ''}${part ? ' partida' : ''}${cheg ? ' chegada' : ''}" style="--c:${cor}" onclick="event.stopPropagation();RTRotas.cliqueMini('${esc(q.id)}')" title="${esc(q.nome)}">${ic(q.tipo || 'ponto', 15)}</button>
-          <span class="rt-mp-nome">${esc(q.nome)}</span>${on ? `<span class="rt-mp-desc"><small>${esc(tipoPonto(q.tipo).label)} · ${esc(nomeDe(local))}</small>${q.desc ? esc(q.desc) : ''}
+          <span class="rt-mp-nome">${esc(q.nome)}</span>${on ? `<span class="rt-mp-desc"><small>${esc(tipoPonto(q.tipo).label)} · ${esc(nomeDe(local))}</small>${esc(fm.texto)}
             <span class="rt-mp-acoes"><button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 13)}${part ? 'Partida atual' : 'Partir daqui'}</button>
-            <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 13)}${cheg ? 'Chegada atual' : 'Ir até aqui'}</button></span></span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
+            <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 13)}${cheg ? 'Chegada atual' : 'Ir até aqui'}</button>${fm.ficha ? btnFicha(q) : ''}</span></span>` : ''}`, 'rt-lab-mp' + (on ? ' on' : ''));
   }
   // Grupo: um pin com o número; passar o mouse (ou tocar) abre o card com todos os mini-locais dele.
   function grupoHtml(g, origem, chegada) {
@@ -3953,11 +3953,11 @@
     return lab([g.x, g.y], `<button class="rt-mp rt-mg-num${tem(origem) ? ' partida' : ''}${tem(chegada) ? ' chegada' : ''}" style="--c:${corTipo((loc(g.itens[0].local) || {}).tipo)}" onclick="event.stopPropagation();RTRotas.cliqueGrupo('${esc(g.itens[0].q.id)}')" aria-label="${esc(g.nome)}: ${g.itens.length} mini-locais">${g.itens.length}</button>
       <span class="rt-mp-nome">${esc(g.nome)}</span>
       <div class="rt-mg-card"><div class="rt-mg-in"><div class="rt-mg-tit">${esc(g.nome)}<em>${g.itens.length} mini-locais</em></div>
-        ${g.itens.map(({ local, q }) => `<div class="rt-mg-item${rtPontoSel === q.id ? ' on' : ''}" onclick="event.stopPropagation();RTRotas.cliqueItemGrupo('${esc(q.id)}')">
+        ${g.itens.map(({ local, q }) => { const fm = fichaMini(local, q); return `<div class="rt-mg-item${rtPontoSel === q.id ? ' on' : ''}" onclick="event.stopPropagation();RTRotas.cliqueItemGrupo('${esc(q.id)}')">
           <span class="rt-mp-ic" style="--c:${corTipo((loc(local) || {}).tipo)}">${ic(q.tipo || 'ponto', 14)}</span>
-          <div class="rt-mg-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}${varios ? ' · ' + esc(nomeDe(local)) : ''}</small>${q.desc ? `<p>${esc(q.desc)}</p>` : ''}
+          <div class="rt-mg-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}${varios ? ' · ' + esc(nomeDe(local)) : ''}</small>${fm.texto ? `<p>${esc(fm.texto)}</p>` : ''}
             <span class="rt-mp-acoes"><button class="rt-mp-partir" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')">${ic('pin', 12)}${origem === q.id ? 'Partida atual' : 'Partir daqui'}</button>
-            <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 12)}${chegada === q.id ? 'Chegada atual' : 'Ir até aqui'}</button></span></div></div>`).join('')}
+            <button class="rt-mp-partir rt-mp-chegar" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')">${ic('alvo', 12)}${chegada === q.id ? 'Chegada atual' : 'Ir até aqui'}</button>${fm.ficha ? btnFicha(q) : ''}</span></div></div>`; }).join('')}
       </div></div>`, 'rt-lab-mp rt-mg' + (on ? ' on' : ''));
   }
   // Card do grupo ao lado do pin, sempre dentro da tela (sem espaço dos lados, como no celular: embaixo ou em cima)
@@ -3996,9 +3996,9 @@
       </div>
       ${f.resumo ? `<div class="rt-area-resumo">${esc(f.resumo)}</div>` : ''}
       <div class="rt-area-sub">Mini-locais <em>${pts.length}</em></div>
-      ${pts.length ? `<ul class="rt-area-lista">${pts.map(q => { const on = rtPontoSel === q.id; return `<li class="${on ? 'on' : ''}" onclick="RTRotas.selPonto('${esc(q.id)}')">
+      ${pts.length ? `<ul class="rt-area-lista">${pts.map(q => { const on = rtPontoSel === q.id, fm = fichaMini(id, q); return `<li class="${on ? 'on' : ''}" onclick="RTRotas.selPonto('${esc(q.id)}')">
           <span class="rt-mp-ic" style="--c:${cor}">${ic(q.tipo || 'ponto', 14)}</span>
-          <div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}</small>${on && q.desc ? `<p>${esc(q.desc)}</p>` : ''}</div>
+          <div class="rt-li-txt"><b>${esc(q.nome)}</b><small>${esc(tipoPonto(q.tipo).label)}</small>${on && fm.texto ? `<p>${esc(fm.texto)}</p>` : ''}${on && fm.ficha ? `<button class="rt-btn rt-btn-sm" style="margin-top:6px" onclick="event.stopPropagation();RTRotas.abrirFichaMini('${esc(q.id)}')">Ver ficha</button>` : ''}</div>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.origemMini('${esc(q.id)}')" title="Partir daqui">${ic('pin', 14)}</button>
           <button class="rt-ib" onclick="event.stopPropagation();RTRotas.destinoMini('${esc(q.id)}')" title="Ir até aqui">${ic('alvo', 14)}</button>
           ${adm ? `<button class="rt-ib" onclick="event.stopPropagation();RTRotas.editarPonto('${esc(q.id)}')" title="Editar">${ic('lapis', 14)}</button>
@@ -4008,7 +4008,7 @@
         <button class="rt-btn rt-w" style="margin-top:6px" onclick="RTRotas.novoPontoXY()">${ic('alvo', 15)}Adicionar por X e Y</button>` : ''}
       ${adm && soltos.length ? `<div class="rt-area-sub">Pontos turísticos da ficha <em>${soltos.length}</em></div>
         <div class="rt-dica">Já cadastrados na ficha do local, ainda sem lugar no mapa. Clique em posicionar e depois no mapa.</div>
-        <ul class="rt-area-lista">${soltos.map((x, i) => `<li><span class="rt-mp-ic rt-mp-ic-off">${ic('marco', 14)}</span><div class="rt-li-txt"><b>${esc(x.nome)}</b>${x.desc ? `<small>${esc(x.desc)}</small>` : ''}</div>
+        <ul class="rt-area-lista">${soltos.map((x, i) => `<li><span class="rt-mp-ic rt-mp-ic-off">${ic('marco', 14)}</span><div class="rt-li-txt"><b>${esc(x.nome)}</b>${x.resumo ? `<small>${esc(x.resumo)}</small>` : ''}</div>
           <button class="rt-btn rt-btn-sm" onclick="RTRotas.posicionarTuristico(${i})">${ic('pin', 13)}Posicionar</button></li>`).join('')}</ul>` : ''}`;
   }
   function desenharArea() {
@@ -4053,27 +4053,29 @@
   function novoPonto(pre) { if (!soAdm()) return; rtAddPonto = { pre: pre || null }; barra(); rtRender(); }
   // Mini-local pela posição digitada (X e Y em % da imagem do mapa, como no cadastro de locais): só é criado ao salvar.
   // Vindo da barra "Clique no mapa…", aproveita o que já estava sendo posicionado.
+  // Ponto que já tem ficha: o mini-local nasce com o MESMO id, e a ficha passa a ser dele.
   let rtMpRasc = null;
+  const altPre = p => (p && !vazioN(p.altitude) ? { altitude: Number(p.altitude) } : {});
   function novoPontoXY() {
     if (!soAdm() || !rtArea) return;
     const a = rtAddPonto || {}, pre = a.pre || {};
     rtAddPonto = null; barra(); rtRender();
     if (a.mover) return editarPonto(a.mover);
-    rtMpRasc = { local: rtArea, q: { id: '', nome: pre.nome || '', tipo: pre.tipo || 'ponto', desc: pre.desc || '', x: null, y: null } };
+    rtMpRasc = { local: rtArea, id: pre.id, q: Object.assign({ id: '', nome: pre.nome || '', tipo: pre.tipo || 'ponto', desc: pre.desc || '', x: null, y: null }, altPre(pre)) };
     editarPonto('', true);
   }
   function lerXY() {
     const v = ['rtMpX', 'rtMpY'].map(i => { const t = $(i).value.trim(); return t === '' ? NaN : Number(t.replace(',', '.')); });
     return v.every(n => n >= 0 && n <= 100) ? v : null;
   }
-  function posicionarTuristico(i) { if (!soAdm()) return; const x = turisticosSoltos(rtArea)[i]; if (x) novoPonto({ nome: x.nome, desc: x.desc, tipo: 'marco' }); }
+  function posicionarTuristico(i) { if (!soAdm()) return; const x = turisticosSoltos(rtArea)[i]; if (x) novoPonto(x); }
   function colocarPonto(p) {
     const a = rtAddPonto; rtAddPonto = null;
     if (!staffOk()) { barra(); return; }
     RT.pontos = RT.pontos || {};
     const lista = RT.pontos[rtArea] = RT.pontos[rtArea] || [];
     if (a.mover) { const q = lista.find(x => x.id === a.mover); if (q) { q.x = p[0]; q.y = p[1]; } salvar(); barra(); desenharArea(); return; }
-    const q = { id: novoId('m'), nome: (a.pre && a.pre.nome) || 'Novo mini-local', tipo: (a.pre && a.pre.tipo) || 'ponto', desc: (a.pre && a.pre.desc) || '', x: p[0], y: p[1] };
+    const q = Object.assign({ id: (a.pre && a.pre.id) || novoId('m'), nome: (a.pre && a.pre.nome) || 'Novo mini-local', tipo: (a.pre && a.pre.tipo) || 'ponto', desc: (a.pre && a.pre.desc) || '', x: p[0], y: p[1] }, altPre(a.pre));
     lista.push(q); rtPontoSel = q.id;
     salvar(); barra(); desenharArea();
     if (!a.pre) editarPonto(q.id, true);
@@ -4123,7 +4125,7 @@
     if (lg.perfil_sub) q.perfil_sub = lg.perfil_sub; else delete q.perfil_sub;
     if (lg.ajuste_temp != null) q.ajuste_temp = lg.ajuste_temp; else delete q.ajuste_temp;
     if (!pid) {
-      q.id = novoId('m'); RT.pontos = RT.pontos || {};
+      q.id = rtMpRasc.id || novoId('m'); RT.pontos = RT.pontos || {};
       (RT.pontos[local] = RT.pontos[local] || []).push(q); rtMpRasc = null; rtPontoSel = q.id;
     }
     salvar(); fecharModal(); desenharArea();
@@ -4135,7 +4137,7 @@
   async function apagarPonto(pid) {
     if (!soAdm()) return;
     const q = pontosDe(rtArea).find(x => x.id === pid); if (!q) return;
-    if (!await confirmar('Excluir o mini-local ' + q.nome + '?')) return;
+    if (!await confirmar('Excluir o mini-local ' + q.nome + '?' + (window.KPFicha && KPFicha.temConteudo(rtArea, pid) ? ' A ficha dele (textos e imagens) continua na localidade, sem posição no mapa.' : ''))) return;
     RT.pontos[rtArea] = pontosDe(rtArea).filter(x => x.id !== pid);
     if (rtPontoSel === pid) rtPontoSel = null;
     salvar(); fecharModal(); desenharArea();
@@ -4144,8 +4146,8 @@
   // ── Popup do local: conexões + território + regras ───────────────────────
   function enriquecerPopup(id) {
     const old = $('rtPopupBox'); if (old) old.remove();
-    const btns = $('mapaRotaBtnPartir'); if (!btns) return;
-    const ancora = btns.parentElement;
+    const ancora = $('mapaPopupRosaWrap');   // aba Exploração
+    if (!ancora) return;
     const viz = [];
     // segue pelos entroncamentos até chegar a um local (Koen → Estreito → Yukon / Hartford)
     const andar = (de, km, via, cams, vistos) => RT.trechos.forEach(t => {
@@ -4170,6 +4172,7 @@
       ${(ter && ter.caminho) || g ? `<div class="rt-pop-info">${ter && ter.caminho ? `<div><span class="rt-dot" style="background:${camDe(ter.caminho).cor}"></span><small>Terreno</small><b>${esc(camDe(ter.caminho).label)}</b></div>` : ''}${g ? `<div><span class="rt-dot" style="background:#7c3aed"></span><small>Acesso</small><b>${resumoRegra(g)}</b></div>` : ''}</div>` : ''}
       ${viz.length ? `<div class="rt-pop-tit">Conexões</div><ul class="rt-pop-lista">${viz.join('')}</ul>` : ''}`;
     ancora.parentElement.insertBefore(box, ancora);
+    const bc = $('mapaBtnConexoes'); if (bc) { bc.style.display = viz.length ? '' : 'none'; bc.textContent = viz.length === 1 ? '1 conexão' : viz.length + ' conexões'; }
   }
 
   // ── Toast / avisos ────────────────────────────────────────────────────────
@@ -4370,6 +4373,21 @@
     setFaixaClima(v) { const n = num(v); if (n > 0) { RT.clima_faixa_km = n; salvar(); desenharPainel(); } },
     setCalor(v) { rtCalor = !!v; desenharPainel(); rtRender(); },
     setCalorEst(v) { rtCalorEst = v; desenharPainel(); rtRender(); },
+    // ── ligação com as fichas (pokenav_ficha.js) ──
+    estacaoAtiva: () => estAtiva(),
+    altitudeDe(id) { const a = lugarClima({ tipo: 'local', id }).altitude; return vazioN(a) ? null : Number(a); },
+    minis: id => pontosDe(id).slice(),
+    tiposPonto: () => RT_TIPOS_PONTO,
+    icPonto: (t, s) => ic(tipoPonto(t).id, s),
+    redesenharMinis() { desenharArea(); rtRender(); },
+    verMini(pid) { const m = acharMini(pid); if (!m) return; entrarArea(m.local); if (rtArea === m.local) selPonto(pid); },
+    editarMini(pid) { const m = acharMini(pid); if (!m || !soAdm()) return; entrarArea(m.local); if (rtArea === m.local) editarPonto(pid); },
+    abrirFichaMini(pid) {
+      const m = acharMini(pid); if (!m || !window.KPFicha) return;
+      if (rtArea) { rtArea = null; rtAddPonto = null; barra(); }   // mantém o zoom onde está
+      rtPontoSel = null; rtGrupoOn = null; desenharArea(); rtRender();
+      KPFicha.abrirPonto(m.local, pid);
+    },
     entrarArea, sairArea, selPonto, cliqueMini, cliqueGrupo, cliqueItemGrupo, origemMini, destinoMini, novoPonto, novoPontoXY, posicionarTuristico, editarPonto, salvarPonto, moverPonto, apagarPonto,
     cancelarPonto() { rtAddPonto = null; barra(); rtRender(); },
     secToggle(k, aberto) { if (aberto) rtSecAbertas.add(k); else rtSecAbertas.delete(k); },

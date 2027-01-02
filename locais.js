@@ -9,7 +9,8 @@
      KPLocais.salvar(local|[locais]), KPLocais.apagar(id) -> gravam pelo servidor com o nome+senha do player
    Campos de cada local: id, nome, sigla, apelidos[], tipo (id de map_tipos), pai (id), x/y (% do mapa atual; null = sem pin),
      clima{weathercast,camada,altitude,zona}, rolador{ativo,grupo}, npc{emoji,cor}, origem.
-   A ficha rica do pin (fotos, descrição) continua em map_local_fichas, ligada pelo mesmo id. */
+   A ficha rica do pin (fotos, descrição) continua em map_local_fichas, e o conteúdo do Atlas (núcleo, estações, pontos) em
+   data/mapa/atlas.json (api/_atlas.js, pokenav_ficha.js), ligados pelo mesmo id. */
 (function () {
   if (window.KPLocais) return;
   var DB_RAW = 'https://raw.githubusercontent.com/alphx-r/kpfichas_db/main/';
