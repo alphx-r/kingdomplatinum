@@ -120,6 +120,28 @@ select.chip{cursor:pointer;appearance:none;padding-right:26px;background-image:l
 .bar{position:absolute;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,#7cc4ff,#ffb547)}
 .days .rg{text-align:right;font-weight:800}.days .rg span{color:var(--muted);font-weight:600}
 .det-vazio{padding:40px 22px;text-align:center;color:var(--muted)}
+/* evento regional (Nendo inteira) */
+.reg{margin:18px 22px 0;border-radius:16px;overflow:hidden;color:#fff;background:linear-gradient(105deg,#9c2f14 0%,#c4581b 38%,#2b4468 62%,#16263f 100%);box-shadow:0 4px 18px rgba(26,58,92,.25)}
+.reg-in{padding:16px 20px;display:grid;gap:12px}
+.reg-sel{display:inline-block;background:#c81e1e;font-size:11px;font-weight:800;letter-spacing:.6px;padding:3px 10px;border-radius:6px}
+.reg-sel.rec{background:#1f7a4d}
+.reg h2{margin:6px 0 2px;font-family:var(--font-title);font-size:22px;line-height:1.2}
+.reg p{margin:0;font-size:14px;max-width:80ch}
+.reg-g{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.reg-g div{background:rgba(8,14,28,.5);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.4}
+.reg-g b{display:block;font-size:14px;color:#ffd98a}
+.reg-c{font-size:12px;font-weight:700}
+.reg-adm{background:#fffaf0;color:var(--text);padding:10px 20px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:13px}
+.reg-adm label{font-weight:700;display:inline-flex;gap:5px;align-items:center}
+.reg-adm input{font:inherit;padding:4px 7px;border:1.5px solid var(--border);border-radius:8px;background:#fff;color:var(--text)}
+.reg-adm input[type=number]{width:62px}
+.reg-adm small{flex-basis:100%;color:var(--warn-tx)}
+.reg.so-adm{background:none;border:1.5px dashed var(--accent);box-shadow:none}
+.btn.per{background:#c0392b;border-color:#c0392b;color:#fff}
+.wc-mz img.wc-mar{pointer-events:none}
+@media(max-width:1100px){.reg-g{grid-template-columns:1fr 1fr}}
+@media(max-width:860px){.reg{margin:12px 12px 0}.reg h2{font-size:18px}.reg-in{padding:14px}.reg-adm{padding:10px 14px}}
+@media(max-width:520px){.reg-g{grid-template-columns:1fr;gap:6px}}
 /* edição (staff) */
 .editbox{margin:12px 14px 16px;border:1.5px dashed var(--accent);border-radius:12px;padding:10px 12px;background:#fffaf0}
 .editbox h4{margin:0 0 4px;font-size:12px;color:#9a6400;font-weight:800}
@@ -183,6 +205,7 @@ select.chip{cursor:pointer;appearance:none;padding-right:26px;background-image:l
 </header>
 <div class="wc-tabs" id="wc-tabs"><button data-aba="lista" class="on">Lista</button><button data-aba="mapa">Mapa</button></div>
 
+<section id="wc-regional"></section>
 <main class="wc-main" id="wc-main">
   <div class="carregando" style="grid-column:1/-1">Carregando o clima de Nendo…</div>
 </main>
@@ -308,6 +331,8 @@ function tempAgora(l){ const d = agoraBR(), k = l.id + '|h' + fmtD(d) + d.getHou
 const noite = h => WeathercastCalc.ehNoite(h);   // mesmos períodos do rolador
 function iconAgora(l){ const h = agoraBR().getHours(); const c = clima(l, agoraBR()).condicao.icon; return svgIcon(c === 'sol' && noite(h) ? 'lua' : c, noite(h)); }
 function alertaDe(l, info){
+  // evento regional: só os locais citados nele entram na lista de alertas (o cartão no topo fala do resto de Nendo)
+  if (info.forcado && info.forcado.regional && !['koen', 'extremos'].includes(info.forcado.grupo)) return '';
   if (info.forcado) return info.forcado.nota || 'Evento climático';
   // eventosArea traz os eventos de −7 a +21 dias: só vale o que está acontecendo hoje
   const hoje = fmtD(agoraBR());
@@ -397,9 +422,11 @@ function desenharMapa(){
     const c = ClimaMapa.centroide ? ClimaMapa.centroide(poli) : poli[0];
     tags += `<div class="wc-evtag" style="left:${c[0]}%;top:${c[1]}%;--ev:${cor}">${svgIcon(e.condicao || 'tempestade')}<span>${esc(e.nome || e.nota || 'Evento')}${e.data_fim ? ' <small>até ' + dBR(e.data_fim) + '</small>' : ''}</span></div>`;
   });
+  regAgora().forEach(R => { const m = R.def.mar, f = m ? WeathercastCalc.forcaRegional(R, fmtD(agoraBR()), R.def.grupos[m.grupo].ritmo) : 0;
+    if (f > 0) tags += `<div class="wc-evtag" style="left:${m.x}%;top:${m.y}%;--ev:#f2b824"><span>${esc(R.def.nome)}${R.fase === 'ativo' ? ` <small>até ${dBR(R.fim)}</small>` : ' <small>perdendo força</small>'}</span></div>`; });
   if (areas) areas = `<defs><filter id="${fid}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="9"/></filter></defs>` + areas;
   const mvAnt = box.querySelector('.wc-mv'), rol = mvAnt && mvAnt.clientWidth ? [mvAnt.scrollLeft, mvAnt.scrollTop] : null;
-  box.innerHTML = `<div class="wc-mv"><div class="wc-mz" style="width:${S.zoom * MAPA_LARG}%;height:${S.zoom * 100}%"><img src="/mapa_nendo_2000.png" alt="Mapa de Nendo" draggable="false"><svg class="areas" viewBox="0 0 2000 819" preserveAspectRatio="none">${areas}</svg>${tags}` +
+  box.innerHTML = `<div class="wc-mv"><div class="wc-mz" style="width:${S.zoom * MAPA_LARG}%;height:${S.zoom * 100}%"><img src="/mapa_nendo_2000.png" alt="Mapa de Nendo" draggable="false">${marHtml()}<svg class="areas" viewBox="0 0 2000 819" preserveAspectRatio="none">${areas}</svg>${tags}` +
     S.locais.filter(l => KPLocais.temPin(l) && vis.has(l.id) && !(l.clima && l.clima.camada === 'subterraneo' && l.pai)).map(pinHtml).join('') +
     `</div></div><div class="wc-zoom"><button type="button" data-z="1" title="Aproximar">+</button><button type="button" data-z="-1" title="Afastar">−</button></div>` +
     `<div class="wc-legend">Toque num local para ver a previsão${ceuDoDia(dataCeu()).length ? ' · contorno dourado = ' + esc(ceuDoDia(dataCeu()).map(e => e.nome.replace(/ \(.*/, '').toLowerCase()).join(' e ')) + ' visível' : ''}</div>`;
@@ -526,13 +553,14 @@ function desenharDetalhe(){
     dias.push({ i, d, c: clima(l, d), hi, lo });
   }
   const min = Math.min(...dias.map(x => x.lo)), max = Math.max(...dias.map(x => x.hi)), sp = Math.max(1, max - min);
-  const al = alertaDe(l, info);
+  const reg = info.forcado && info.forcado.regional ? WeathercastCalc.EVENTOS_REGIONAIS[info.forcado.regional] : null;
+  const al = reg ? info.forcado.nota : alertaDe(l, info);
   const tipo = l.tipo ? tipoLabel(l.tipo) : '';
   el.innerHTML = `<div class="hero" style="position:relative"><button class="det-fechar" onclick="document.body.classList.remove('det-aberto')" aria-label="Fechar">${IC.fechar}</button>
       <div class="loc">${esc(l.nome)}<button class="fav${favOn ? ' on' : ''}" id="wc-fav" title="${favOn ? 'Tirar dos favoritos' : 'Favoritar'}">${IC.estrela}</button></div>
       <div class="meta">${esc([l.sigla, tipo, agora.toLocaleDateString('pt-BR', { weekday:'long', day:'2-digit', month:'long' })].filter(Boolean).join(' · '))}</div>
       <div class="big"><div><div class="temp">${tAg}°</div><div class="cond">${esc(info.condicao.nome)}</div><div class="flavor">${esc(info.condicao.flavor || '')}</div></div>${iconAgora(l)}</div>
-      ${al ? `<span class="badge">Alerta: ${esc(al)}</span>` : ''}</div>
+      ${al ? `<span class="badge">Alerta: ${esc(al)}</span>` : ''}${reg ? `<div class="flavor">${esc(info.forcado.recuperando ? 'O tempo aqui está voltando ao normal aos poucos.' : reg.grupos[info.forcado.grupo].texto)}</div>` : ''}</div>
     <div class="air"><div>Sensação<b>${sens}°</b></div><div>Umidade<b>${info.umidade}%</b></div><div>Vento<b>${info.vento} km/h</b></div><div title="Amanhecer das 5h às 7h, entardecer das 17h às 19h, como no rolador">Sol<b>6h–18h</b></div></div>
     ${ceuDetalhe(l)}<div class="det-sec">PRÓXIMAS HORAS</div><div class="hours">${horas}</div>
     <div class="det-sec">11 DIAS</div><div class="days">${dias.map(x => `<div class="d${x.i === 0 ? ' hoje' : ''}${x.i < 0 ? ' passado' : ''}"><span>${x.i === 0 ? 'Hoje' : DIAS[x.d.getDay()] + ' ' + x.d.getDate()}${ceuDoDia(x.d).map(e => `<span title="${esc(e.nome)}">${svgIcon(e.icone).replace('<svg ', '<svg class="ceu-mini" ')}</span>`).join('')}</span>${svgIcon(x.c.condicao.icon)}<div class="bar-w"><div class="bar" style="left:${(x.lo - min) / sp * 100}%;right:${(max - x.hi) / sp * 100}%"></div></div><span class="rg">${x.hi}° <span>${x.lo}°</span></span></div>`).join('')}</div>
@@ -653,8 +681,62 @@ async function gravarEstacao(manual){
   desenharTopo();
 }
 
+/* ── evento regional (definido em weathercast_calc.js; a staff liga, muda as datas e desliga aqui) ── */
+const regAgora = () => WeathercastCalc.eventosRegionais(fmtD(agoraBR()), S.overrides);
+const dRPG = s => { const [y, m, d] = String(s).split('-'); return `${d}/${m}/${+y + 10}`; };   // calendário do RPG: mesmo dia e mês, 10 anos à frente
+function maisMeses(s, n){ const [y, m, d] = s.split('-').map(Number), u = new Date(y, m + n, 0).getDate(); return fmtD(new Date(y, m - 1 + n, Math.min(d, u), 12)); }
+function marHtml(){
+  return regAgora().filter(R => R.def.mar).map(R => { const f = WeathercastCalc.forcaRegional(R, fmtD(agoraBR()), R.def.grupos[R.def.mar.grupo].ritmo); return `<img class="wc-mar" src="${R.def.mar.img}" alt="" draggable="false" style="opacity:${f.toFixed(2)}">`; }).join('');
+}
+function desenharRegional(){
+  const el = document.getElementById('wc-regional'); if (!el || el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  const W = WeathercastCalc, hoje = fmtD(agoraBR()), st = staff();
+  el.innerHTML = Object.entries(W.EVENTOS_REGIONAIS).map(([id, def]) => {
+    const linha = S.overrides.find(o => { const R = W.lerRegional(o); return R && R.id === id; }), R = linha ? W.lerRegional(linha) : null;
+    const f = W.forcaRegional(R, hoje), fase = f > 0 ? (hoje <= R.fim ? 'ativo' : 'recuperacao') : R && linha.ativo !== false && hoje < R.inicio ? 'agendado' : 'desligado';
+    const ultimo = fase === 'ativo' && R.fim === hoje;
+    const on = f > 0; if (!on && !st) return '';
+    const volta = R ? ClimaMapa.diaStr(ClimaMapa.diaNum(R.fim) + R.recuperacao + 1) : '';
+    const pub = !on ? '' : `<div class="reg-in"><div><span class="reg-sel${fase === 'ativo' ? '' : ' rec'}">${fase === 'ativo' ? 'ALERTA VERMELHO · RISCO CRÍTICO' : 'O CLIMA ESTÁ SE REORGANIZANDO'}</span>
+        <h2>${esc(def.titulo)}</h2><p>${fase === 'ativo' ? `${esc(def.texto)} ${ultimo ? 'O fenômeno começa a perder força amanhã.' : `Previsto até ${dRPG(R.fim)}.`}` : `O fenômeno acabou e a região volta ao normal aos poucos, primeiro no interior e por último em Koen City, Kraka Town e Yukon City. Tudo deve estar normal em ${dRPG(volta)}.`}</p></div>
+      ${fase === 'ativo' ? `<div class="reg-g">${Object.values(def.grupos).map(g => `<div><b>${esc(g.nome)}</b>${esc(g.texto)}</div>`).join('')}</div><div class="reg-c">Cuidados: ${esc(def.cuidados.join(' · '))}</div>` : ''}</div>`;
+    const ini = fase === 'desligado' ? hoje : R.inicio, fim = fase === 'ativo' || fase === 'agendado' ? R.fim : maisMeses(hoje, def.meses);
+    const txt = { desligado: 'desligado', agendado: 'agendado', ativo: ultimo ? 'hoje é o último dia com força total' : 'ligado', recuperacao: `em recuperação, força ${Math.round(f * 100)}%` }[fase];
+    const adm = !st ? '' : `<div class="reg-adm" data-reg="${id}"><b>Evento regional ${esc(def.nome)}: ${txt}</b>
+      ${fase === 'recuperacao' ? '' : `<label>De <input type="date" data-k="ini" value="${ini}"${fase === 'ativo' ? ' disabled' : ` min="${hoje}"`}></label>`}<label>Até <input type="date" data-k="fim" value="${fim}" min="${hoje}"></label>
+      <label title="Dias que Nendo leva para voltar ao normal depois do fim">Recuperação <input type="number" data-k="rec" min="0" max="60" value="${R ? R.recuperacao : def.recuperacao}"> dias</label>
+      <button class="btn sm pri" data-a="salvar">${{ desligado: 'Ativar evento', agendado: 'Salvar', ativo: 'Salvar datas', recuperacao: 'Ligar de novo' }[fase]}</button>
+      ${ultimo ? '' : fase === 'ativo' ? '<button class="btn sm per" data-a="desativar">Desativar evento</button>' : fase === 'agendado' ? '<button class="btn sm" data-a="apagar">Cancelar agendamento</button>' : fase === 'recuperacao' ? `<button class="btn sm" data-a="rec">Salvar recuperação</button><button class="btn sm" data-a="apagar">Encerrar já</button>` : ''}
+      <small>${{ desligado: 'Ao ativar, vale na hora para todos os jogadores no Weather Cast, no PokéNav e no rolador.', agendado: 'Começa sozinho na data marcada.',
+        ativo: ultimo ? 'A partir de amanhã o clima volta ao normal aos poucos. Para manter o evento, mude a data de fim e salve.' : 'Ao desativar, hoje é o último dia com força total. A partir de amanhã o clima volta ao normal aos poucos. Na data de fim acontece o mesmo, sozinho.', recuperacao: 'Encerrar já corta o que resta do evento de uma vez, sem transição.' }[fase]}</small></div>`;
+    return `<div class="reg${on ? '' : ' so-adm'}">${pub}${adm}</div>`;
+  }).join('');
+  el.querySelectorAll('.reg-adm button').forEach(b => b.onclick = () => acaoRegional(b));
+}
+async function acaoRegional(b){
+  const cx = b.closest('.reg-adm'), id = cx.dataset.reg, W = WeathercastCalc, hoje = fmtD(agoraBR()), msg = t => { cx.querySelector('small').textContent = t; };
+  const linha = S.overrides.find(o => { const R = W.lerRegional(o); return R && R.id === id; }), R = linha && W.lerRegional(linha), v = k => { const i = cx.querySelector(`[data-k="${k}"]`); return i ? i.value : ''; };
+  const rec = Math.max(0, Math.min(60, Math.round(Number(v('rec')) || 0))), nota = JSON.stringify({ recuperacao: rec }), a = b.dataset.a;
+  let corpo;
+  if (a === 'salvar') {
+    corpo = { data_inicio: v('ini') || R.inicio, data_fim: v('fim'), nota, ativo: true };
+    if (!corpo.data_fim || corpo.data_fim < hoje || corpo.data_fim < corpo.data_inicio) return msg('Confira as datas.');
+  } else if (a === 'desativar') corpo = { data_fim: hoje, nota };
+  else if (a === 'rec') corpo = { nota };
+  else corpo = { ativo: false };
+  if (b.textContent !== 'Confirmar' && !(a === 'salvar' && R && linha.ativo !== false && hoje <= R.fim) && a !== 'rec') { b.textContent = 'Confirmar'; return; }
+  b.disabled = true;
+  try {
+    const H = Object.assign({}, OLD_SH, { Prefer: 'return=representation' });
+    const r = linha ? await sb(`weathercast_overrides?id=eq.${linha.id}`, { method: 'PATCH', headers: H, body: JSON.stringify(corpo) })
+      : await sb('weathercast_overrides', { method: 'POST', headers: H, body: JSON.stringify(Object.assign({ condicao: 'tempestade', escopo: 'local', escopo_valor: '#' + id, temp_min: null, temp_max: null }, corpo)) });
+    if (!r || !r.length) throw new Error('o banco não confirmou a mudança');
+    await recarregarClima();
+  } catch (e) { b.disabled = false; msg('Não salvou: ' + e.message); }
+}
+
 /* ── ciclo ── */
-function desenharTudo(){ S.info = {}; desenharTopo(); desenharMapa(); desenharAlertas(); desenharLista(); desenharDetalhe(); }
+function desenharTudo(){ S.info = {}; desenharTopo(); desenharRegional(); desenharMapa(); desenharAlertas(); desenharLista(); desenharDetalhe(); }
 async function recarregarClima(lerOv = true){
   if (lerOv) S.overrides = await lerOverrides();
   ligarMapa(); desenharTudo();

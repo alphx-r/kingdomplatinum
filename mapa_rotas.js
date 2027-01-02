@@ -1916,10 +1916,12 @@
   const icoCond = (k, n) => (typeof svgIcon === 'function' ? `<span class="rt-wico">${svgIcon(k, n)}</span>` : (COND_ICO[k] || '🌡️'));
   const COND_ICO = { sol: '☀️', parcial: '⛅', nublado: '☁️', neblina: '🌫️', chuva: '🌧️', tempestade: '⛈️', neve: '❄️', vento: '💨', cinzas: '🌋', escuro: '🌑', lua: '🌙', garoa: '🌦️', granizo: '🧊', areia: '🏜️' };
   const podeVerClima = v => !v.simulada && true;
+  // local cujo evento forçado vale no ponto: o do pin ou o dono do território
+  function nomeLocalEm(pPct, ref) { const T = terrEm(px(pPct)); return ref && ref.tipo === 'local' ? nomeDe(ref.id) : T ? nomeDe(T) : undefined; }
   function climaResumo(pPct, data, ref) {
     if (!WC() || !pPct) return null;
     try {
-      const T = terrEm(px(pPct)), nomeLocal = ref && ref.tipo === 'local' ? nomeDe(ref.id) : T ? nomeDe(T) : undefined;
+      const nomeLocal = nomeLocalEm(pPct, ref);
       const c = climaPt({ x: pPct[0], y: pPct[1] }, data, Object.assign(optsClima(undefined, ref), { nomeLocal }));
       if (!c) return null;
       return { ev: (c._debug && c._debug.forcado) || null, temp: c.temp, sens: sensDe(c), cond: c.condicao, umid: c.umidade, vento: c.vento, sub: !!c.subterraneo, zona: c.mistura && c.mistura[0] ? (c.mistura[0].nome || c.mistura[0].zona) : c.zona };
@@ -2696,7 +2698,7 @@
   function cartaoClima(cp) {
     const x = `<button class="rt-x rt-cl-x" onclick="event.stopPropagation();RTRotas.fecharClimaPt()" title="Fechar">${ic('x', 14)}</button>`;
     if (!WC()) return `<div class="rt-cl">${x}<b>Weather Cast não carregou</b></div>`;
-    const p = cp.p, pt = { x: p[0], y: p[1] }, o = optsClima(undefined, cp.ref), hoje = climaPt(pt, new Date(), o);
+    const p = cp.p, pt = { x: p[0], y: p[1] }, o = Object.assign(optsClima(undefined, cp.ref), { nomeLocal: nomeLocalEm(p, cp.ref) }), hoje = climaPt(pt, new Date(), o);
     const terr = terrEm(px(p));
     const mini = cp.ref && cp.ref.tipo === 'mini' ? acharMini(cp.ref.id) : null;
     const titulo = mini ? mini.q.nome + ' · ' + nomeDe(mini.local) : cp.ref && cp.ref.tipo === 'local' ? nomeDe(cp.ref.id) : terr ? nomeDe(terr) : 'Ponto do mapa';
@@ -2741,7 +2743,7 @@
   const alcanceZona = id => ((RT.climas || []).find(z => z.id === id) || {}).transicao_km;
   function calcExpl(e) {
     const [a, m, d] = e.dia.split('-').map(Number), data = new Date(a, m - 1, d, 12);
-    const o = Object.assign(optsClima(undefined, e.ref), { eventosArea: eventosAreaEm(e.p) });
+    const o = Object.assign(optsClima(undefined, e.ref), { eventosArea: eventosAreaEm(e.p), nomeLocal: nomeLocalEm(e.p, e.ref) });
     return WC().explicarPonto({ x: e.p[0], y: e.p[1] }, data, o, e.hora);
   }
   function desenharExpl() {
@@ -2762,7 +2764,7 @@
       const aj = []; if (x.altitude) aj.push(`Altitude ${fmtAlt(Math.round(x.altitude))} (${x.altitudeDoLocal ? 'definida no local' : 'vem da montanha'}): ${sg(x.dAlt)} °C`); if (x.ajusteTemp) aj.push(`Ajuste do local: ${sg(x.ajusteTemp)} °C`); if (x.altitudeDoLocal && !x.altitude) aj.push('Altitude 0 definida no local: a montanha em volta não esfria este ponto');
       h += bloco('Altitude e ajustes', aj.length ? aj.map(t => `<div class="rt-dica">${esc(t)}</div>`).join('') : '<div class="rt-dica">Nenhum.</div>') + `<div class="rt-dica">Faixa final da estação: <b>${fx(x.faixa)}</b></div>`;
       const ev = x.evento;
-      h += bloco('Eventos climáticos', ev ? `<div class="rt-cl-aviso">${esc(ev.nota || (WC().CONDICOES[ev.condicao] || {}).nome || 'Evento')}: ${esc([ev.dT ? sg(Number(ev.dT)) + ' °C' : '', ev.temp_min != null || ev.temp_max != null ? 'temperatura definida pela administração' : '', (WC().CONDICOES[ev.condicao] || {}).nome ? 'condição ' + WC().CONDICOES[ev.condicao].nome : ''].filter(Boolean).join(' · '))} · de ${esc(ev.data_inicio)} a ${esc(ev.data_fim)} · alcance: ${esc({ area: 'área desenhada', zona: 'zona ' + ev.escopo_valor, local: 'só este local', global: 'Nendo inteira' }[ev.escopo] || ev.escopo)}</div>${ev.escopo === 'area' ? ver(ev.area_tipo === 'micro' ? 'micro' : 'clima', ev.escopo_valor) : ''}` : '<div class="rt-dica">Nenhum evento neste dia e lugar.</div>');
+      h += bloco('Eventos climáticos', ev ? `<div class="rt-cl-aviso">${esc(ev.nota || (WC().CONDICOES[ev.condicao] || {}).nome || 'Evento')}: ${esc([ev.dT ? sg(Number(ev.dT)) + ' °C' : '', ev.temp_min != null || ev.temp_max != null ? 'temperatura definida pela administração' : '', (WC().CONDICOES[ev.condicao] || {}).nome ? 'condição ' + WC().CONDICOES[ev.condicao].nome : ''].filter(Boolean).join(' · '))} · de ${esc(ev.data_inicio)} a ${esc(ev.data_fim)} · alcance: ${esc({ area: 'área desenhada', zona: 'zona ' + ev.escopo_valor, local: 'só este local', global: 'Nendo inteira', regional: 'evento regional em Nendo inteira' }[ev.escopo] || ev.escopo)}</div>${ev.escopo === 'area' ? ver(ev.area_tipo === 'micro' ? 'micro' : 'clima', ev.escopo_valor) : ''}` : '<div class="rt-dica">Nenhum evento neste dia e lugar.</div>');
       h += bloco('Sorteio do dia', `<div class="rt-dica">Temperatura sorteada ${n1(x.sorteada)} °C, ${esc(x.dia.condicao.nome.toLowerCase())} ${sg(x.dia.condicao.tempMod)} °C${x.trava ? `, trava de latitude ${x.trava.floor} a ${x.trava.ceiling} °C` : ''} = <b>${fmtT(x.dia.temp)}</b>. Às ${e.hora}h: <b>${fmtT(x.hora.temp)}</b>.</div>
         <div class="rt-cl-ch">${x.chances.map(c => `<span>${esc((WC().CONDICOES[c.k] || {}).nome || c.k)} <b>${n1(c.pct)}%</b></span>`).join('')}</div><div class="rt-dica">Chances da estação neste ponto. O sorteio segue o dia anterior e a região, então o tempo costuma durar mais de um dia.</div>`);
     }
@@ -2862,7 +2864,17 @@
     if (!WC()) return;
     // ordem = prioridade no mesmo escopo: forçados no mapa › forçados do Weather Cast › naturais
     WC().configurar({ overrides: CM() ? CM().overrides(RT, rtOvrReais, eventosNaturais()) : rtOvrReais });
-    rtEvVer++; rtClimaCache.clear();
+    rtEvVer++; rtClimaCache.clear(); pintarMar();
+  }
+  // evento regional que muda a cor do mar (Mar Dourado): imagem por cima do mapa, mais transparente conforme perde força
+  function pintarMar() {
+    const cv = $('mapaCanvas'), base = $('mapaImg'); if (!cv || !base || !WC().eventosRegionais) return;
+    const hj = hojeStr(), R = WC().eventosRegionais(hj).find(r => r.def.mar), f = R ? WC().forcaRegional(R, hj, R.def.grupos[R.def.mar.grupo].ritmo) : 0;
+    let m = $('mapaMar');
+    if (!(f > 0)) { if (m) m.remove(); return; }
+    if (!m) { m = document.createElement('img'); m.id = 'mapaMar'; m.alt = ''; m.draggable = false; m.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;max-width:none;pointer-events:none'; base.after(m); }
+    if (m.getAttribute('src') !== R.def.mar.img) m.src = R.def.mar.img;
+    m.style.opacity = f.toFixed(2);
   }
   function cancelarNatural(id, voltar) {
     const l = new Set(RT.eventos_cancelados || []); if (voltar) l.delete(id); else l.add(id);
@@ -2879,13 +2891,14 @@
   }
   function htmlEventos() {
     const W = WC(); if (!W) return '';
-    const conds = Object.keys(W.CONDICOES), ev = RT.eventos_teste || [], hj = hojeStr();
+    const conds = Object.keys(W.CONDICOES), ev = RT.eventos_teste || [], hj = hojeStr(), reais = rtOvrReais.filter(o => !W.lerRegional(o));
     const escTxt = e => e.escopo === 'global' ? 'mapa inteiro' + (e.escopo_valor === 'cavernas' ? ', com as cavernas' : '') : e.escopo === 'area' ? (e.area_tipo === 'micro' ? 'microclima ' : 'zona ') + (e.area_nome || '') : e.escopo === 'zona' ? 'todas as zonas ' + e.escopo_valor : 'local ' + e.escopo_valor;
     const li = (e, teste) => `<li><span class="rt-dot" style="background:${teste ? '#f59e0b' : '#64748b'}"></span><div class="rt-li-txt"><b>${COND_ICO[e.condicao] || ''} ${esc(nomeEvento(e))}</b>
       <small>${esc(escTxt(e))} · ${esc(e.data_inicio)} a ${esc(e.data_fim)}${e.fecha_trechos ? ' · fecha trechos' : ''}${teste ? '' : ' · do Weather Cast'}</small></div>${teste ? btnDel(`RTRotas.apagarEvento('${esc(e.id)}')`) : ''}</li>`;
     return `<div class="rt-sub">Eventos climáticos</div>
       <div class="rt-dica">Os eventos forçados do Weather Cast já valem aqui (zona, local ou mapa inteiro) e aparecem no popup do personagem. Para testar sem mexer no Weather Cast, crie um evento só deste protótipo; ele pode fechar os trechos onde vale.</div>
-      ${rtOvrReais.length || ev.length ? `<ul class="rt-lista">${ev.map(e => li(e, true)).join('')}${rtOvrReais.map(e => li(e, false)).join('')}</ul>` : ''}
+      ${W.eventosRegionais(hj).map(R => `<div class="rt-cl-aviso">Evento regional ${esc(R.def.nome)}: ${R.fase === 'ativo' ? 'ligado até ' + esc(R.fim.split('-').reverse().join('/')) : 'acabou, o clima está voltando ao normal'}. Para ligar ou desligar, abra o Weather Cast.</div>`).join('')}
+      ${reais.length || ev.length ? `<ul class="rt-lista">${ev.map(e => li(e, true)).join('')}${reais.map(e => li(e, false)).join('')}</ul>` : ''}
       ${htmlNaturais()}
       <details class="rt-ev-form"><summary>+ Forçar um evento no mapa</summary>
         <label class="rt-lbl">Modelo</label><select id="rtEvMod"><option value="">Livre (escolho a condição)</option>${EV_NATURAIS.map(m => `<option value="${m.tipo}">${m.ico} ${esc(m.nome)}</option>`).join('')}</select>
@@ -4351,7 +4364,7 @@
       const L = loc(id); if (!L) return null;
       const d = new Date(agora()), c = climaResumo([L.x, L.y], d, refDe(id)); if (!c) return null;
       const h = WC().brDe(d).getHours(), n = WC().ehNoite(h), k = c.cond.icon === 'sol' && n ? 'lua' : c.cond.icon;
-      return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n) };
+      return { temp: Math.round(c.temp), nome: c.cond.nome, icon: k, ico: icoCond(k, n), evento: c.ev && c.ev.regional ? c.ev.nota : '' };
     },
     efetivo, verMudancas, salvarTeste, descartarTeste,
     explicar, explLocal, explMuda, verNoMapa, conferirMapa, corrigirContornos, verAchado, versoes, voltarVersao,
